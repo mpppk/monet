@@ -1293,7 +1293,7 @@ const statusHandling = (waiting: boolean) =>
   ].join("\n");
 
 /**
- * 同じタスクに、自動委任で待機中の別の依頼があるか。先に「完了」にすると、その依頼が始まらなくなる。
+ * 同じタスクに、自動委任で待機中の別の依頼があるか。先に「完了」にすると、このタスクを前提にする作業が早く始まる。
  * 確認待ちの提案は、始まるとは限らないので数えない。
  */
 const hasWaiting = (db: Db, env: string, taskId: string, id: string) => {

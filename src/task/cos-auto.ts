@@ -313,8 +313,8 @@ export function createCosAuto(
       if (busy.some((c) => c.task === id && c.status === "error"))
         return task.name + " の担当が失敗しました";
       if (task.status === "needs_review") return task.name + " は確認待ち";
-      if (!prerequisite)
-        return task.status === "done" ? "委任先は完了済み" : null;
+      // 委任先が「完了」でも始める。送信か予約を受け付けたときに act が「進行中」に戻す（#1290）
+      if (!prerequisite) return null;
       if (task.status !== "done" || active.some((c) => c.task === id))
         return task.name + " の完了待ち";
       if (
