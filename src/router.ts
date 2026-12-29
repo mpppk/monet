@@ -160,7 +160,6 @@ import { autoChange, type createCosAuto } from "./task/cos-auto.ts";
 import { type CosSettings, cosSettingsInput } from "./task/cos-auto-entries.ts";
 import { cosDailyReportSchema } from "./task/cos-daily.ts";
 import type { createCosDelegations } from "./task/cos-delegations.ts";
-import { baseSchema } from "./task/git-worktree.ts";
 import {
   checklistItemBody,
   taskDescription,
@@ -1840,16 +1839,17 @@ export const router = {
           dismiss: z.boolean().default(false),
           // 送らない古い画面は、書き換え前の内容を見ているものとして扱う
           revision: z.number().int().nonnegative().default(0),
-          base: baseSchema.optional(),
+          worktree: z.boolean().default(false),
+          // 更新前から開いている画面は、worktree を使うときに基点を送ってくる
+          base: z.unknown().optional(),
         }),
       )
       .handler(async ({ context, input }) => {
         if (!context.cosDelegations) throw new ORPCError("SERVICE_UNAVAILABLE");
-        if (input.base && !input.dismiss) {
+        if ((input.worktree || input.base) && !input.dismiss) {
           const error = await context.cosDelegations.prepare(
             input.id,
             input.requestId,
-            input.base,
             input.revision,
           );
           if (error) return { error };

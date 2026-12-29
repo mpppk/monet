@@ -353,14 +353,7 @@ test("見ていた内容と違うと、手動でも自動委任でも始めず�
       revision: seen,
     }),
   ).toContain("書き換えた");
-  expect(
-    await service.prepare(
-      id,
-      jobId,
-      { root: "/tmp", ref: "refs/heads/main", commit: "0".repeat(40) } as never,
-      seen,
-    ),
-  ).toContain("書き換えた");
+  expect(await service.prepare(id, jobId, seen)).toContain("書き換えた");
   auto.poll();
   expect(sent).toEqual([]);
   expect(notes()).toEqual([]);
@@ -624,9 +617,7 @@ test("worktree の作成中に書き換え・取り下げが起きたら送ら�
         new_task: "新規",
         title: Object.keys(patch).join(),
       });
-      const preview = await service.preview(id, jobId);
-      if (!("base" in preview) || !preview.base) throw Error(preview.error);
-      const preparing = service.prepare(id, jobId, preview.base, 0);
+      const preparing = service.prepare(id, jobId, 0);
       expect((await call({ proposal_id: jobId, ...patch })).isError).toBe(
         false,
       );

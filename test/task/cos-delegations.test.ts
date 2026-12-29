@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { asc, eq } from "drizzle-orm";
 import { pendingContext } from "../../src/chat/branch-summary.ts";
@@ -27,12 +28,13 @@ import {
   taskChecklistItems,
   tasks as taskTable,
 } from "../../src/db/schema.ts";
+import { router } from "../../src/router.ts";
 import { createCosAuto } from "../../src/task/cos-auto.ts";
 import {
   cosTools,
   createCosDelegations,
 } from "../../src/task/cos-delegations.ts";
-import { prepareWorktree, worktreeBase } from "../../src/task/git-worktree.ts";
+import { prepareWorktree } from "../../src/task/git-worktree.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext, TEST_AGENTS } from "../helpers/context.ts";
@@ -86,6 +88,7 @@ function setup(dir = "/tmp") {
     dispatch: () => {},
   });
   return {
+    context,
     db,
     id,
     task,
@@ -671,11 +674,7 @@ test("worktree を準備できない開始失敗も記録する（#1214）", asy
   await tools.propose({ ...proposal, task_id: task.id });
   const row = service.list(id)[0];
   if (!row) throw Error();
-  const error = await service.prepare(id, row.id, {
-    root: "/tmp",
-    ref: "refs/heads/main",
-    commit: "0".repeat(40),
-  });
+  const error = await service.prepare(id, row.id);
   expect(error).toBeTruthy();
   expect(entriesOf(db, id)[0]?.text).toContain("開始失敗（手動）: 認証調査");
 });
@@ -1068,20 +1067,43 @@ test("既存の担当への依頼は、worktree を指定しても今の作業�
   );
 });
 
-test("手動の開始は、表示した基点から進んでいたら止める（#1228）", async () => {
+test("手動の開始は、画面を開いたあとに基点が進んでも、始まる時点の基点から作る（#1270）", async () => {
   await inRepository(async ({ service, propose, id, commit, row }) => {
     const requestId = await propose("A");
     const shown = await service.preview(id, requestId);
     if (!("base" in shown) || !shown.base) throw Error();
     commit();
-    expect(await service.prepare(id, requestId, shown.base)).toContain(
-      "基点が変わりました",
-    );
     const latest = await service.preview(id, requestId);
     if (!("base" in latest) || !latest.base) throw Error();
-    expect(await service.prepare(id, requestId, latest.base)).toBeNull();
+    expect(latest.base.commit).not.toBe(shown.base.commit);
+    expect(await service.prepare(id, requestId)).toBeNull();
     expect(row("A").proposal.workspace?.commit).toBe(latest.base.commit);
   });
+});
+
+test("開始の API は、worktree の指定でも、更新前の画面が送る基点でも worktree を使う（#1270）", async () => {
+  await inRepository(
+    async ({ context, service, propose, id, commit, row, cwdOf }) => {
+      const client = createRouterClient(router, {
+        context: { ...context, cosDelegations: service },
+      });
+      const requests = {
+        A: { worktree: true },
+        B: { base: { root: "/old", ref: "refs/heads/main", commit: "old" } },
+        C: {},
+      };
+      for (const [title, input] of Object.entries(requests)) {
+        const requestId = await propose(title);
+        const head = commit();
+        expect(await client.cos.act({ id, requestId, ...input })).toMatchObject(
+          { error: null },
+        );
+        const { workspace } = row(title).proposal;
+        expect(workspace?.commit).toBe(title === "C" ? undefined : head);
+        if (workspace) expect(cwdOf(title)).toBe(workspace.path);
+      }
+    },
+  );
 });
 
 test("前提付きの提案は自動委任で待ち、前提が完了したら一度だけ始めて自動委任として記録する（#1214・#1216）", async () => {
@@ -1230,24 +1252,20 @@ test("書き換えで既存の担当への依頼に変わったら、worktree �
 
 test("worktree 付きの手動の開始は、見ていない内容では worktree も作らず、開始と失敗を一度ずつ記録する（#1214・#1228・#1230）", async () => {
   await inRepository(
-    async ({ db, tools, id, row, propose, service, commit, ...ctx }) => {
+    async ({ db, tools, id, row, propose, service, git, root, ...ctx }) => {
       const requestId = await propose("A");
-      const old = await service.preview(id, requestId);
-      if (!("base" in old) || !old.base) throw Error();
       await tools.propose({ proposal_id: requestId, prompt: "別の内容" });
-      expect(await service.prepare(id, requestId, old.base, 0)).toContain(
-        "書き換えた",
-      );
+      expect(await service.prepare(id, requestId, 0)).toContain("書き換えた");
       expect(ctx.worktrees()).toHaveLength(0);
       expect(entriesOf(db, id)).toEqual([]);
 
-      commit();
-      expect(await service.prepare(id, requestId, old.base, 1)).toContain(
-        "基点が変わりました",
+      git(root, "checkout", "-q", "--detach");
+      expect(await service.prepare(id, requestId, 1)).toContain(
+        "基点のブランチを確認できません",
       );
-      const now = await service.preview(id, requestId);
-      if (!("base" in now) || !now.base) throw Error();
-      expect(await service.prepare(id, requestId, now.base, 1)).toBeNull();
+      expect(ctx.worktrees()).toHaveLength(0);
+      git(root, "checkout", "-q", "main");
+      expect(await service.prepare(id, requestId, 1)).toBeNull();
       for (let i = 0; i < 2; i++)
         expect(service.act(id, requestId, false, 1).error).toBeNull();
       expect(ctx.cwdOf("A")).toBe(row("A").proposal.workspace?.path);
@@ -1288,16 +1306,8 @@ test("環境のディレクトリを別の clone に変えたら、元の clone 
     const requestId = await propose("A");
     const other = join(tmp, "other");
     git(root, "clone", "-q", root, other);
-    const prepare = async (cwd: string) => {
-      const base = unwrap(await worktreeBase(cwd));
-      return prepareWorktree(cwd, requestId, base);
-    };
-    unwrap(await prepare(other));
-    const shown = await service.preview(id, requestId);
-    if (!("base" in shown) || !shown.base) throw Error();
-    expect(await service.prepare(id, requestId, shown.base)).toContain(
-      "既存の作業場所",
-    );
+    unwrap(await prepareWorktree(other, requestId));
+    expect(await service.prepare(id, requestId)).toContain("既存の作業場所");
   });
 });
 
@@ -1305,11 +1315,9 @@ test("自動委任と worktree 付きの手動の開始が重なっても、一�
   await inRepository(
     async ({ db, auto, propose, add, row, id, service, worktrees }) => {
       const requestId = await propose("A");
-      const shown = await service.preview(id, requestId);
-      if (!("base" in shown) || !shown.base) throw Error();
       add(requestId, true);
       const running = auto.poll();
-      const error = await service.prepare(id, requestId, shown.base);
+      const error = await service.prepare(id, requestId);
       await running;
       expect(error).toBeNull();
       expect(service.act(id, requestId, false).error).toBeNull();

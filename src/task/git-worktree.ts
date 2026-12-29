@@ -22,12 +22,7 @@ const git = async (cwd: string, ...args: string[]) =>
     })
   ).stdout.trimEnd();
 const failure = (reason: string) => () => new WorktreeError({ reason });
-export const baseSchema = z.object({
-  root: z.string(),
-  ref: z.string(),
-  commit: z.string(),
-});
-export type Base = z.infer<typeof baseSchema>;
+export type Base = { root: string; ref: string; commit: string };
 export const worktreeBase = (cwd: string) =>
   Result.try({
     try: async () => {
@@ -107,20 +102,18 @@ async function reuseUnused(root: string, path: string, commit: string) {
 const preparing = new Map<string, Promise<unknown>>();
 
 /**
- * 依頼専用の worktree を作る。confirmed は利用者が画面で確認した基点で、変わっていたら失敗する。
- * 自動委任では null を渡し、始まる時点の基点を使う。
+ * 依頼専用の worktree を、始まる時点の基点から作る。
  * needed は、先に進んでいた作成を待ったあとも、まだ作る必要があるかを返す。
  */
 export async function prepareWorktree(
   cwd: string,
   id: string,
-  confirmed: Base | null,
   needed: () => boolean = () => true,
 ) {
   const previous = preparing.get(id);
   const current = (async () => {
     await previous;
-    return createWorktree(cwd, id, confirmed, needed);
+    return createWorktree(cwd, id, needed);
   })();
   preparing.set(id, current);
   try {
@@ -130,29 +123,16 @@ export async function prepareWorktree(
   }
 }
 
-async function createWorktree(
-  cwd: string,
-  id: string,
-  confirmed: Base | null,
-  needed: () => boolean,
-) {
+async function createWorktree(cwd: string, id: string, needed: () => boolean) {
   const base = await worktreeBase(cwd);
   if (Result.isFailure(base)) return base;
   // 先に始まった担当の worktree を、あとから動かさない
   if (!needed())
     return Result.fail(new WorktreeError({ reason: "依頼が変更されました。" }));
   const { root, ref, commit } = base.value;
-  if (
-    (confirmed &&
-      (root !== confirmed.root ||
-        ref !== confirmed.ref ||
-        commit !== confirmed.commit)) ||
-    !z.uuid().safeParse(id).success
-  )
+  if (!z.uuid().safeParse(id).success)
     return Result.fail(
-      new WorktreeError({
-        reason: "基点が変わりました。もう一度確認してください。",
-      }),
+      new WorktreeError({ reason: "依頼の ID が正しくありません。" }),
     );
   const path = pathIn(root, id);
   const branch = `monet/${id}`;
