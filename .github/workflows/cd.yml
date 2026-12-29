@@ -1,6 +1,9 @@
 name: CD
+# scripts/release-macos.ts が、実行名からどのタグの CD かを見分ける
+run-name: CD ${{ inputs.tag || github.ref_name }}
 
-# v* タグの push で、品質チェック → 各プラットフォームのバイナリをビルド → GitHub Release を作る。
+# v* タグの push で、品質チェック → 各プラットフォームのバイナリをビルド → 下書きの GitHub Release を作る。
+# macOS アプリの添付と公開は、手元の Mac で `bun run release:macos <tag>` を実行して行う（docs/release.md）。
 on:
   push:
     tags: ["v*"]
@@ -13,6 +16,11 @@ on:
 
 permissions:
   contents: write
+
+# 同じタグの下書きを二重に作らない
+concurrency:
+  group: cd-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
@@ -105,16 +113,10 @@ jobs:
           path: dist/${{ matrix.archive }}
           if-no-files-found: error
 
-  macos:
-    needs: check
-    uses: ./.github/workflows/macos.yml
-    with:
-      tag: ${{ inputs.tag || github.ref_name }}
-
   release:
-    needs: [build, macos, chrome]
+    needs: [build, chrome]
     if: >-
-      ${{ !cancelled() && needs.build.result == 'success' && needs.macos.result == 'success' &&
+      ${{ !cancelled() && needs.build.result == 'success' &&
           (needs.chrome.result == 'success' || needs.chrome.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
@@ -125,44 +127,21 @@ jobs:
       - name: Checksums
         working-directory: artifacts
         run: sha256sum * > checksums.txt && cat checksums.txt
-      - name: Create release
+      # 公開すると /releases/latest に出て、macOS アプリの無い版を更新機能が拾ってしまうため、下書きで止める
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          # 同じタグの下書きは何件でも作れてしまうので、先に確かめる
+          existing=$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          if [[ -n "$existing" ]]; then
+            echo "::error::${TAG} の Release がすでにあります。作り直す場合は、下書きを削除してから再実行してください: ${existing}"
+            exit 1
+          fi
           gh release create "${TAG}" artifacts/* \
-            --repo "${{ github.repository }}" \
+            --draft \
+            --verify-tag \
             --title "${TAG}" \
             --generate-notes
-
-  chrome-store:
-    needs: [release, chrome]
-    if: >-
-      ${{ vars.CWS_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') &&
-          (!inputs.tag || inputs.tag == github.ref_name) }}
-    runs-on: ubuntu-latest
-    environment: chrome-unlisted
-    permissions:
-      contents: read
-    concurrency:
-      group: monet-chrome-store
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - uses: actions/download-artifact@v8
-        with:
-          name: chrome
-          path: dist
-      - name: Submit update for the confirmed unlisted item
-        run: bun scripts/chrome-store.ts
-        env:
-          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
-          CWS_UNLISTED_ITEM_ID: ${{ vars.CWS_UNLISTED_ITEM_ID }}
-          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
-          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
-          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
