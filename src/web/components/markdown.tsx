@@ -25,6 +25,7 @@ import {
   type CitationSource,
   citationNumberFromHref,
 } from "../../chat/citations.ts";
+import type { CodexDirectiveBlock } from "../../chat/codex-directives.ts";
 import { chromeLinkUrl } from "../../chrome-link.ts";
 import { parseGitHubItemUrl } from "../../links/github.ts";
 import { taskIdFromHref } from "../../task/task-links.ts";
@@ -36,6 +37,12 @@ import { desktop } from "../lib/desktop.ts";
 import { isPlainClick } from "../lib/external-link.ts";
 import { isInlineImageSrc } from "../lib/inline-image.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
+import {
+  CODEX_DIRECTIVE_TAG,
+  createCodexDirectiveNonce,
+  markCodexDirectives,
+  rehypeCodexDirectives,
+} from "../lib/markdown-codex-directives.ts";
 import { requestNoteSection } from "../lib/note-section-navigation.ts";
 import { rehypeCosenseLinks } from "../lib/rehype-cosense-links.ts";
 import { isPendingTermId, rehypeWikiTerms } from "../lib/rehype-wiki-terms.ts";
@@ -43,6 +50,7 @@ import { chatIdFromPath } from "../lib/route.ts";
 import type { TaskLinks } from "../lib/task-links.ts";
 import { ChromeFocusContext } from "../lib/task-links.ts";
 import { CitationBadge } from "./citation-badge.tsx";
+import { CodexDirectiveItem } from "./codex-directive.tsx";
 import { useColumnDocument } from "./column-window.tsx";
 import { CosenseBlock } from "./cosense-block.tsx";
 import { FileContext, FileLink, type FileScope } from "./file-viewer.tsx";
@@ -254,6 +262,41 @@ const MarkdownGitHubStatusIcon = ({ url }: { url: string }) => {
   return <GitHubStatusIcon url={url} variant="inline" enabled={!streaming} />;
 };
 
+/** 本文に置いた目印と、そこに表示する Codex の記法。streaming は続きがまだ届くか。 */
+const CodexDirectiveContext = createContext<{
+  nonce: string;
+  blocks: ReadonlyMap<string, CodexDirectiveBlock>;
+  streaming: boolean;
+}>({ nonce: "", blocks: new Map(), streaming: false });
+
+const CodexDirectiveElement = ({
+  marker = "",
+  inline = false,
+}: {
+  marker?: string;
+  inline?: boolean;
+}) => {
+  const { nonce, blocks, streaming } = useContext(CodexDirectiveContext);
+  const block = blocks.get(marker);
+  // 本文の更新に描画が追いつく前の目印は出さない。ほかは、本文に書かれていた文字列
+  if (block === undefined)
+    return marker.startsWith(`codexdirective${nonce}n`) ? null : marker;
+  // 書きかけの記法は続きが届くまで出さない。届かずに終わったら、元の文字列を見せる
+  if (block.kind === "pending" && streaming) return null;
+  if (inline) return block.source;
+  if (block.kind === "pending") return <p>{block.source}</p>;
+  return (
+    <CodexDirectiveItem
+      directive={block.directive}
+      renderLink={(href) => (
+        <DefaultLink key={href} href={href}>
+          {href}
+        </DefaultLink>
+      )}
+    />
+  );
+};
+
 /** `<picture>` の `<source srcset>` も外部の画像を読み込むので描画しない（中の `<img>` が代わりに出る）。 */
 const NoSource = () => null;
 
@@ -263,10 +306,13 @@ const NoSource = () => null;
  *
  * - wikiLinks: 回答の Wiki 引用（#79）を画面内のリンクにする
  * - termMatcher: 本文の用語を Wiki の用語ページに結び付ける（#81）。コード・数式・リンクの中は対象外
+ * - codexDirectives: Codex の回答の制御用記法（`::browser-complete{…}` など）を読みやすく表示する。
+ *   streaming は、この本文の続きがまだ届くか
  * - taskLinks: 回答のタスクへのリンク（`#task-<id>`。#363）を、タスクの画面へのリンクにする
  */
 export const Markdown = ({
   text,
+  transform,
   streaming = false,
   files,
   cosenseLinks = false,
@@ -274,8 +320,11 @@ export const Markdown = ({
   taskLinks,
   termMatcher,
   citations,
+  codexDirectives,
 }: {
   text: string;
+  /** 表示の前に本文へ行う変換（出典・タスクのリンク化など）。Codex の記法の属性には行わない。 */
+  transform?: ((text: string) => string) | undefined;
   streaming?: boolean;
   files?: FileScope;
   cosenseLinks?: boolean;
@@ -284,6 +333,7 @@ export const Markdown = ({
   termMatcher?: (text: string) => TermMatch[];
   /** 本文の出典（`#cite-<n>` のリンクをバッジにする。#258）。 */
   citations?: readonly CitationSource[] | undefined;
+  codexDirectives?: { streaming: boolean } | undefined;
 }) => {
   // 上書きするコンポーネントの型が描画のたびに変わると、中の状態（用語の説明の開閉など）が消える。
   // 型は「使うかどうか」だけで決め、wikiLinks の中身は ref から読む
@@ -296,6 +346,20 @@ export const Markdown = ({
   taskLinksRef.current = taskLinks;
   const hasFiles = files !== undefined && !streaming;
   const hasTerms = termMatcher !== undefined || hasFiles;
+  const hasCodexDirectives = codexDirectives !== undefined;
+  const directivesStreaming = codexDirectives?.streaming ?? false;
+  const [nonce] = useState(createCodexDirectiveNonce);
+  const marked = useMemo(
+    () =>
+      hasCodexDirectives
+        ? markCodexDirectives(text, nonce)
+        : { text, blocks: new Map<string, CodexDirectiveBlock>() },
+    [text, nonce, hasCodexDirectives],
+  );
+  const directiveContext = useMemo(
+    () => ({ nonce, blocks: marked.blocks, streaming: directivesStreaming }),
+    [nonce, marked, directivesStreaming],
+  );
   const components = useMemo<Components>(() => {
     return {
       // Cosense・Slack のリンクには、いつも先頭にサービスのアイコンを付ける（#275）
@@ -464,37 +528,43 @@ export const Markdown = ({
       img: SafeImage,
       source: NoSource,
       ...(hasTerms ? { span: TermSpan } : {}),
+      ...(hasCodexDirectives
+        ? { [CODEX_DIRECTIVE_TAG]: CodexDirectiveElement }
+        : {}),
     };
-  }, [cosenseLinks, hasTerms]);
+  }, [cosenseLinks, hasTerms, hasCodexDirectives]);
   const rehypePlugins = useMemo(
     () => [
       ...imagePlugins,
+      ...(hasCodexDirectives ? [rehypeCodexDirectives] : []),
       ...(cosenseLinks ? [rehypeCosenseLinks] : []),
       ...(hasFiles ? [rehypeAnswerFiles] : []),
       ...(termMatcher === undefined ? [] : [rehypeWikiTerms(termMatcher)]),
     ],
-    [cosenseLinks, termMatcher, hasFiles],
+    [cosenseLinks, termMatcher, hasFiles, hasCodexDirectives],
   );
   return (
     <FileContext value={files}>
       <MarkdownStreamingContext value={streaming}>
-        <Streamdown
-          // Streamdown は rehypePlugins の変化では描き直さないので、用語の一覧が変わったら作り直す
-          key={`${hasFiles}-${cosenseLinks}-${termMatcher === undefined ? "plain" : matcherKey(termMatcher)}`}
-          portal={columnDocument?.body}
-          plugins={plugins}
-          remarkPlugins={remarkPlugins}
-          isAnimating={streaming}
-          components={components}
-          rehypePlugins={rehypePlugins}
-          urlTransform={(url, key, node) =>
-            key === "src" && url.startsWith("monet:visualization/")
-              ? url
-              : defaultUrlTransform(url, key, node)
-          }
-        >
-          {text}
-        </Streamdown>
+        <CodexDirectiveContext value={directiveContext}>
+          <Streamdown
+            // Streamdown は rehypePlugins の変化では描き直さないので、用語の一覧が変わったら作り直す
+            key={`${hasFiles}-${cosenseLinks}-${hasCodexDirectives}-${termMatcher === undefined ? "plain" : matcherKey(termMatcher)}`}
+            portal={columnDocument?.body}
+            plugins={plugins}
+            remarkPlugins={remarkPlugins}
+            isAnimating={streaming}
+            components={components}
+            rehypePlugins={rehypePlugins}
+            urlTransform={(url, key, node) =>
+              key === "src" && url.startsWith("monet:visualization/")
+                ? url
+                : defaultUrlTransform(url, key, node)
+            }
+          >
+            {transform === undefined ? marked.text : transform(marked.text)}
+          </Streamdown>
+        </CodexDirectiveContext>
       </MarkdownStreamingContext>
     </FileContext>
   );
