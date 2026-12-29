@@ -20,8 +20,10 @@ import type {
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import {
+  type ActiveMcpCall,
   ELICITATION_TOOL,
   elicitationContent,
+  readComputerUseApp,
   readElicitation,
 } from "../../chat/elicitation.ts";
 import {
@@ -495,6 +497,8 @@ export class CodexLanguageModel implements LanguageModelV4 {
           });
         };
 
+        /** 実行中の MCP ツール（Computer Use の確認の出どころを照合する）。 */
+        const activeMcpCalls = new Map<string, ActiveMcpCall>();
         app.onNotification((method, raw) => {
           const params = (raw ?? {}) as Record<string, unknown>;
           if (
@@ -519,11 +523,22 @@ export class CodexLanguageModel implements LanguageModelV4 {
                 String(params.delta ?? ""),
               );
               return;
-            case "item/started":
-              startTool(params.item as Item);
+            case "item/started": {
+              const item = params.item as Item;
+              if (item.type === "mcpToolCall")
+                activeMcpCalls.set(item.id, {
+                  server: String(item.server),
+                  pluginId:
+                    typeof item.pluginId === "string"
+                      ? item.pluginId
+                      : undefined,
+                });
+              startTool(item);
               return;
+            }
             case "item/completed": {
               const item = params.item as Item;
+              activeMcpCalls.delete(item.id);
               if (item.type === "agentMessage") {
                 // 差分が届かなかった本文は、まとめて出す
                 if (!open.has(item.id) && typeof item.text === "string") {
@@ -715,18 +730,26 @@ export class CodexLanguageModel implements LanguageModelV4 {
               const form = readElicitation(params);
               if (!form || !settings.canUseTool || isolatedTools !== undefined)
                 return decline;
-              const result = await settings.canUseTool(ELICITATION_TOOL, form, {
-                signal: requestSignal,
-                toolUseID: crypto.randomUUID(),
-                displayName: `Codex / ${form.server}`,
-                description: form.message,
-              } as Parameters<CanUseTool>[2]);
+              const target = readComputerUseApp(params, turnId, (callId) =>
+                activeMcpCalls.get(callId),
+              );
+              const result = await settings.canUseTool(
+                ELICITATION_TOOL,
+                target === undefined ? form : { ...form, app: target },
+                {
+                  signal: requestSignal,
+                  toolUseID: crypto.randomUUID(),
+                  displayName: `Codex / ${form.server}`,
+                  description: form.message,
+                } as Parameters<CanUseTool>[2],
+              );
               if (requestSignal.aborted) return cancel;
               if (result?.behavior !== "allow") return decline;
               const content = elicitationContent(
                 form,
                 result.updatedInput?.answers ?? {},
               );
+              // 「この会話では許可」は monet が覚える。Codex に保存を求める _meta.persist は返さない
               return content ? { action: "accept", content } : decline;
             }
             case "item/commandExecution/requestApproval":

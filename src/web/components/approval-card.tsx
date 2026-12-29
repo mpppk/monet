@@ -8,6 +8,7 @@ import { summarizeToolInput, toolLabel } from "../lib/tool-display.ts";
 import { cn } from "../lib/utils.ts";
 import { InputView } from "./tool-card.tsx";
 import { Button } from "./ui/button.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 /**
  * ツール実行の承認要求（data-approval パーツ）。
@@ -18,7 +19,11 @@ export const ApprovalCard = ({
   onRespond,
   onForm,
 }: {
-  onForm?: (answers: Record<string, string>) => Promise<void>;
+  onForm?: (
+    answers: Record<string, string>,
+    /** Computer Use のアプリを、この会話の間は確認なしで許可するか。 */
+    grantApp?: boolean,
+  ) => Promise<void>;
   approval: ApprovalData;
   onRespond: (
     behavior: "allow" | "deny",
@@ -41,12 +46,13 @@ export const ApprovalCard = ({
   const respond = async (
     behavior: "allow" | "deny",
     grantDirectories = false,
+    grantApp = false,
   ) => {
     setSending(true);
     setError(undefined);
     try {
       if (form && onForm && behavior === "allow") {
-        await onForm(answers);
+        await onForm(answers, grantApp);
         return;
       }
       await onRespond(
@@ -78,7 +84,13 @@ export const ApprovalCard = ({
       return (
         <p className="text-muted-foreground text-xs">
           {form.message} —{" "}
-          {allowed ? choices.join("、") || "許可しました" : "拒否しました"}
+          {!allowed
+            ? "拒否しました"
+            : approval.grantedApp !== undefined
+              ? `この会話では許可しました（${approval.grantedApp.id}）`
+              : form.app !== undefined
+                ? "今回のみ許可しました"
+                : choices.join("、") || "許可しました"}
         </p>
       );
     }
@@ -154,7 +166,24 @@ export const ApprovalCard = ({
           )}
         </div>
       </header>
-      {form ? (
+      {form?.app !== undefined ? (
+        <div className="flex flex-col gap-1 rounded-md border bg-background/60 p-2">
+          <div className="flex items-center gap-1.5">
+            <p className="min-w-0 break-words font-medium">{form.app.name}</p>
+            <HelpTooltip label="アプリへのアクセスの許可">
+              「この会話では許可」を選ぶと、この会話の間は、このアプリの画面の読み取り・クリック・入力の前の確認を省きます。別のアプリや、別の会話（分岐した会話も）では、もう一度確認します。許可は入力欄の下の「許可中のアプリ」から取り消せます。
+            </HelpTooltip>
+          </div>
+          <p className="break-all font-mono text-muted-foreground text-xs">
+            {form.app.id}
+          </p>
+          {form.app.risk === "high" && (
+            <p className="text-destructive text-xs">
+              Codex が、アクセスの危険度が高いアプリとして知らせています。
+            </p>
+          )}
+        </div>
+      ) : form ? (
         form.fields.map((field) => (
           <label key={field.key} className="flex flex-col gap-1">
             {field.label}
@@ -269,12 +298,24 @@ export const ApprovalCard = ({
               }
               onClick={() => void respond("allow")}
             >
-              {form?.fields.length
-                ? "選択した内容を送信"
-                : isDestructiveDelete
-                  ? "削除を許可"
-                  : "許可"}
+              {form?.app !== undefined
+                ? "今回のみ許可"
+                : form?.fields.length
+                  ? "選択した内容を送信"
+                  : isDestructiveDelete
+                    ? "削除を許可"
+                    : "許可"}
             </Button>
+            {form?.app !== undefined && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={sending || !onForm}
+                onClick={() => void respond("allow", false, true)}
+              >
+                この会話では許可
+              </Button>
+            )}
             {grantable.length > 0 && (
               <Button
                 size="sm"

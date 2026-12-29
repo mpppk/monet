@@ -446,3 +446,143 @@ test("Codex の確認は自動許可せず、未選択の許可を防ぎ、中�
   expect(await result).toMatchObject({ behavior: "deny" });
   expect(broker.pendingFor("c1")).toEqual([]);
 });
+
+describe("Computer Use のアプリへのアクセス", () => {
+  type App = { id: string; name: string; risk: "low" | "high" };
+  const monet: App = { id: "app.monet", name: "monet", risk: "low" };
+  const form = (app?: App, fields: unknown[] = []) => ({
+    server: "cua_repl",
+    message: `Allow Computer Use to use "${app?.name ?? "monet"}"?`,
+    fields,
+    ...(app === undefined ? {} : { app }),
+  });
+  const open = (options: Parameters<typeof createApprovalBroker>[0] = {}) => {
+    const broker = createApprovalBroker(options);
+    const chunks: ApprovalChunk[] = [];
+    const ask = (
+      input: Record<string, unknown>,
+      chatId = "c1",
+      signal?: AbortSignal,
+    ) =>
+      broker.createCanUseTool(chatId, (c) => chunks.push(c), {
+        cwd: "/work",
+        additionalDirectories: [],
+      })("CodexMcpElicitation", input, context(signal) as never);
+    const answer = (grantApp?: boolean, chatId = "c1") =>
+      broker.respond({
+        chatId,
+        approvalId: broker.pendingFor(chatId)[0]?.approvalId ?? "",
+        answers: {},
+        grantApp,
+      });
+    const count = (chatId = "c1") => broker.pendingFor(chatId).length;
+    return { broker, chunks, ask, answer, count };
+  };
+
+  test("この会話では許可すると同じアプリを再確認せず、取り消すと再び確認する", async () => {
+    const { broker, chunks, ask, answer, count } = open();
+    const first = ask(form(monet));
+    expect(Result.isSuccess(answer(true))).toBe(true);
+    expect(await first).toEqual({
+      behavior: "allow",
+      updatedInput: { answers: {} },
+    });
+    expect(chunks.at(-1)?.data).toMatchObject({
+      status: "allowed",
+      grantedApp: monet,
+    });
+    for (let i = 0; i < 8; i++)
+      expect(await ask(form(monet))).toMatchObject({ behavior: "allow" });
+    expect(count()).toBe(0);
+    expect(broker.grantedApps("c1")).toEqual([monet]);
+
+    broker.revokeApp("c2", monet.id);
+    expect(broker.grantedApps("c1")).toEqual([monet]);
+    broker.revokeApp("c1", monet.id);
+    expect(broker.grantedApps("c1")).toEqual([]);
+    void ask(form(monet));
+    expect(count()).toBe(1);
+  });
+
+  test("今回のみの許可と拒否は覚えない", async () => {
+    const { broker, ask, answer, count } = open();
+    const once = ask(form(monet));
+    answer();
+    expect(await once).toMatchObject({ behavior: "allow" });
+    const denied = ask(form(monet));
+    expect(count()).toBe(1);
+    broker.respond({
+      chatId: "c1",
+      approvalId: broker.pendingFor("c1")[0]?.approvalId ?? "",
+      behavior: "deny",
+    });
+    expect(await denied).toMatchObject({ behavior: "deny" });
+    void ask(form(monet));
+    expect(count()).toBe(1);
+    expect(broker.grantedApps("c1")).toEqual([]);
+  });
+
+  test("別のアプリ・別の会話・選択肢のある確認・識別できない確認・ほかのツールには及ばない", () => {
+    const { broker, ask, answer, count } = open();
+    void ask(form(monet));
+    answer(true);
+    // 表示名が同じでも bundle ID が違えば別のアプリ
+    void ask(form({ ...monet, id: "evil.monet" }));
+    void ask(form());
+    void ask(
+      form(monet, [
+        { key: "a", label: "a", options: [{ label: "はい", value: true }] },
+      ]),
+    );
+    void ask(form({ ...monet, risk: "high" }));
+    void broker.createCanUseTool("c1", () => {}, {
+      cwd: "/work",
+      additionalDirectories: [],
+    })("Bash", { command: "ls", app: monet }, context() as never);
+    expect(count()).toBe(5);
+    void ask(form(monet), "branch");
+    expect(count("branch")).toBe(1);
+    expect(broker.grantedApps("branch")).toEqual([]);
+  });
+
+  test("識別できない確認は、会話の間の許可を受け付けず、確認を続ける", () => {
+    const { broker, ask, answer, count } = open();
+    void ask(form());
+    expect(Result.isFailure(answer(true))).toBe(true);
+    expect(count()).toBe(1);
+    expect(broker.grantedApps("c1")).toEqual([]);
+  });
+
+  test("待っていた同じアプリの確認だけを、続けて許可する", async () => {
+    const { ask, answer, count } = open();
+    void ask(form(monet));
+    const same = ask(form(monet));
+    void ask(form({ ...monet, id: "com.apple.calculator" }));
+    void ask(form(monet), "c2");
+    answer(true);
+    expect(await same).toMatchObject({ behavior: "allow" });
+    expect(count()).toBe(1);
+    expect(count("c2")).toBe(1);
+  });
+
+  test("許可していても、中止した回答では許可しない", async () => {
+    const { ask, answer } = open();
+    void ask(form(monet));
+    answer(true);
+    expect(await ask(form(monet), "c1", AbortSignal.abort())).toMatchObject({
+      behavior: "deny",
+    });
+  });
+
+  test("ノートの承認と許可を共有し、取り消しも両方に効く", async () => {
+    const grantedApps = new Map();
+    const chat = open({ grantedApps });
+    const note = open({ grantedApps });
+    void note.ask(form(monet));
+    note.answer(true);
+    expect(await chat.ask(form(monet))).toMatchObject({ behavior: "allow" });
+    chat.broker.revokeApp("c1", monet.id);
+    void note.ask(form(monet));
+    expect(note.count()).toBe(1);
+  });
+});

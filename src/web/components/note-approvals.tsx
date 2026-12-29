@@ -6,6 +6,7 @@ import {
 } from "../../chat/approval-broker.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { ApprovalCard } from "./approval-card.tsx";
+import { notifyComputerUseAppsChanged } from "./computer-use-apps.tsx";
 import { QuestionCard } from "./question-card.tsx";
 
 /** ノートの生成は会話のストリームとは別に進む。生成中だけ承認を取りに行く。 */
@@ -43,6 +44,8 @@ export function NoteApprovals({
       note: true,
       ...response,
     });
+    if ("grantApp" in response && response.grantApp === true)
+      notifyComputerUseAppsChanged(chatId);
     setPending((current) =>
       current.filter((item) => item.approvalId !== approvalId),
     );
@@ -68,6 +71,9 @@ export function NoteApprovals({
           <ApprovalCard
             key={data.approvalId}
             approval={data}
+            onForm={(answers, grantApp) =>
+              respond(data.approvalId, { answers, grantApp })
+            }
             onRespond={(behavior, reason, grantDirectories) =>
               respond(data.approvalId, {
                 behavior,
