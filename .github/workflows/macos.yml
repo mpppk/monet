@@ -1,20 +1,17 @@
 name: macOS app
+
+# PR での確認用。リリースする macOS アプリは手元の Mac でビルドする（docs/release.md）。
 on:
   pull_request:
     paths:
       - "macos/**"
       - ".github/workflows/macos.yml"
-      - ".github/workflows/cd.yml"
+      - "scripts/macos-package.ts"
       - "build-binary.ts"
       - "src/binary.ts"
       - "src/cli.ts"
       - "src/update.ts"
       - "src/app-update.ts"
-  workflow_call:
-    inputs:
-      tag:
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -24,47 +21,11 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bun run build:macos
-      - name: Package and verify the extracted app
-        working-directory: dist
-        run: |
-          test "$(uname -m)" = arm64
-          archive=monet-app-darwin-arm64.zip
-          ditto -c -k --keepParent monet.app "$archive"
-          ditto -x -k "$archive" verify
-          codesign --verify --deep --strict verify/monet.app
-          verify/monet.app/Contents/MacOS/monet-server --version
-      - name: Replace a test installation with the signed ZIP
-        run: |
-          app=dist/verify/monet.app
-          plutil -replace CFBundleShortVersionString -string 0.0.0 "$app/Contents/Info.plist"
-          bun -e '
-            import { APP_ASSET, installApp, appVersion } from "./src/app-update.ts";
-            const app = "dist/verify/monet.app";
-            const zip = await Bun.file("dist/" + APP_ASSET).arrayBuffer();
-            const version = await appVersion("dist/monet.app");
-            await installApp(app, zip, version, "0.0.0");
-            if (await appVersion(app) !== version) throw new Error("version mismatch");
-          '
-          codesign --verify --deep --strict "$app"
-      - name: Launch the updated app with a temporary database
-        working-directory: dist
-        env:
-          MONET_DB: ${{ runner.temp }}/smoke.sqlite
-          MONET_PORT: "41423"
-        run: |
-          verify/monet.app/Contents/MacOS/monet &
-          app=$!
-          trap 'kill "$app" || true' EXIT
-          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:41423/auth-mode | grep '"tokenRequired":true'
-          test -s "$MONET_DB"
-          kill -0 "$app"
+      # ビルドと確認の内容は、手元からのリリース（scripts/release-macos.ts）と共通
+      - run: bun scripts/macos-package.ts
       - uses: actions/upload-artifact@v7
         with:
           name: app-darwin-arm64

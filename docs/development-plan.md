@@ -28,7 +28,7 @@ Bun 製の CLI ツールとして TypeScript で実装し、単一バイナリ�
 | テスト | Provider の単体テスト（fixture）、DB・oRPC のテスト、Web UI の E2E（モック Provider）、実機の結合テスト（ローカルで手動実行） |
 | 通信 | oRPC に統一する。チャットのストリームは `eventIterator` で流し、`useChat` にはカスタム `ChatTransport` を渡す |
 | 生成中の振る舞い | リロードしても生成を続ける（再接続で途中から表示）、複数会話の同時生成、承認待ちの通知 |
-| 配布 | `bun build --compile` の単一バイナリ（linux-x64/arm64、darwin-arm64、windows-x64）を GitHub Releases で配布。`release.yml`＋`cd.yml`＋CI |
+| 配布 | `bun build --compile` の単一バイナリ（linux-x64/arm64、darwin-arm64、windows-x64）と macOS アプリを GitHub Releases で配布。`release.yml`＋`cd.yml`＋CI。macOS アプリは手元の Mac でビルドして公開する（[リリースの手順](release.md)） |
 | 開発運用 | 計画を GitHub Issue に分割し、`issue-claim-protocol` で並行実装する |
 | ライセンス / 言語 | MIT、UI は日本語のみ |
 
@@ -199,7 +199,7 @@ MVP の編集は**線形履歴**とします。編集した地点より後ろの
 ### Phase 5: 配布 ← 1, 4
 
 - 5-1. `build.ts` と `build-binary.ts`（クロスコンパイル）
-- 5-2. `cd.yml`（品質チェック → ビルドマトリクス → Release と `checksums.txt`）、`release.yml`
+- 5-2. `cd.yml`（品質チェック → ビルドマトリクス → 下書きの Release と `checksums.txt`）、`release.yml`、`bun run release:macos`（macOS アプリの添付と公開）
 - 5-3. `update` コマンド
 - 5-4. README（前提条件として `claude` のインストールとログインが必要なこと、セキュリティ上の注意、利用規約に関する注意）
 

@@ -513,29 +513,6 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     for (const item of [row.chip, row.timer])
       expect(Math.abs((await middle(item)) - narrow)).toBeLessThan(3);
     if (viewport !== null) await page.setViewportSize(viewport);
-    // 作業場所は担当の会話にだけ記録されるので、分岐した会話からの確認を担当の会話に向ける。
-    // page.route を使うと、別ウィンドウに CSS が読み込まれない
-    const id = new URL(page.url()).pathname.split("/").at(-1) ?? "";
-    await page.addInitScript((id) => {
-      const original = window.fetch;
-      const redirected = (
-        input: string | URL | Request,
-        init?: RequestInit,
-      ): Promise<Response> => {
-        const request = input instanceof Request ? input : undefined;
-        const url = request?.url ?? String(input);
-        return url.endsWith("/orpc/cos/worktree")
-          ? original(url, {
-              method: "POST",
-              headers: request?.headers ?? init?.headers ?? {},
-              body: JSON.stringify({ json: { id } }),
-            })
-          : original(input, init);
-      };
-      window.fetch = Object.assign(redirected, original);
-    }, id);
-    await page.reload();
-    await expect(row.chip).toHaveText(label);
 
     // サイドチャットと、その別ウィンドウでも同じ表示にする
     await main
@@ -564,7 +541,9 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     await expect(side.locator("[data-assistant-message]").last()).toContainText(
       "分岐の確認",
     );
-    await expectWorktreeInOneLine(side, name);
+    // 分岐した会話でも、担当の会話と同じ作業場所を示す（#1252）
+    const sideRow = await expectWorktreeInOneLine(side, name);
+    await expect(sideRow.chip).toHaveText(label);
     const [popup] = await Promise.all([
       page.waitForEvent("popup"),
       (async () => {
@@ -576,10 +555,11 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
           .click();
       })(),
     ]);
-    await expectWorktreeInOneLine(
+    const popupRow = await expectWorktreeInOneLine(
       popup.getByRole("complementary", { name: "サイドチャット" }),
       name,
     );
+    await expect(popupRow.chip).toHaveText(label);
     await returnPopupToOpener(popup);
 
     // 確認できないことは、閉じたままでも伝える
