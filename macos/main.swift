@@ -440,10 +440,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         if index > 0 { menu.insertItem(.separator(), at: index) }
     }
 
+    private var restartURL: URL?
+
     @objc func checkForUpdates(_ item: NSMenuItem) {
         guard let executable = server.executableURL,
               let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         else { return }
+        // 更新中に旧バンドルが退避される前に、再起動先を記録する。
+        let appURL = Bundle.main.bundleURL
         item.isEnabled = false
         item.title = "アップデートを確認中…"
         let title = window.title
@@ -461,7 +465,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     alert.messageText = "monet は最新版です（v\(current)）。"
                 } else {
                     alert.messageText = "monet を v\(current) から v\(version) に更新しますか？"
-                    alert.informativeText = "アプリ全体を入れ替えます。次回の起動から新しいバージョンが使えます。"
+                    alert.informativeText = "アプリ全体を入れ替えます。更新後に monet を再起動するタイミングを選べます。"
                     alert.addButton(withTitle: "更新する")
                     alert.addButton(withTitle: "キャンセル")
                     guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -470,8 +474,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     let result = try await Self.runUpdater(executable, check: false)
                     let done = NSAlert()
                     done.messageText = result
-                    done.informativeText = "生成中の回答が完了してから、monet を終了して開き直してください。"
-                    done.runModal()
+                    done.informativeText = "monet を再起動すると、新しいバージョンが使えます。"
+                    done.addButton(withTitle: "今すぐ再起動")
+                    done.addButton(withTitle: "あとで").keyEquivalent = "\u{1b}"
+                    guard done.runModal() == .alertFirstButtonReturn else { return }
+                    restartURL = appURL
+                    defer { restartURL = nil }
+                    NSApp.terminate(nil)
                     return
                 }
             } catch {
@@ -534,15 +543,47 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard server.isRunning, activeCount > 0 else { return .terminateNow }
-        sender.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "monet を終了しますか？"
-        alert.informativeText = "終了すると実行中の会話（承認待ちを含む）\(activeCount) 件が中断されます。ウィンドウを閉じるだけなら生成を続けられます。"
-        alert.addButton(withTitle: "キャンセル").keyEquivalent = "\u{1b}"
-        alert.addButton(withTitle: "終了する")
-        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+        if server.isRunning && activeCount > 0 {
+            sender.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            let action = restartURL == nil ? "終了" : "再起動"
+            alert.messageText = "monet を\(action)しますか？"
+            alert.informativeText = "\(action)すると実行中の会話（承認待ちを含む）\(activeCount) 件が中断されます。ウィンドウを閉じるだけなら生成を続けられます。"
+            alert.addButton(withTitle: "キャンセル").keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: "\(action)する")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
+        if let url = restartURL {
+            do {
+                try scheduleRestart(url)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "再起動を開始できませんでした"
+                alert.informativeText = "\(error.localizedDescription)\nmonet を終了して開き直してください。"
+                alert.runModal()
+                return .terminateCancel
+            }
+        }
+        return .terminateNow
+    }
+
+    // 終了の確認後にだけ起動する。旧アプリへの再アクティブ化とサーバーの二重起動を避ける。
+    private func scheduleRestart(_ url: URL) throws {
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", """
+            remaining=300
+            while kill -0 "$1" 2>/dev/null || kill -0 "$2" 2>/dev/null; do
+                [ "$remaining" -gt 0 ] || break
+                /bin/sleep 0.1
+                remaining=$((remaining - 1))
+            done
+            if [ "$remaining" -gt 0 ] && /usr/bin/open "$3"; then exit 0; fi
+            /usr/bin/osascript -e 'display alert "monet を再起動できませんでした" message "monet を手動で開き直してください。"'
+            """, "monet-restart", String(ProcessInfo.processInfo.processIdentifier),
+            String(server.processIdentifier), url.path]
+        try helper.run()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

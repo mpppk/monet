@@ -4636,7 +4636,8 @@ test("タスクの開始日時を設定・解除でき、開始日時の順に�
   await expect(field("startAt")).toHaveCount(0);
   await setStartAt(late, lateValue);
   await setStartAt(early, await localValue(0, 0, 1));
-  await setStartAt(later, await localValue(2, 10, 0));
+  const laterValue = await localValue(2, 10, 0);
+  await setStartAt(later, laterValue);
 
   // 開始日時・早い順、開始日時 = 今日 で、今日のタスクだけを時刻順に出す
   await openTaskList(page);
@@ -4660,8 +4661,13 @@ test("タスクの開始日時を設定・解除でき、開始日時の順に�
   await expect(ours.nth(1)).toContainText(late);
   await expect(ours.nth(1).locator("[data-task-start]")).toHaveText("23:30");
   await expect(ours.nth(2)).toContainText(later);
+  // あさってが翌年なら、開始日時には年も表示される。
+  const year = laterValue.slice(0, 4);
+  const yearPrefix = year === lateValue.slice(0, 4) ? "" : `${year}/`;
+  const month = Number(laterValue.slice(5, 7));
+  const day = Number(laterValue.slice(8, 10));
   await expect(ours.nth(2).locator("[data-task-start]")).toHaveText(
-    /^\d+\/\d+ 10:00$/,
+    `${yearPrefix}${month}/${day} 10:00`,
   );
   await expect(ours.nth(3)).toContainText(none);
   await expect(ours.nth(3).locator("[data-task-start]")).toHaveCount(0);
