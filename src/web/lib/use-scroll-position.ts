@@ -224,9 +224,7 @@ export const useScrollPosition = <Details = undefined>({
 
   useLayoutEffect(() => {
     const element = viewport.current;
-    // 別ウィンドウへ切り離した会話は、履歴の移動の対象にしない
-    if (memoryKey === undefined || element === null || owner !== document)
-      return;
+    if (memoryKey === undefined || element === null) return;
     return registerScrollView({
       key: memoryKey,
       element,
@@ -243,7 +241,7 @@ export const useScrollPosition = <Details = undefined>({
         hold();
       },
     });
-  }, [memoryKey, viewport, owner, hold]);
+  }, [memoryKey, viewport, hold]);
 
   return stop;
 };

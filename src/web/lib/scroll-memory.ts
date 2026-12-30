@@ -39,9 +39,16 @@ const views = new Set<ScrollView>();
 /** 今のエントリで、まだ復元が済んでいない位置。 */
 let pending: Positions = {};
 
-/** 別ウィンドウに切り離した領域は、履歴の移動で動かさない。 */
 const isInMainWindow = (view: ScrollView) =>
   view.element.ownerDocument === document;
+
+const restore = (view: ScrollView) => {
+  const position = pending[view.key];
+  if (position === undefined) return;
+  if (isInMainWindow(view)) view.restore(position);
+  // 別ウィンドウで読んでいる領域は動かさない。元のウィンドウに戻しても、その位置のままにする
+  else delete pending[view.key];
+};
 
 /** エントリを離れる前に、見えている領域の位置を覚える。 */
 export const rememberScroll = (entry: string, path: string) => {
@@ -79,10 +86,7 @@ export const startFresh = () => {
 export const restoreScroll = (entry: string, path: string) => {
   const saved = read()[entry];
   pending = saved?.path === path ? { ...saved.views } : {};
-  for (const view of views) {
-    const position = pending[view.key];
-    if (position !== undefined && isInMainWindow(view)) view.restore(position);
-  }
+  for (const view of views) restore(view);
 };
 
 /** 復元が済んだ、または利用者が操作した。 */
@@ -93,8 +97,7 @@ export const finishRestore = (key: string, position: ScrollPosition) => {
 /** 領域を登録する。戻る・進むのあとに表示された領域なら、位置を戻す。 */
 export const registerScrollView = (view: ScrollView) => {
   views.add(view);
-  const position = pending[view.key];
-  if (position !== undefined && isInMainWindow(view)) view.restore(position);
+  restore(view);
   return () => {
     views.delete(view);
   };
