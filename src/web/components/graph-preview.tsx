@@ -9,6 +9,7 @@ import {
   quotesOf,
   type WikiPageQuote,
 } from "../../chat/quote.ts";
+import { shownTaskEvents } from "../../chat/task-events.ts";
 import { threadNoteOf } from "../../chat/thread-note.ts";
 import type { ChatDto, MessageDto, WikiPageDto } from "../../router.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -307,6 +308,10 @@ export const GraphPreviewOverlay = ({
     });
   }, [state]);
 
+  const taskEvents =
+    state.status === "conversation"
+      ? shownTaskEvents(state.entry.messages)
+      : undefined;
   return (
     <section
       ref={overlayRef}
@@ -409,8 +414,11 @@ export const GraphPreviewOverlay = ({
                 const text = textPartsOf(message);
                 const note =
                   message.role === "assistant"
-                    ? threadNoteOf(message.parts)
+                    ? threadNoteOf(message.parts) &&
+                      (taskEvents?.notes.get(message) ?? null)
                     : undefined;
+                // 自動の報告の知らせで出す出来事だけの記録
+                if (note === null) return null;
                 const event =
                   message.role === "user" &&
                   senderOf(message.parts)?.by === "event";
@@ -448,7 +456,9 @@ export const GraphPreviewOverlay = ({
                   >
                     {event ? (
                       <div className="w-full">
-                        <TaskEventItem>{text}</TaskEventItem>
+                        <TaskEventItem shown={taskEvents?.events.get(message)}>
+                          {text}
+                        </TaskEventItem>
                       </div>
                     ) : message.role === "user" ? (
                       <div className="flex max-w-[85%] flex-col items-end gap-1.5">

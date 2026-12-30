@@ -1299,7 +1299,15 @@ export const createChatService = (deps: {
             resume.handoff !== undefined ||
             typeof params.content === "string"
               ? []
-              : pendingContextEntries(params.resumeFallback?.history ?? []);
+              : pendingContextEntries(
+                  params.resumeFallback?.history ?? [],
+                  undefined,
+                  new Set(
+                    params.sender?.by === "event"
+                      ? params.sender.entries?.map(({ key }) => key)
+                      : [],
+                  ),
+                );
           const content =
             pending.length === 0 || typeof params.content === "string"
               ? params.content

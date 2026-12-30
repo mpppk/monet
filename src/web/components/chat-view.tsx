@@ -81,7 +81,14 @@ import {
   removeQuotePair,
 } from "../../chat/quote-batch.ts";
 import { SLEEP_CONTINUE_PROMPT } from "../../chat/sleep-interruption.ts";
-import { isThreadNoteMessage, threadNoteOf } from "../../chat/thread-note.ts";
+import {
+  type ShownTaskEvents,
+  shownTaskEvents,
+} from "../../chat/task-events.ts";
+import {
+  isThreadNoteMessage,
+  type ThreadNoteEntry,
+} from "../../chat/thread-note.ts";
 import { startsWithUrl } from "../../chat/title.ts";
 import { visualizationOf } from "../../chat/visualization.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
@@ -716,6 +723,8 @@ const MessageView = ({
   locateQuote,
   interrupted = false,
   onSendFollowUp,
+  shownEvents,
+  onOpenChat,
 }: {
   api: ApiClient;
   chatId: string;
@@ -751,6 +760,10 @@ const MessageView = ({
    * この会話に続けてメッセージを送る（生成中なら予約にする）。Slack の下書きの「送る」（#477）に使う。
    */
   onSendFollowUp?: ((text: string) => Promise<void>) | undefined;
+  /** 自動の報告を始めた知らせのとき、ここで出す出来事。 */
+  shownEvents?: { entries: ThreadNoteEntry[]; repeated: number } | undefined;
+  /** 出来事に関係する会話を開く。開けなければ undefined。 */
+  onOpenChat?: ((chatId: string) => void) | undefined;
 }) => {
   // 回答の中のタスクへのリンク（#363）
   const taskLinks = useContext(TaskLinksContext);
@@ -782,7 +795,7 @@ const MessageView = ({
   if (message.role === "user" && senderOf(message.parts)?.by === "event") {
     return (
       <>
-        <TaskEventItem>
+        <TaskEventItem shown={shownEvents} onOpenChat={onOpenChat}>
           <LinkifiedText text={textOf(message)} />
         </TaskEventItem>
         <AnswerUnsavedNotice message={message} />
@@ -3627,6 +3640,12 @@ export const ChatView = ({
     return { hiddenReceipts, groups, startForResult };
   }, [messages, firstVisible, visibleCount, inheritedCount]);
 
+  // 自動の報告の知らせで出す出来事は、記録に重ねて出さない。表示していない知らせの分は、記録に出す
+  const taskEvents: ShownTaskEvents<ChatUIMessage> = useMemo(
+    () => shownTaskEvents(messages.slice(0, visibleCount)),
+    [messages, visibleCount],
+  );
+
   const renderBranchSummary = (
     message: ChatUIMessage,
     index: number,
@@ -3648,7 +3667,7 @@ export const ChatView = ({
           }}
         />
       );
-    const note = threadNoteOf(message.parts);
+    const note = taskEvents.notes.get(message);
     if (note !== undefined) {
       const openChat = onOpenChat ?? onSelectBranch;
       const sourceChatId = note.sourceChatId;
@@ -3874,7 +3893,12 @@ export const ChatView = ({
       agentSwitchIn(message) !== undefined;
     const answers = visibleAnswers.filter((message) => !isMerged(message));
     const merged = visibleAnswers.flatMap((message, index) =>
-      !hiddenReceipts.has(message.id) && isMerged(message)
+      !hiddenReceipts.has(message.id) &&
+      isMerged(message) &&
+      !(
+        isThreadNoteMessage(message) &&
+        taskEvents.notes.get(message) === undefined
+      )
         ? [{ message, index: answerStart + index }]
         : [],
     );
@@ -4057,6 +4081,12 @@ export const ChatView = ({
               onRespond={respond}
               locateQuote={quoteLocator}
               onSendFollowUp={sendFollowUp}
+              shownEvents={taskEvents.events.get(message)}
+              onOpenChat={
+                branchFrom === undefined
+                  ? (onOpenChat ?? onSelectBranch)
+                  : undefined
+              }
             />
           )}
         {message.role === "assistant" &&

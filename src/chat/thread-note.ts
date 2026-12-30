@@ -21,6 +21,12 @@ export type ThreadNoteTaskStatusChange = {
   progressNote?: string;
 };
 
+/**
+ * CoS の会話に、タスクの状態の変更と担当の状況を書く見出し。AI を起動しない記録と、自動の報告を始めた知らせに
+ * 共通で使う（task-events.ts）。v0.74.0 以前の記録は「タスクと担当の記録」のまま残っている。
+ */
+export const TASK_EVENT_TITLE = "タスクイベント";
+
 /** CoS の会話に、推奨アクションの開始・見送りなどを 1 件にまとめて書く記録の見出し（#1214）。 */
 export const COS_ACTION_NOTE_TITLE = "推奨アクションの記録";
 
@@ -112,7 +118,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const isTaskStatus = (value: unknown): value is TaskStatus =>
   typeof value === "string" && Object.hasOwn(TASK_STATUS_LABELS, value);
 
-const isEntry = (value: unknown): value is ThreadNoteEntry =>
+export const isThreadNoteEntry = (value: unknown): value is ThreadNoteEntry =>
   isRecord(value) &&
   typeof value.key === "string" &&
   typeof value.text === "string" &&
@@ -139,7 +145,7 @@ export const threadNoteOf = (
     }
     if (
       data.entries !== undefined &&
-      !(Array.isArray(data.entries) && data.entries.every(isEntry))
+      !(Array.isArray(data.entries) && data.entries.every(isThreadNoteEntry))
     ) {
       continue;
     }

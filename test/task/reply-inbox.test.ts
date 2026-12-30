@@ -7,15 +7,13 @@ import { createClarificationQuestionExtractor } from "../../src/chat/clarificati
 import { cosChatId } from "../../src/chat/cos.ts";
 import {
   COS_REPLY_NOTE_TITLE,
+  TASK_EVENT_TITLE,
   threadNoteOf,
 } from "../../src/chat/thread-note.ts";
 import { chats, messages, tasks } from "../../src/db/schema.ts";
 import { answerReply } from "../../src/task/reply-answer.ts";
 import { createReplyInbox } from "../../src/task/reply-inbox.ts";
-import {
-  appendThreadNote,
-  COS_NOTE_TITLE,
-} from "../../src/task/thread-notes.ts";
+import { appendThreadNote } from "../../src/task/thread-notes.ts";
 import { createTestContext } from "../helpers/context.ts";
 
 function ok<T>(r: Result.Result<T, unknown>) {
@@ -489,7 +487,7 @@ test("まとめて送った回答は、間に別の記録が入っても1件に�
     ok(
       appendThreadNote(ctx.db, a, {
         kind: "note",
-        title: COS_NOTE_TITLE,
+        title: TASK_EVENT_TITLE,
         entries: [{ key: crypto.randomUUID(), text: "回答が終わりました" }],
         createdAt: new Date().toISOString(),
       }),

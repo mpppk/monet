@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "./fixtures.ts";
 
-const HEADING = "タスクと担当の記録";
+const HEADING = "タスクイベント";
 const call = async <T>(page: Page, path: string, json: object) => {
   const result = await page.request.post(`/orpc/${path}`, {
     headers: { Authorization: "Bearer e2e-token" },

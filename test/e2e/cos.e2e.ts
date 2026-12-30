@@ -184,7 +184,7 @@ test("CoSの提案内容を確認し、まとめて開始し、再読み込み�
   await expect(started(panel)).toHaveCount(2);
   // 開始した2件は、CoS の会話に1枚の記録として出る（#1214）
   const main = page.getByRole("region", { name: "メインのチャット" });
-  const note = main.locator("[data-thread-note]");
+  const note = main.getByRole("region", { name: "推奨アクションの記録" });
   await expect(note).toHaveCount(1);
   await expect(note.getByRole("listitem")).toHaveCount(2);
   await expect(note).toContainText("「認証調査」を開始");
@@ -287,7 +287,7 @@ test("推奨アクションの記録から担当を開き、次の送信で一�
   const start = starts(panel);
   await expect(start).toHaveCount(1);
   await start.click();
-  const note = main.locator("[data-thread-note]");
+  const note = main.getByRole("region", { name: "推奨アクションの記録" });
   await expect(note.getByRole("listitem")).toHaveCount(2);
   await expect(note.getByRole("listitem")).toHaveText([
     "「CI調査」を見送り",
@@ -355,7 +355,7 @@ test("サイドチャットと別ウィンドウでも、開始済みアクシ�
     const list = pane.getByRole("region", { name: "CoSの推奨アクション" });
     const toggle = counts(list);
     await expect(toggle).toContainText("回答終了 2件", { timeout: 15000 });
-    const note = pane.locator("[data-thread-note]");
+    const note = pane.getByRole("region", { name: "推奨アクションの記録" });
     await expect(note.getByRole("listitem")).toHaveCount(2, { timeout: 10000 });
     await expect(note).not.toContainText(/手動|AI|会話を開く/);
     for (const area of [list, note])
@@ -472,7 +472,7 @@ test("CoSの生成中に別の画面からも開始でき、回答は続き、�
     await expect(pane.getByText(/最後まで答えました。/)).toBeVisible({
       timeout: 20000,
     });
-    const note = pane.locator("[data-thread-note]");
+    const note = pane.getByRole("region", { name: "推奨アクションの記録" });
     await expect(note).toHaveCount(1, { timeout: 10000 });
     await expect(note.getByRole("listitem")).toHaveCount(3);
   }
@@ -504,7 +504,7 @@ test("CoSの生成を止めて再生成しても開始と記録が残り、生�
   await expect(start).toHaveCount(1);
   await expect(stop).toBeVisible();
   await stop.click();
-  const note = main.locator("[data-thread-note]");
+  const note = main.getByRole("region", { name: "推奨アクションの記録" });
   await expect(note.getByRole("listitem")).toHaveCount(1, { timeout: 10000 });
   await expect(toggle).toContainText("回答終了 1件", { timeout: 10000 });
   await main.getByRole("button", { name: "再生成" }).click();
@@ -1842,7 +1842,7 @@ test("タスクの状態の変更をCoSの会話に1件にまとめて記録し�
     chats.find((chat) => chat.id === `cos-${env.id}`)?.unreadToken,
   ).toBeUndefined();
   await page.reload();
-  const note = page.getByRole("region", { name: "タスクと担当の記録" });
+  const note = page.getByRole("region", { name: "タスクイベント" });
   await expect(note).toHaveCount(1);
   await expect(note.getByRole("listitem")).toHaveText([
     "「記録されるタスク」 未着手 → 進行中（カンバン）",
@@ -1962,7 +1962,7 @@ test("はっきり依頼した作業は確認なしで始まり、根拠を必�
   await expect(started(panel)).toHaveCount(1);
   // 前に確認待ちだった同じ提案を始め、二重には登録しない
   await expect(start).toHaveCount(2);
-  const note = page.locator("[data-thread-note]");
+  const note = page.getByRole("region", { name: "推奨アクションの記録" });
   await expect(note).toContainText("「認証調査」を開始", { timeout: 10000 });
   await expect(note).not.toContainText(/根拠|確認なし/);
   await expect(toggle).toContainText("回答終了 1件", { timeout: 15000 });

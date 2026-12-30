@@ -117,7 +117,7 @@ const insertNotices = async (
         );
       if (index === answered[1])
         messages.push(
-          note("n5", "タスクと担当の記録", "通知5"),
+          note("n5", "タスクイベント", "通知5"),
           note("n6", "推奨アクションの記録", "通知6"),
         );
     });
@@ -365,7 +365,7 @@ test("CoSに実際に届いた記録は、通常の発言が 2 件に満たな�
     .click();
   await expect(page).toHaveURL(/\/c\/cos-/);
   const main = mainOf(page);
-  const card = main.getByRole("region", { name: "タスクと担当の記録" });
+  const card = main.getByRole("region", { name: "タスクイベント" });
   const update = (status: string) =>
     call(page, "tasks/updateProgress", {
       id: task.id,

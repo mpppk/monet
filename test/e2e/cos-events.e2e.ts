@@ -68,6 +68,17 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
         .click();
       await expect(page).toHaveURL(/\/c\/cos-/);
     };
+    const task = await call<{ id: string }>("tasks/create", {
+      name: "認証",
+      environmentId: env.id,
+    });
+    const update = (status: string, reason: string) =>
+      call("tasks/updateProgress", {
+        id: task.id,
+        status,
+        reason,
+        source: "kanban",
+      });
     await openCos();
     const input = page.getByRole("textbox", {
       name: "メッセージ",
@@ -77,15 +88,23 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
     await input.press("Enter");
     const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
     await expect(panel.getByText("認証調査").first()).toBeVisible();
+    await update("in_progress", "着手する");
     await starts(panel).first().click();
 
     const main = page.getByRole("main");
-    const report = main.getByRole("region", { name: "タスクイベント" });
+    const events = main.getByRole("region", { name: "タスクイベント" });
+    // 担当が答え終えたら、AI の報告を待たずに記録を読める。報告が始まると、知らせの側だけに出る
+    await expect(events.getByText(/回答が終わりました/)).toBeVisible({
+      timeout: 20_000,
+    });
+    const report = main.locator("[data-task-event]");
     await expect(report).toHaveCount(1, { timeout: 20_000 });
     await expect(report.getByText(/回答が終わりました/)).toBeVisible();
+    await expect(main.getByText(/回答が終わりました/)).toHaveCount(1);
+    await expect(events.getByText(/理由: 着手する/)).toHaveCount(1);
     // 利用者の質問は最初の 1 件だけ。知らせには編集などの操作を付けず、続く回答の操作は残す（#1274）
     await expect(main.locator("[data-user-message]")).toHaveCount(1);
-    await expect(report.getByRole("button")).toHaveCount(0);
+    await expect(report.getByRole("button")).toHaveText(["会話を開く"]);
     await expect(
       main.getByRole("button", { name: "回答をコピー" }),
     ).toHaveCount(2);
@@ -101,9 +120,8 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
           .click();
       })(),
     ]);
-    await expect(
-      popup.getByRole("region", { name: "タスクイベント" }),
-    ).toHaveCount(1);
+    await expect(popup.locator("[data-task-event]")).toHaveCount(1);
+    await expect(popup.getByText(/回答が終わりました/)).toHaveCount(1);
     await expect(popup.locator("[data-user-message]")).toHaveCount(1);
     await popup.close();
     // 担当の会話ではなく CoS の会話だけに出る。承認は求めずに答え終える
@@ -121,6 +139,16 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
         chatId: `cos-${env.id}`,
       }),
     ).toMatchObject({ items: [], paused: false });
+    // 通常の状態の変更は、AI を起動せずに記録だけが増える
+    await update("done", "確認した");
+    await page.waitForTimeout(3000);
+    await page.reload();
+    await expect(events.last().getByText(/理由: 確認した/)).toBeVisible();
+    await expect(events.last()).toHaveAttribute("data-thread-note", "true");
+    await expect(report).toHaveCount(1);
+    await expect(
+      main.getByRole("button", { name: "回答をコピー" }),
+    ).toHaveCount(2);
     // 知らせに続く回答から分岐でき、引き継いだ知らせはグラフのプレビューでも利用者の吹き出しにしない
     await main
       .locator("[data-assistant-message]")
@@ -144,6 +172,10 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
       .fill("届いた背景記録を教えて");
     await side.getByRole("button", { name: "送信", exact: true }).click();
     await expect(side.getByText(/^背景記録/)).toBeVisible();
+    const branchId = await side
+      .locator("[data-message-chat]")
+      .last()
+      .getAttribute("data-message-chat");
     await page
       .getByRole("button", { name: "分岐・経路グラフに切り替え" })
       .click();
@@ -151,8 +183,22 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
     await expect(
       page
         .locator('[data-graph-preview-kind="side-chat"]')
-        .getByRole("region", { name: "タスクイベント" }),
+        .locator("[data-task-event]"),
     ).toHaveCount(1);
+    await expect(
+      page
+        .locator('[data-graph-preview-kind="side-chat"]')
+        .getByText(/回答が終わりました/),
+    ).toHaveCount(1);
+    // 分岐した会話が引き継いだ履歴でも、元の会話をサイドチャットで開いても、出来事は 1 回だけ出す
+    await page.goto(new URL(`/c/${branchId}`, server.url).href);
+    await expect(main.locator("[data-task-event]")).toHaveCount(1);
+    await expect(main.getByText(/回答が終わりました/)).toHaveCount(1);
+    await page.getByRole("button", { name: "会話を切り替える" }).click();
+    await page.getByRole("button", { name: /をサイドで開く/ }).click();
+    await expect(side.locator("[data-task-event]")).toHaveCount(1);
+    await expect(side.getByText(/回答が終わりました/)).toHaveCount(1);
+    await expect(side.getByText(/理由: 確認した/)).toBeVisible();
   } finally {
     await stop(server.child);
     rmSync(dir, { recursive: true, force: true });
