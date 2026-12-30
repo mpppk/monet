@@ -37,6 +37,12 @@ export const THREAD_NOTE_ACTION_KINDS = [
   "dismissed",
   "restored",
   "held",
+  /** 担当が、前提の完了を待ち始めた。 */
+  "waiting",
+  /** 前提がそろい、待っていた担当に続きを送った。 */
+  "resumed",
+  /** 前提待ちをやめ、自動では続きを送らない。 */
+  "unwaited",
 ] as const;
 /** 推奨アクションの記録を、画面に短く出すための値（#1274）。AI には text だけを渡す。 */
 export type ThreadNoteAction = {
@@ -44,7 +50,7 @@ export type ThreadNoteAction = {
   /** アクション名。 */
   title: string;
   taskName?: string;
-  /** 失敗した・確認待ちに戻した理由。 */
+  /** 失敗した・確認待ちに戻した・前提待ちをやめた理由。前提待ちでは、待つ前提。 */
   reason?: string;
 };
 

@@ -3,6 +3,7 @@ import * as z from "zod";
 import type { Db } from "../db/index.ts";
 import { appState } from "../db/schema.ts";
 import { MAX_COS_LIMIT } from "./cos-limit.ts";
+import { MAX_PREREQUISITES, toIds } from "./prerequisite-ids.ts";
 
 export const AUTO_KEY_PREFIX = "cos-auto:";
 const keyOf = (env: string) => AUTO_KEY_PREFIX + env;
@@ -32,6 +33,14 @@ export const DEFAULT_COS_SETTINGS: CosSettings = {
   events: true,
   daily: true,
 };
+/** 前提タスクの一覧。1 件だけだった頃の値（文字列か null）も受け取る。 */
+export const prerequisiteIds = z
+  .union([
+    z.string().min(1),
+    z.null(),
+    z.array(z.string().min(1)).max(MAX_PREREQUISITES),
+  ])
+  .transform(toIds);
 // 項目が無い保存済みの値は、既定（worktree はオフ、毎回確認、報告はどちらもオン）として引き継ぐ。
 export const autoConfig = z.object({
   limit: cosSettingsSchema.shape.limit,
@@ -42,7 +51,7 @@ export const autoConfig = z.object({
   entries: z.array(
     z.object({
       id: z.string(),
-      after: z.string().nullable(),
+      after: prerequisiteIds,
       // 利用者が確認した提案の版。版を持たない以前の登録は、書き換え前の内容とみなす（#1230）
       revision: z.number().int().nonnegative().default(0),
       worktree: z.boolean().default(false),

@@ -96,6 +96,16 @@ export const answerStateOf = (
   sourceId: string,
   questionId: string,
 ): "answering" | "done" | "cancelled" | "unsaved" => {
+  const state = answerEndOf(db, sourceId, questionId);
+  return state === "empty" ? "cancelled" : state;
+};
+
+/** answerStateOf のうち、止めも失敗もせずに、本文もツールも無いまま終わった回答を empty として分ける。 */
+export const answerEndOf = (
+  db: Db,
+  sourceId: string,
+  questionId: string,
+): "answering" | "done" | "empty" | "cancelled" | "unsaved" => {
   const question = db
     .select({ seq: messages.seq, metadata: messages.metadata })
     .from(messages)
@@ -147,5 +157,13 @@ export const answerStateOf = (
     ),
   )
     ? "done"
-    : "cancelled";
+    : // 記録や分岐の要約だけなら、回答は保存されていない
+      answers.some(({ parts }) =>
+          typesOf(parts).some(
+            (type) =>
+              type !== "data-thread-note" && type !== "data-branch-summary",
+          ),
+        )
+      ? "empty"
+      : "cancelled";
 };

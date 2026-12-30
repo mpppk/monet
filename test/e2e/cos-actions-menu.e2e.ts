@@ -1,5 +1,6 @@
 import {
   call,
+  chosenAfter,
   openDetail,
   openProposals,
   openSideProposals,
@@ -26,9 +27,13 @@ const registerAll = async (pane: Locator, designId: string) => {
   const { panel, trigger, waiting } = partsOf(pane);
   for (const title of ["認証調査", "CI調査"]) {
     const card = rowOf(panel, title);
-    await (await openDetail(card))
-      .getByRole("combobox", { name: "前提タスク" })
-      .selectOption(designId);
+    const detail = await openDetail(card);
+    // 認証調査には、CoS が前提を付けている
+    if (title === "CI調査")
+      await detail
+        .getByRole("combobox", { name: "前提タスク" })
+        .selectOption(designId);
+    await expect(chosenAfter(card)).toHaveText(/設計/);
     await startsAfter(card).click();
     await expect(card.getByText(/^自動委任 · 設計/)).toBeVisible();
     await trigger.page().keyboard.press("Escape");
@@ -76,7 +81,7 @@ test("自動委任の全停止は常時出さず、推奨アクション全体�
   await expect(stop).toHaveAttribute("aria-disabled", "true");
   await expect(stop).toHaveAttribute(
     "title",
-    "自動で開始する予定の提案はありません",
+    "自動で開始・再開する予定の依頼はありません",
   );
   await stop.click({ force: true });
   await page.keyboard.press("Escape");
