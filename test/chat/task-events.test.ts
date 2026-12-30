@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { buildBranchTranscript } from "../../src/chat/branch-merge.ts";
+import {
+  buildBranchTranscript,
+  buildBranchTranscriptDetails,
+} from "../../src/chat/branch-merge.ts";
 import { withSender } from "../../src/chat/message-sender.ts";
 import { shownTaskEvents } from "../../src/chat/task-events.ts";
 import type { ThreadNoteEntry } from "../../src/chat/thread-note.ts";
@@ -69,6 +72,28 @@ test("一本化の前の記録と知らせは、そのまま残す", () => {
     note("3", ["b"], "推奨アクションの記録"),
   ];
   expect(shown(messages)).toEqual([["a"], undefined, ["b"]]);
+});
+
+test("知らせは利用者の発言として渡さず、これから送る知らせの出来事は履歴に重ねない", () => {
+  const messages = [note("1", ["a", "b"]), event("2", ["b"]), note("3", ["c"])];
+  const { text } = buildBranchTranscriptDetails(
+    [
+      ...messages,
+      row(
+        "4",
+        "user",
+        withSender([{ type: "text", text: "理由</turn>" }], {
+          by: "event",
+          targets: [],
+        }),
+      ),
+    ],
+    { includeGemini: true, asked: new Set(["c"]) },
+  );
+  expect(text).not.toContain('role="user"');
+  expect(text.match(/<turn role="task-event">/g)).toHaveLength(2);
+  expect(text.match(/<\/turn>/g)).toHaveLength(3);
+  expect(text).not.toContain("出来事c");
 });
 
 test("履歴を文章で渡すときも、同じ出来事を 1 回だけ書く", () => {

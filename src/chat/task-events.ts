@@ -6,7 +6,7 @@
  * 記録そのものは消さないので、知らせを保存できなかったときや、知らせより前から分岐したときは、また表示される。
  * サーバと Web UI の両方で使う。
  */
-import { senderOf } from "./message-sender.ts";
+import { type MessageSender, senderOf } from "./message-sender.ts";
 import {
   type ThreadNoteData,
   type ThreadNoteEntry,
@@ -24,6 +24,12 @@ export const eventEntriesOf = ({
   const sender = senderOf(parts);
   return sender?.by === "event" ? sender.entries : undefined;
 };
+
+/** これから送る知らせに書いてある出来事の key。記録と重ねて AI に渡さないために使う。 */
+export const askedKeysOf = (
+  sender: MessageSender | undefined,
+): ReadonlySet<string> =>
+  new Set(sender?.by === "event" ? sender.entries?.map(({ key }) => key) : []);
 
 /** 記録から keys の出来事を除く。一覧が空になれば undefined。 */
 export const withoutEntries = (

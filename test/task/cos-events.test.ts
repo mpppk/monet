@@ -13,7 +13,12 @@ import { shownTaskEvents } from "../../src/chat/task-events.ts";
 import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { isUserTurn } from "../../src/chat/user-turn.ts";
 import { DatabaseError } from "../../src/db/chat-repository.ts";
-import { messages, queuedMessages, usageRecords } from "../../src/db/schema.ts";
+import {
+  chats,
+  messages,
+  queuedMessages,
+  usageRecords,
+} from "../../src/db/schema.ts";
 import type { QueryFunction } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
 import { readAuto, saveAuto } from "../../src/task/cos-auto-entries.ts";
@@ -1074,4 +1079,20 @@ test("送れなかった報告と途切れた報告でも、出来事を欠か�
     `報告: ${finished}`,
     `${finished}（自動の報告を始められませんでした）`,
   ]);
+});
+
+test("利用者が続けて質問したあとに報告を見送っても、見終えた記録で未読にしない", async () => {
+  const s = setupWithoutDaily({ limit: 0 });
+  s.ask("調べて");
+  await s.idle(s.worker);
+  for await (const _ of await s.client.chat.send(question(s)));
+  await s.idle(s.cos);
+  s.db
+    .update(chats)
+    .set({ unreadToken: null })
+    .where(eq(chats.id, s.cos))
+    .run();
+  s.cosEvents.poll();
+  expect(s.shown()[0]).toContain("自動の報告の上限に達しました");
+  expect(unwrap(s.chats.getChatRow(s.cos)).unreadToken).toBeNull();
 });

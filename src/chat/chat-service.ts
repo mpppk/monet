@@ -155,6 +155,7 @@ import {
   SubagentTracker,
 } from "./subagent.ts";
 import type { TaskContextBuilder } from "./task-context.ts";
+import { askedKeysOf } from "./task-events.ts";
 import type { ThreadNoteData } from "./thread-note.ts";
 import { makeTitle } from "./title.ts";
 import { VISUALIZATION_SERVER } from "./visualization.ts";
@@ -413,10 +414,12 @@ type HandoffHistory = { text: string; sideReceiptKeys: string[] };
 
 const handoffHistory = (
   messages: readonly MessageRow[],
+  sender: MessageSender | undefined,
   reason: keyof typeof HANDOFF_PREFACES = "agent-switch",
 ): HandoffHistory | undefined => {
   const transcript = buildBranchTranscriptDetails(messages, {
     includeGemini: true,
+    asked: askedKeysOf(sender),
   });
   return transcript.text === ""
     ? undefined
@@ -1211,6 +1214,7 @@ export const createChatService = (deps: {
               sessionId: null,
               handoff: handoffHistory(
                 params.resumeFallback.history,
+                params.sender,
                 "resume-fallback",
               ),
             };
@@ -1302,11 +1306,7 @@ export const createChatService = (deps: {
               : pendingContextEntries(
                   params.resumeFallback?.history ?? [],
                   undefined,
-                  new Set(
-                    params.sender?.by === "event"
-                      ? params.sender.entries?.map(({ key }) => key)
-                      : [],
-                  ),
+                  askedKeysOf(params.sender),
                 );
           const content =
             pending.length === 0 || typeof params.content === "string"
@@ -1909,7 +1909,7 @@ export const createChatService = (deps: {
     const handoff =
       chat.sessionId === null &&
       messages.some((message) => agentSwitchIn(message) !== undefined)
-        ? handoffHistory(messages)
+        ? handoffHistory(messages, senderOf(parts))
         : undefined;
     return startGeneration({
       chatId: chat.id,
@@ -2285,7 +2285,12 @@ export const createChatService = (deps: {
               ...resumeOf(created),
               // 分岐点から再開できなければ、分岐点までの履歴を渡して新しいセッションで始める（#724）
               ...(switched
-                ? { handoff: handoffHistory(history) }
+                ? {
+                    handoff: handoffHistory(
+                      history,
+                      senderOf(input.message.parts),
+                    ),
+                  }
                 : { resumeFallback: { history } }),
               content: toUserContent(input.message.parts),
               taskId: created.taskId,
@@ -2425,7 +2430,7 @@ export const createChatService = (deps: {
           sessionId: forkSessionId,
           handoff:
             forkSessionId === null && lastSwitch >= 0
-              ? handoffHistory(prior)
+              ? handoffHistory(prior, senderOf(userMessage.parts))
               : undefined,
           content: toUserContent(userMessage.parts),
           cosEnvironmentId: isCos(chat) ? chat.environmentId : null,

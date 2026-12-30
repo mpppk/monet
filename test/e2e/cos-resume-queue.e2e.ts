@@ -137,6 +137,20 @@ for (const place of ["メイン", "サイドチャット", "別ウィンドウ"]
       "href",
       `/c/${chatId}`,
     );
+    // 最前面に出る予約の欄の中でも、説明が後ろに隠れない
+    const open = details.getByRole("button", {
+      name: /をサイドチャットで開く$/,
+    });
+    if (place !== "別ウィンドウ") {
+      await open.hover();
+      const tip = page.getByRole("tooltip");
+      await expect(tip).toBeVisible();
+      expect(
+        await tip.evaluate((node) => node.closest("[popover]") !== null),
+      ).toBe(true);
+      await details.page().mouse.move(0, 0);
+      await expect(tip).toHaveCount(0);
+    }
 
     await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
     expect(resumes).toEqual([]);

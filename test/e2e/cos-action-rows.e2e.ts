@@ -177,6 +177,8 @@ test("始める前と開始済みのアクションを一つの一覧に1件1行
   await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
   await page.setViewportSize({ width: 320, height: 800 });
   await expectAligned(main, 2);
+  // 上に記録が増えると縦に隠れるので、横に収まるかだけを確かめる
+  await badge.scrollIntoViewIfNeeded();
   await expect(badge).toBeInViewport({ ratio: 1 });
   const clipped = await long
     .getByRole("button", { name: LONG, exact: true })

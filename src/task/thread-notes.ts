@@ -219,6 +219,7 @@ export const appendThreadNote = (
 
 /**
  * 会話の記録にある key の出来事を、next に書き換える。同じ記録に next と同じ key の古い出来事があれば置き換える。
+ * 記録より後に利用者が質問していれば、もう見ているので未読にしない。
  * 記録に無いときと、自動の報告の知らせに書いて会話に送ったあとは、何もせず false を返す。
  */
 export const amendThreadNoteEntry = (
@@ -244,7 +245,7 @@ export const amendThreadNoteEntry = (
             .orderBy(desc(messages.seq))
             .all();
           if (rows.some(({ role }) => role === "user")) return false;
-          for (const { id, parts } of rows) {
+          for (const { id, seq, parts } of rows) {
             const note = threadNoteOf(parts);
             if (!note?.entries?.some((entry) => entry.key === key)) continue;
             const entries = note.entries
@@ -256,9 +257,22 @@ export const amendThreadNoteEntry = (
               })
               .where(eq(messages.id, id))
               .run();
+            const asked = tx
+              .select({ id: messages.id })
+              .from(messages)
+              .where(
+                and(
+                  eq(messages.chatId, chatId),
+                  eq(messages.role, "user"),
+                  gt(messages.seq, seq),
+                ),
+              )
+              .get();
             tx.update(chats)
               .set({
-                ...(options.unread ? { unreadToken: crypto.randomUUID() } : {}),
+                ...(options.unread && asked === undefined
+                  ? { unreadToken: crypto.randomUUID() }
+                  : {}),
                 updatedAt: options.now?.() ?? new Date(),
               })
               .where(eq(chats.id, chatId))
