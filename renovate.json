@@ -7,6 +7,7 @@
   "prConcurrentLimit": 5,
   "dependencyDashboard": { "enabled": true },
   "automerge": false,
+  "platformAutomerge": false,
   "vulnerabilityAlerts": {
     "schedule": [],
     "minimumReleaseAge": null,
@@ -14,6 +15,10 @@
     "automerge": false
   },
   "packageRules": [
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
     {
       "matchManagers": ["bun", "npm"],
       "matchDepTypes": ["dependencies", "devDependencies"],
