@@ -3,6 +3,7 @@ import {
   buildBranchTranscript,
   buildBranchTranscriptDetails,
 } from "../../src/chat/branch-merge.ts";
+import { geminiHistory } from "../../src/chat/gemini-context.ts";
 import { withSender } from "../../src/chat/message-sender.ts";
 import { shownTaskEvents } from "../../src/chat/task-events.ts";
 import type { ThreadNoteEntry } from "../../src/chat/thread-note.ts";
@@ -104,4 +105,16 @@ test("履歴を文章で渡すときも、同じ出来事を 1 回だけ書く",
   ]);
   for (const key of ["a", "b", "c"])
     expect(text.split(`出来事${key}`), key).toHaveLength(2);
+});
+
+test("Gemini に渡す履歴には、記録と同じく monet の知らせを含めない", () => {
+  const messages = [
+    row("1", "user", [{ type: "text", text: "質問です" }]),
+    note("2", ["a"]),
+    event("3", ["a"]),
+    row("4", "assistant", [{ type: "text", text: "報告です" }]),
+  ];
+  expect(geminiHistory(messages)).toBe(
+    "## 質問\n\n質問です\n\n## 回答\n\n報告です",
+  );
 });
