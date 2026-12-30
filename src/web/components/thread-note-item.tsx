@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import {
   COS_ACTION_NOTE_TITLE,
   COS_REPLY_NOTE_TITLE,
+  TASK_EVENT_TITLE,
   type ThreadNoteData,
   type ThreadNoteEntry,
   type ThreadNoteReply,
@@ -14,16 +15,25 @@ import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
 import { TaskStatusChange } from "./task-status-change.tsx";
 import { Button } from "./ui/button.tsx";
+import { Tooltip } from "./ui/tooltip.tsx";
 import { WorkerLink } from "./worker-link.tsx";
+
+/** 記録の印。カードの見出しと、見出しを出さない推奨アクションの記録の行頭で共用する。 */
+const NoteIcon = () => (
+  <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+);
 
 /** 会話の中で、利用者の発言や AI の回答と区別して出すカードの枠と見出し。 */
 const NoteCard = ({
   heading,
+  compact = false,
   detail,
   children,
   ...data
 }: {
   heading: string;
+  /** 見出しを画面に出さず、読み上げの名前だけに使う。 */
+  compact?: boolean;
   detail?: ReactNode;
   children: ReactNode;
   "data-thread-note"?: boolean;
@@ -33,28 +43,59 @@ const NoteCard = ({
   <section
     {...data}
     aria-label={heading}
-    className="flex flex-col gap-2 rounded-lg border border-dashed bg-muted/30 p-3 text-sm"
+    className={cn(
+      "flex flex-col gap-2 rounded-lg border border-dashed bg-muted/30 text-sm",
+      compact ? "px-3 py-2" : "p-3",
+    )}
   >
-    <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="flex items-center gap-1.5 font-medium">
-        <Bell className="size-4 text-muted-foreground" aria-hidden />
-        {heading}
-      </span>
-      {detail}
-    </header>
+    {!compact && (
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="flex items-center gap-1.5 font-medium">
+          <NoteIcon />
+          {heading}
+        </span>
+        {detail}
+      </header>
+    )}
     {children}
   </section>
 );
 
-/** 自動の報告を始めるために monet が送ったメッセージ（送信元が event）。利用者の発言ではない（#1274）。 */
-export const TaskEventItem = ({ children }: { children: ReactNode }) => (
-  <NoteCard heading="タスクイベント" data-task-event>
+/**
+ * 自動の報告を始めるために monet が送ったメッセージ（送信元が event）。利用者の発言ではない（#1274）。
+ * 知らせた出来事を持つなら、AI を起動しない記録と同じ一覧で出す。持たない以前のものは本文を出す。
+ */
+export const TaskEventItem = ({
+  shown,
+  onOpenChat,
+  children,
+}: {
+  shown?: { entries: ThreadNoteEntry[]; repeated: number } | undefined;
+  onOpenChat?: ((chatId: string) => void) | undefined;
+  /** 本文。 */
+  children: ReactNode;
+}) => (
+  <NoteCard heading={TASK_EVENT_TITLE} data-task-event>
     {/* 質問と同じく、短ければ回答を読む間も上端に残す（sticky-question.ts が測る） */}
     <div
       data-user-message-body
-      className="whitespace-pre-wrap [overflow-wrap:anywhere]"
+      className={cn(
+        "[overflow-wrap:anywhere]",
+        shown === undefined && "whitespace-pre-wrap",
+      )}
     >
-      {children}
+      {shown === undefined ? (
+        children
+      ) : (
+        <>
+          <EntryList entries={shown.entries} onOpenChat={onOpenChat} />
+          {shown.repeated > 0 && (
+            <p className="text-muted-foreground">
+              途切れた自動の報告をやり直します（{shown.repeated} 件）。
+            </p>
+          )}
+        </>
+      )}
     </div>
   </NoteCard>
 );
@@ -113,13 +154,79 @@ const ReplyEntry = ({
   );
 };
 
+/**
+ * 推奨アクションの記録 1 件分。1 行に収め、長い名前は「を開始」などを残して省略する。
+ * 全文とタスク名は、マウスを重ねるかフォーカスすると出す。
+ */
+const ActionEntry = ({
+  action,
+  chatId,
+}: {
+  action: NonNullable<ReturnType<typeof cosActionOf>>;
+  /** 担当の会話。開けなければ undefined。 */
+  chatId: string | undefined;
+}) => {
+  const phrase = COS_ACTION_PHRASES[action.kind];
+  const task =
+    action.taskName === undefined ? undefined : `タスク: ${action.taskName}`;
+  return (
+    <li className="py-0.5">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <NoteIcon />
+        <Tooltip
+          asChild
+          describeTrigger={false}
+          interactive={false}
+          triggerContent={
+            <span className="flex min-w-0 whitespace-nowrap">
+              <span className="shrink-0">「</span>
+              {chatId !== undefined ? (
+                <WorkerLink
+                  chatId={chatId}
+                  description={task}
+                  className="min-w-0 truncate"
+                >
+                  {action.title}
+                </WorkerLink>
+              ) : (
+                // 開く会話が無くても、キーボードで全文を確かめられるようにする
+                <button
+                  type="button"
+                  aria-description={task}
+                  className="min-w-0 cursor-default truncate rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  {action.title}
+                </button>
+              )}
+              <span className="shrink-0">」{phrase}</span>
+            </span>
+          }
+        >
+          「{action.title}」{phrase}
+          {task !== undefined && (
+            <span className="block text-muted-foreground text-xs">{task}</span>
+          )}
+        </Tooltip>
+      </div>
+      {action.reason !== undefined && (
+        <span className="block pl-5.5 text-muted-foreground text-xs [overflow-wrap:anywhere]">
+          理由: {action.reason}
+        </span>
+      )}
+    </li>
+  );
+};
+
 const NoteEntry = ({
   entry,
+  icon,
   action,
   reply,
   onOpenChat,
 }: {
   entry: ThreadNoteEntry;
+  /** 見出しの代わりに、行頭へ記録の印を出す。 */
+  icon: boolean;
   /** 推奨アクションの記録として短く出せるときの値。 */
   action: ReturnType<typeof cosActionOf>;
   /** 確認事項への回答の記録として出せるときの値。 */
@@ -137,29 +244,15 @@ const NoteEntry = ({
     );
   if (action !== undefined)
     return (
-      <li className="py-0.5 [overflow-wrap:anywhere]">
-        「
-        {chatId !== undefined && onOpenChat !== undefined ? (
-          <WorkerLink chatId={chatId}>{action.title}</WorkerLink>
-        ) : (
-          action.title
-        )}
-        」{COS_ACTION_PHRASES[action.kind]}
-        {action.taskName !== undefined && (
-          <span className="block text-muted-foreground text-xs">
-            {action.taskName}
-          </span>
-        )}
-        {action.reason !== undefined && (
-          <span className="block text-muted-foreground text-xs">
-            理由: {action.reason}
-          </span>
-        )}
-      </li>
+      <ActionEntry
+        action={action}
+        chatId={onOpenChat === undefined ? undefined : chatId}
+      />
     );
   const status = cosStatusOf(entry);
   return (
     <li className="flex min-h-8 items-center gap-2">
+      {icon && <NoteIcon />}
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         {status === undefined ? (
           text
@@ -188,6 +281,33 @@ const NoteEntry = ({
     </li>
   );
 };
+
+const EntryList = ({
+  entries,
+  title,
+  onOpenChat,
+}: {
+  entries: readonly ThreadNoteEntry[];
+  /** 記録の見出し。出し方の違う記録を見分ける。 */
+  title?: string | undefined;
+  onOpenChat: ((chatId: string) => void) | undefined;
+}) =>
+  entries.length > 0 && (
+    <ul data-thread-note-entries className="flex flex-col gap-1">
+      {entries.map((entry) => (
+        <NoteEntry
+          key={entry.key}
+          entry={entry}
+          icon={title === COS_ACTION_NOTE_TITLE}
+          action={
+            title === COS_ACTION_NOTE_TITLE ? cosActionOf(entry) : undefined
+          }
+          reply={title === COS_REPLY_NOTE_TITLE ? cosReplyOf(entry) : undefined}
+          onOpenChat={onOpenChat}
+        />
+      ))}
+    </ul>
+  );
 
 /**
  * スレッド末尾へ自動で追記された記録カード（#851）。
@@ -222,6 +342,7 @@ export const ThreadNoteItem = ({
   return (
     <NoteCard
       heading={heading}
+      compact={actions}
       data-thread-note
       data-thread-note-kind={data.kind}
       detail={
@@ -247,17 +368,11 @@ export const ThreadNoteItem = ({
           </div>
         )}
       {data.entries !== undefined && (
-        <ul data-thread-note-entries className="flex flex-col gap-1">
-          {data.entries.map((entry) => (
-            <NoteEntry
-              key={entry.key}
-              entry={entry}
-              action={actions ? cosActionOf(entry) : undefined}
-              reply={replies ? cosReplyOf(entry) : undefined}
-              onOpenChat={onOpenChat}
-            />
-          ))}
-        </ul>
+        <EntryList
+          entries={data.entries}
+          title={data.title}
+          onOpenChat={onOpenChat}
+        />
       )}
       {data.body !== undefined && data.body.trim() !== "" && (
         <div data-thread-note-body>

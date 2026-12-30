@@ -186,6 +186,24 @@ test("担当への直接の指示と再起動で最新の結果を読み、進�
   expect(
     service.list(id, () => [{ toolName: "AskUserQuestion" }])[0]?.report?.state,
   ).toBe("入力待ち");
+  // 予約が残ったまま一時停止し、担当が動いていないときだけ、利用者の再開が要ると示す
+  const pausedWith = (status: typeof target.status, queued: boolean) => {
+    db.delete(queuedMessages).run();
+    if (queued)
+      db.insert(queuedMessages)
+        .values({ id: "q", chatId: target.id, position: 0, parts: [] })
+        .run();
+    state(status);
+    return report()?.paused;
+  };
+  expect(pausedWith("idle", true)).toBe(false);
+  db.update(chats)
+    .set({ queuePaused: true })
+    .where(eq(chats.id, target.id))
+    .run();
+  expect(pausedWith("idle", true)).toBe(true);
+  expect(pausedWith("running", true)).toBe(false);
+  expect(pausedWith("idle", false)).toBe(false);
   state("error");
   expect(report()?.state).toBe("エラー");
   state("idle");
@@ -209,6 +227,23 @@ test("担当への直接の指示と再起動で最新の結果を読み、進�
   add(0, "user", "調査");
   add(1, "assistant", "処理中", true);
   expect(report()?.state).toBe("中断");
+  // 中断のあとにタスクの状態の変更などの記録が足されても、回答が終わったことにしない
+  for (const [index, type] of [
+    "data-thread-note",
+    "data-branch-summary",
+    "data-merge-receipt",
+  ].entries()) {
+    db.insert(messages)
+      .values({
+        chatId: target.id,
+        id: type,
+        seq: 10 + index,
+        role: "assistant",
+        parts: [{ type, data: {} }],
+      })
+      .run();
+    expect(report()).toMatchObject({ state: "中断", answerId: "1" });
+  }
   add(2, "user", "追加指示");
   add(4, "assistant", "詳細\n\n結論はAです。次はBです。補足です。");
   add(3, "assistant", "前の回答");
@@ -352,7 +387,7 @@ test("提案に前提タスクと理由を付けられ、指定できない前�
     [{ after_task_id: "missing" }, "この環境に見つかりません"],
     [{ after_task_id: archived.id }, "アーカイブ済み"],
     [{ after_task_id: task.id }, "提案先と同じ"],
-    [{ after_reason: "理由だけ" }, "after_task_id と一緒に"],
+    [{ after_reason: "理由だけ" }, "after_task_ids と一緒に"],
   ] as const) {
     const result = await propose(extra);
     expect(result.isError).toBe(true);
@@ -367,7 +402,11 @@ test("提案に前提タスクと理由を付けられ、指定できない前�
   expect(registered.content[0]?.text).toContain(
     "手動では未完了でも開始できます",
   );
-  expect(service.list(id)[0]?.proposal).toMatchObject(extra);
+  // 1 件だけ渡す以前の形も、一覧として保存する
+  expect(service.list(id)[0]?.proposal).toMatchObject({
+    after_task_ids: [dep.id],
+    after_reason: extra.after_reason,
+  });
   const delegations = async () =>
     JSON.parse(
       (await tools.inspect({ task_id: task.id })).content[0]?.text ?? "",
@@ -378,8 +417,8 @@ test("提案に前提タスクと理由を付けられ、指定できない前�
       title: "認証調査",
       chat_id: null,
       state: "確認待ち",
-      ...extra,
-      after_task_name: "設計",
+      after_reason: extra.after_reason,
+      after_tasks: [{ task_id: dep.id, name: "設計" }],
     },
   ]);
   // 提案のあとで別の環境に移ったタスクの名前は返さない
@@ -387,7 +426,9 @@ test("提案に前提タスクと理由を付けられ、指定できない前�
     .set({ environmentId: other.environmentId })
     .where(eq(taskTable.id, dep.id))
     .run();
-  expect((await delegations())[0].after_task_name).toContain("見つかりません");
+  expect((await delegations())[0].after_tasks[0].name).toContain(
+    "見つかりません",
+  );
 });
 
 test("前提付きの提案も自動では始めず、手動の開始は前提が未完了でもできる（#1216）", async () => {
@@ -450,9 +491,14 @@ test("前提が未完了の理由は、自動委任の待機と同じ判定で�
   db.update(taskChecklistItems).set({ done: true }).run();
   expect(unmet()).toBeNull();
   expect(reason()).toBeNull();
-  // アーカイブすると候補から外れる
+  // 完了したあとでアーカイブしても、済んだ前提として扱う
   set({ archivedAt: new Date() });
+  expect(unmet()).toBeNull();
+  expect(reason()).toBeNull();
+  // 終わらないままアーカイブすると候補から外れ、待ち続ける
+  set({ status: "in_progress" });
   expect(unmet()).toBeUndefined();
+  expect(reason()).toBe("タスクが見つかりません");
 });
 
 test("完了待ちの前提タスクは、名前ではなく ID で担当の会話と対応付ける", async () => {
@@ -469,11 +515,12 @@ test("完了待ちの前提タスクは、名前ではなく ID で担当の会�
   chat(twin.id);
   quota();
   const waiting = () =>
-    auto.status(id)?.waiting.find((w) => w.after === dep.id);
-  const opened = () => waiting()?.prerequisite?.chats.map((c) => c.id);
+    auto.status(id)?.waiting.find((w) => w.after.includes(dep.id));
+  const opened = () =>
+    waiting()?.prerequisites[0]?.task?.chats.map((c) => c.id);
 
   add(dep.id);
-  expect(waiting()?.prerequisite).toEqual({
+  expect(waiting()?.prerequisites[0]?.task).toEqual({
     taskId: dep.id,
     name: "設計",
     chats: [],
@@ -519,7 +566,9 @@ test("完了待ちの前提タスクは、名前ではなく ID で担当の会�
   });
   expect(waiting()).toMatchObject({
     reason: "調査 の完了待ち",
-    prerequisite: { taskId: root.id, chats: [{ id: rootChat.id }] },
+    prerequisites: [
+      { task: { taskId: root.id, chats: [{ id: rootChat.id }] } },
+    ],
   });
   auto.configure(id, { kind: "remove", requestId: job.id });
   expect(service.act(id, job.id, false).error).toBeNull();
@@ -532,7 +581,7 @@ test("完了待ちの前提タスクは、名前ではなく ID で担当の会�
     .run();
   expect(waiting()).toMatchObject({
     reason: "設計 は保留中",
-    prerequisite: null,
+    prerequisites: [{ text: "設計 は保留中", task: null }],
   });
 });
 
@@ -1481,7 +1530,7 @@ test("前提付きの提案は自動委任で待ち、前提が完了したら�
   auto.configure(id, {
     kind: "add",
     requestId: row.id,
-    after: row.proposal.after_task_id ?? null,
+    after: row.after,
   });
   auto.poll();
   expect(auto.status(id)?.waiting[0]?.reason).toBe("前提 の完了待ち");
@@ -1516,12 +1565,12 @@ test("前提付きの提案でも worktree を使え、前提の完了後に始�
       auto.configure(id, {
         kind: "add",
         requestId,
-        after: row("A").proposal.after_task_id ?? null,
+        after: row("A").proposal.after_task_ids ?? null,
         worktree: true,
       });
       await auto.poll();
       expect(waiting(requestId)).toMatchObject({
-        after: "before",
+        after: ["before"],
         worktree: true,
         reason: "前提 の完了待ち",
       });
@@ -1554,7 +1603,7 @@ test("自動委任で worktree を作っている間に書き換え・取り下�
       expect(row("A")).toMatchObject({ chatId: null, error: null });
       expect(row("A").proposal).toMatchObject({
         selectedWorktree: true,
-        selectedAfter: null,
+        selectedAfter: [],
         revision: { number: 1, autoReleased: true },
       });
       // 書き換え前の画面からは登録できない

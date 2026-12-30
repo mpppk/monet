@@ -81,7 +81,14 @@ import {
   removeQuotePair,
 } from "../../chat/quote-batch.ts";
 import { SLEEP_CONTINUE_PROMPT } from "../../chat/sleep-interruption.ts";
-import { isThreadNoteMessage, threadNoteOf } from "../../chat/thread-note.ts";
+import {
+  type ShownTaskEvents,
+  shownTaskEvents,
+} from "../../chat/task-events.ts";
+import {
+  isThreadNoteMessage,
+  type ThreadNoteEntry,
+} from "../../chat/thread-note.ts";
 import { startsWithUrl } from "../../chat/title.ts";
 import { visualizationOf } from "../../chat/visualization.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
@@ -140,6 +147,11 @@ import { rememberView } from "../lib/last-view.ts";
 import { linkServiceOf } from "../lib/link-service.ts";
 import { linkify } from "../lib/linkify.ts";
 import { registerNoteModel } from "../lib/note-model.ts";
+import {
+  foldNotices,
+  type NoticeFold,
+  type ShownItem,
+} from "../lib/notice-folds.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { estimatePromptCache } from "../lib/prompt-cache.ts";
@@ -162,7 +174,7 @@ import { TaskLinksContext } from "../lib/task-links.ts";
 import { collectEditedRelationGraphLinks } from "../lib/tool-display.ts";
 import { useUnreadAnswers } from "../lib/unread-answers.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
-import { useOpenAtBottom } from "../lib/use-open-at-bottom.ts";
+import { useScrollPosition } from "../lib/use-scroll-position.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
 import { cn } from "../lib/utils.ts";
 import {
@@ -446,6 +458,31 @@ const AnswerDisclosureButton = ({
   );
 };
 
+/** 折りたたんだ自動通知のまとまりを、元の位置で開閉する。 */
+const NoticeFoldButton = ({
+  count,
+  open,
+  onToggle,
+}: {
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+}) => (
+  <Button
+    variant="ghost"
+    size="sm"
+    className="self-start font-normal text-muted-foreground"
+    aria-expanded={open}
+    onClick={onToggle}
+  >
+    <ChevronRight
+      aria-hidden
+      className={cn("transition-transform", open && "rotate-90")}
+    />
+    自動通知（{count}件）
+  </Button>
+);
+
 const useAnswerDisclosure = (latestId: string | undefined) => {
   const [disclosure, setDisclosure] = useState({
     latestId,
@@ -686,6 +723,8 @@ const MessageView = ({
   locateQuote,
   interrupted = false,
   onSendFollowUp,
+  shownEvents,
+  onOpenChat,
 }: {
   api: ApiClient;
   chatId: string;
@@ -721,6 +760,10 @@ const MessageView = ({
    * この会話に続けてメッセージを送る（生成中なら予約にする）。Slack の下書きの「送る」（#477）に使う。
    */
   onSendFollowUp?: ((text: string) => Promise<void>) | undefined;
+  /** 自動の報告を始めた知らせのとき、ここで出す出来事。 */
+  shownEvents?: { entries: ThreadNoteEntry[]; repeated: number } | undefined;
+  /** 出来事に関係する会話を開く。開けなければ undefined。 */
+  onOpenChat?: ((chatId: string) => void) | undefined;
 }) => {
   // 回答の中のタスクへのリンク（#363）
   const taskLinks = useContext(TaskLinksContext);
@@ -752,7 +795,7 @@ const MessageView = ({
   if (message.role === "user" && senderOf(message.parts)?.by === "event") {
     return (
       <>
-        <TaskEventItem>
+        <TaskEventItem shown={shownEvents} onOpenChat={onOpenChat}>
           <LinkifiedText text={textOf(message)} />
         </TaskEventItem>
         <AnswerUnsavedNotice message={message} />
@@ -2720,12 +2763,30 @@ export const ChatView = ({
       return shown > 0 || (busy && turn === latestTurn) ? [question.id] : [];
     });
 
+  /** 利用者が開いた、自動通知のまとまり。 */
+  const [openNotices, setOpenNotices] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
   const focusMessageId = focusMessage?.messageId;
   const focusIndex = messages.findIndex((m) => m.id === focusMessageId);
   const focusVisible = focusIndex >= 0 && focusIndex < visibleCount;
   // 会話を開いたら一番下を表示する。検索結果などから発言を開いたときは、その発言を優先する（#1259）
   const lastMessage = messages.at(-1);
-  const keepPosition = useOpenAtBottom({
+  // 戻る・進むで開いたときは、離れたときの位置と、開いていた回答を戻す
+  const chatPath = pathForChat(chat.id);
+  const keepPosition = useScrollPosition({
+    memoryKey: side ? `side:${chatPath}` : chatPath,
+    openAtBottom: true,
+    details: () => ({
+      open: toggleableIds.filter(isOpen),
+      closed: toggleableIds.filter((id) => !isOpen(id)).slice(-1),
+      notices: [...openNotices],
+    }),
+    onRestore: ({ open, closed, notices }) => {
+      setMany(open, true);
+      setMany(closed, false);
+      setOpenNotices(new Set(notices));
+    },
     root,
     viewport: transcript,
     content: transcriptContent,
@@ -2769,6 +2830,17 @@ export const ChatView = ({
     [answerToggleKey, side],
   );
 
+  /** 折りたたむ自動通知。表示する順が決まってから入れる。 */
+  const noticeFoldsRef = useRef<ReadonlyMap<string, NoticeFold>>(new Map());
+  const setNoticesOpen = useCallback((key: string, open: boolean) => {
+    setOpenNotices((current) => {
+      const next = new Set(current);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
   // 検索結果から開いた発言へ移動し、しばらく強調する
   const [highlighted, setHighlighted] = useState<typeof focusMessage>();
   const focusAnswerId = turns.find(
@@ -2782,10 +2854,12 @@ export const ChatView = ({
       return;
     }
     if (focusAnswerId !== undefined) setOpen(focusAnswerId, true);
+    const fold = noticeFoldsRef.current.get(focusMessage.messageId);
+    if (fold !== undefined) setNoticesOpen(fold.key, true);
     setHighlighted(focusMessage);
     const timer = setTimeout(() => setHighlighted(undefined), 2500);
     return () => clearTimeout(timer);
-  }, [focusMessage, focusVisible, focusAnswerId, setOpen]);
+  }, [focusMessage, focusVisible, focusAnswerId, setOpen, setNoticesOpen]);
   useEffect(() => {
     if (highlighted === undefined) return;
     cancelPositionRestore();
@@ -3580,6 +3654,12 @@ export const ChatView = ({
     return { hiddenReceipts, groups, startForResult };
   }, [messages, firstVisible, visibleCount, inheritedCount]);
 
+  // 自動の報告の知らせで出す出来事は、記録に重ねて出さない。表示していない知らせの分は、記録に出す
+  const taskEvents: ShownTaskEvents<ChatUIMessage> = useMemo(
+    () => shownTaskEvents(messages.slice(0, visibleCount)),
+    [messages, visibleCount],
+  );
+
   const renderBranchSummary = (
     message: ChatUIMessage,
     index: number,
@@ -3601,7 +3681,7 @@ export const ChatView = ({
           }}
         />
       );
-    const note = threadNoteOf(message.parts);
+    const note = taskEvents.notes.get(message);
     if (note !== undefined) {
       const openChat = onOpenChat ?? onSelectBranch;
       const sourceChatId = note.sourceChatId;
@@ -3814,9 +3894,111 @@ export const ChatView = ({
     );
   };
 
+  /** 1 つのターンで表示するもの。回答、そのあとに出す記録など、承認待ちの順に並べる。 */
+  const contentsOf = (turn: Turn) => {
+    const answerStart =
+      turn.question === undefined ? turn.start : turn.start + 1;
+    const visibleAnswers = turn.answers.slice(0, visibleCount - answerStart);
+    // 分岐から取り込んだ要約（#481）や記録（#851）は、回答の開閉によらず回答のあとに出す
+    const isMerged = (message: ChatUIMessage) =>
+      geminiQuestionOf(message) !== undefined ||
+      isBranchSummaryMessage(message) ||
+      isThreadNoteMessage(message) ||
+      agentSwitchIn(message) !== undefined;
+    const answers = visibleAnswers.filter((message) => !isMerged(message));
+    const merged = visibleAnswers.flatMap((message, index) =>
+      !hiddenReceipts.has(message.id) &&
+      isMerged(message) &&
+      !(
+        isThreadNoteMessage(message) &&
+        taskEvents.notes.get(message) === undefined
+      )
+        ? [{ message, index: answerStart + index }]
+        : [],
+    );
+    const pending = answers.flatMap((message) =>
+      message.parts.flatMap((part) =>
+        part.type === "data-approval" && part.data.status === "pending"
+          ? [part.data]
+          : [],
+      ),
+    );
+    return { answerStart, visibleAnswers, answers, merged, pending };
+  };
+  /** 会話の途中に、分岐元から引き継いだ範囲との境目を出す位置か。 */
+  const isInheritedEnd = (index: number) =>
+    !side && inheritedCount > 0 && index === inheritedCount;
+  const shownTurns = turns
+    .filter(({ start }) => start >= firstVisible && start < visibleCount)
+    .map((turn) => ({ turn, contents: contentsOf(turn) }));
+  const noticeFolds = foldNotices(
+    shownTurns.flatMap(({ turn: { question, start }, contents }) => {
+      const itemOf = (
+        { id }: ChatUIMessage,
+        index: number,
+        kind: ShownItem["kind"],
+      ): ShownItem[] => [
+        ...(isInheritedEnd(index)
+          ? [{ id: `inherited:${id}`, kind: "other" as const }]
+          : []),
+        { id, kind },
+      ];
+      return [
+        ...(question === undefined
+          ? []
+          : itemOf(
+              question,
+              start,
+              senderOf(question.parts)?.by !== "event"
+                ? "message"
+                : // 回答を保存できなかった警告は隠さない
+                  question.metadata?.answerSaveFailure === undefined
+                  ? "notice"
+                  : "other",
+            )),
+        ...contents.answers.flatMap((message) =>
+          itemOf(
+            message,
+            contents.answerStart + contents.visibleAnswers.indexOf(message),
+            "message",
+          ),
+        ),
+        ...contents.merged.flatMap(({ message, index }) =>
+          itemOf(
+            message,
+            index,
+            isThreadNoteMessage(message) ? "notice" : "other",
+          ),
+        ),
+        ...contents.pending.map(({ approvalId }) => ({
+          id: approvalId,
+          kind: "other" as const,
+        })),
+      ];
+    }),
+  );
+  noticeFoldsRef.current = noticeFolds;
+  /** 折りたたまれている通知か。 */
+  const isFolded = (id: string) => {
+    const fold = noticeFolds.get(id);
+    return fold !== undefined && !openNotices.has(fold.key);
+  };
+  const renderNoticeFold = (id: string) => {
+    const fold = noticeFolds.get(id);
+    if (fold?.key !== id) return undefined;
+    const open = openNotices.has(id);
+    return (
+      <NoticeFoldButton
+        count={fold.count}
+        open={open}
+        onToggle={() => setNoticesOpen(id, !open)}
+      />
+    );
+  };
+
   const renderMessage = (message: ChatUIMessage, index: number) => (
     <Fragment key={message.id}>
-      {!side && inheritedCount > 0 && index === inheritedCount && (
+      {isInheritedEnd(index) && (
         <InheritedDivider
           parent={forkOriginOf(chat, branches)}
           onOpen={
@@ -3826,8 +4008,11 @@ export const ChatView = ({
           }
         />
       )}
+      {renderNoticeFold(message.id)}
       <div
         ref={index === lastQuestionIndex ? lastQuestionRef : undefined}
+        // 高さの計測や発言への移動の対象として残し、表示だけを消す
+        hidden={isFolded(message.id)}
         data-message-id={message.id}
         data-message-chat={chat.id}
         {...(index === lastQuestionIndex
@@ -3910,6 +4095,12 @@ export const ChatView = ({
               onRespond={respond}
               locateQuote={quoteLocator}
               onSendFollowUp={sendFollowUp}
+              shownEvents={taskEvents.events.get(message)}
+              onOpenChat={
+                branchFrom === undefined
+                  ? (onOpenChat ?? onSelectBranch)
+                  : undefined
+              }
             />
           )}
         {message.role === "assistant" &&
@@ -4578,171 +4769,146 @@ export const ChatView = ({
                 }
               />
             )}
-            {turns
-              .filter(
-                ({ start }) => start >= firstVisible && start < visibleCount,
-              )
-              .map((turn) => {
-                const { question, start } = turn;
-                const answerStart = question === undefined ? start : start + 1;
-                const visibleAnswers = turn.answers.slice(
-                  0,
-                  visibleCount - answerStart,
+            {shownTurns.map(({ turn, contents }) => {
+              const { question, start } = turn;
+              const { answerStart, visibleAnswers, answers, merged, pending } =
+                contents;
+              const open = question === undefined || isOpen(question.id);
+              const answerId = `answer-${question?.id ?? visibleAnswers[0]?.id}`;
+              const hasAnswer =
+                answers.length > 0 || (busy && turn === latestTurn);
+              // 閉じている回答は、「回答を開く」の代わりに要約を出す
+              const outcome = outcomeOf(answers);
+              const summary = open ? undefined : outcome?.summary;
+              // 折りたたんだ通知だけのターンは、余白も回答の操作も残さない
+              const folded =
+                question !== undefined && !hasAnswer && isFolded(question.id);
+              const hidden =
+                folded &&
+                [question, ...merged.map(({ message }) => message)].every(
+                  ({ id }) => isFolded(id) && noticeFolds.get(id)?.key !== id,
                 );
-                // 分岐から取り込んだ要約（#481）や記録（#851）は、回答の開閉によらず回答のあとに出す
-                const answers = visibleAnswers.filter(
-                  (message) =>
-                    !geminiQuestionOf(message) &&
-                    !isBranchSummaryMessage(message) &&
-                    !isThreadNoteMessage(message) &&
-                    agentSwitchIn(message) === undefined,
-                );
-                const merged = visibleAnswers.flatMap((message, index) =>
-                  !hiddenReceipts.has(message.id) &&
-                  (geminiQuestionOf(message) ||
-                    isBranchSummaryMessage(message) ||
-                    isThreadNoteMessage(message) ||
-                    agentSwitchIn(message) !== undefined)
-                    ? [
-                        {
-                          message,
-                          index: answerStart + index,
-                        },
-                      ]
-                    : [],
-                );
-                const pending = answers.flatMap((message) =>
-                  message.parts.flatMap((part) =>
-                    part.type === "data-approval" &&
-                    part.data.status === "pending"
-                      ? [part.data]
-                      : [],
-                  ),
-                );
-                const open = question === undefined || isOpen(question.id);
-                const answerId = `answer-${question?.id ?? visibleAnswers[0]?.id}`;
-                const hasAnswer =
-                  answers.length > 0 || (busy && turn === latestTurn);
-                // 閉じている回答は、「回答を開く」の代わりに要約を出す
-                const outcome = outcomeOf(answers);
-                const summary = open ? undefined : outcome?.summary;
-                return (
+              return (
+                <div
+                  key={question?.id ?? visibleAnswers[0]?.id}
+                  hidden={hidden}
+                  className="flex flex-col gap-3"
+                >
+                  {question !== undefined && renderMessage(question, start)}
                   <div
-                    key={question?.id ?? visibleAnswers[0]?.id}
-                    className="flex flex-col gap-3"
+                    hidden={folded}
+                    className="flex flex-col gap-1 empty:hidden"
                   >
-                    {question !== undefined && renderMessage(question, start)}
-                    <div className="flex flex-col gap-1 empty:hidden">
-                      {question !== undefined && hasAnswer && (
-                        <AnswerDisclosureButton
-                          open={open}
-                          answerId={answerId}
-                          summary={summary}
-                          unread={isUnreadAnswer(question)}
-                          onToggle={() => setOpen(question.id, !open)}
-                        />
-                      )}
-                      {outcome?.summaryError !== undefined && (
-                        <p className="text-destructive text-xs" role="status">
-                          回答の要約に失敗しました。{outcome.summaryError}
-                        </p>
-                      )}
-                      {!open && (
-                        <CollapsedAnswerActions
-                          answers={answers}
-                          currentTaskId={liveChat.taskId}
-                          branchControl={
-                            <>
-                              {branchControl(answers)}
-                              <CopyMessageButton
-                                text={answers
-                                  .map(textOf)
-                                  .filter(Boolean)
-                                  .join("\n\n")}
-                                label="回答をコピー"
-                              />
-                            </>
-                          }
-                        />
-                      )}
-                    </div>
-                    {hasAnswer && (
-                      <div id={answerId} hidden={!open}>
-                        <div className="flex flex-col gap-4">
-                          {answers.map((message) =>
-                            renderMessage(
-                              message,
-                              answerStart + visibleAnswers.indexOf(message),
-                            ),
-                          )}
-                        </div>
-                      </div>
+                    {question !== undefined && hasAnswer && (
+                      <AnswerDisclosureButton
+                        open={open}
+                        answerId={answerId}
+                        summary={summary}
+                        unread={isUnreadAnswer(question)}
+                        onToggle={() => setOpen(question.id, !open)}
+                      />
                     )}
-                    {answers
-                      .filter(
-                        (message) =>
-                          message.metadata?.automaticCompaction !== undefined ||
-                          liveChat.lastCompactedMessageId === message.id,
-                      )
-                      .map((message) => (
-                        <div
-                          key={message.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-muted-foreground text-xs"
-                        >
-                          <span>自動コンパクション</span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={createBlockerOf([message]) !== undefined}
-                            onClick={() => startBranch(message.id)}
-                          >
-                            <GitBranch aria-hidden className="size-3.5" />
-                            要約前から分岐
-                          </Button>
-                        </div>
-                      ))}
-                    {merged.map(({ message, index }) =>
-                      renderMessage(message, index),
+                    {outcome?.summaryError !== undefined && (
+                      <p className="text-destructive text-xs" role="status">
+                        回答の要約に失敗しました。{outcome.summaryError}
+                      </p>
                     )}
-                    {pending.map((data) =>
-                      data.toolName === ASK_USER_QUESTION_TOOL ? (
-                        <QuestionCard
-                          key={data.approvalId}
-                          approval={data}
-                          onAnswer={(answers) =>
-                            respond(data.approvalId, { answers })
-                          }
-                          onDismiss={() =>
-                            respond(data.approvalId, {
-                              unanswered: "dismissed",
-                            })
-                          }
-                        />
-                      ) : (
-                        <ApprovalCard
-                          key={data.approvalId}
-                          approval={data}
-                          onForm={(answers, grantApp) =>
-                            respond(data.approvalId, { answers, grantApp })
-                          }
-                          onRespond={(behavior, reason, grantDirectories) =>
-                            respond(data.approvalId, {
-                              behavior,
-                              ...(reason === undefined
-                                ? {}
-                                : { message: reason }),
-                              ...(grantDirectories === true
-                                ? { grantDirectories }
-                                : {}),
-                            })
-                          }
-                        />
-                      ),
+                    {!open && (
+                      <CollapsedAnswerActions
+                        answers={answers}
+                        currentTaskId={liveChat.taskId}
+                        branchControl={
+                          <>
+                            {branchControl(answers)}
+                            <CopyMessageButton
+                              text={answers
+                                .map(textOf)
+                                .filter(Boolean)
+                                .join("\n\n")}
+                              label="回答をコピー"
+                            />
+                          </>
+                        }
+                      />
                     )}
                   </div>
-                );
-              })}
+                  {hasAnswer && (
+                    <div id={answerId} hidden={!open}>
+                      <div className="flex flex-col gap-4">
+                        {answers.map((message) =>
+                          renderMessage(
+                            message,
+                            answerStart + visibleAnswers.indexOf(message),
+                          ),
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {answers
+                    .filter(
+                      (message) =>
+                        message.metadata?.automaticCompaction !== undefined ||
+                        liveChat.lastCompactedMessageId === message.id,
+                    )
+                    .map((message) => (
+                      <div
+                        key={message.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-muted-foreground text-xs"
+                      >
+                        <span>自動コンパクション</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={createBlockerOf([message]) !== undefined}
+                          onClick={() => startBranch(message.id)}
+                        >
+                          <GitBranch aria-hidden className="size-3.5" />
+                          要約前から分岐
+                        </Button>
+                      </div>
+                    ))}
+                  {merged.map(({ message, index }) =>
+                    renderMessage(message, index),
+                  )}
+                  {pending.map((data) =>
+                    data.toolName === ASK_USER_QUESTION_TOOL ? (
+                      <QuestionCard
+                        key={data.approvalId}
+                        approval={data}
+                        onAnswer={(answers) =>
+                          respond(data.approvalId, { answers })
+                        }
+                        onDismiss={() =>
+                          respond(data.approvalId, {
+                            unanswered: "dismissed",
+                          })
+                        }
+                      />
+                    ) : (
+                      <ApprovalCard
+                        key={data.approvalId}
+                        approval={data}
+                        onForm={(answers, grantApp) =>
+                          respond(data.approvalId, { answers, grantApp })
+                        }
+                        onRespond={(behavior, reason, grantDirectories) =>
+                          respond(data.approvalId, {
+                            behavior,
+                            ...(reason === undefined
+                              ? {}
+                              : { message: reason }),
+                            ...(grantDirectories === true
+                              ? { grantDirectories }
+                              : {}),
+                          })
+                        }
+                      />
+                    ),
+                  )}
+                </div>
+              );
+            })}
             {retry && (
               <div
                 role="status"

@@ -1,5 +1,7 @@
 import { geminiQuestionOf, geminiQuestionText } from "./gemini-question.ts";
+import { withoutEntries } from "./task-events.ts";
 import { threadNoteOf, threadNoteText } from "./thread-note.ts";
+
 /**
  * 分岐から取り込んだ要約（#481）。分岐した会話のやり取りを AI で要約し、同じスレッドの別の会話（取り込み先）の
  * 末尾に足したもの。サーバと Web UI の両方で使うので、ほかに依存しない。
@@ -133,10 +135,14 @@ export const sideReceiptKey = (data: BranchSummaryData): string | undefined =>
 
 type ContextEntry = { text: string; sideReceiptKey?: string | undefined };
 
-/** 直前の通常の質問以降に追加された記録を古い順に渡す。スラッシュコマンドは記録を消費しない。 */
+/**
+ * 直前の通常の質問以降に追加された記録を古い順に渡す。スラッシュコマンドは記録を消費しない。
+ * asked は、これから送る知らせに書いてある出来事の key。同じ内容を 2 回渡さない。
+ */
 export const pendingContextEntries = (
   messages: readonly { role: string; parts: readonly unknown[] }[],
   index: number = messages.length,
+  asked: ReadonlySet<string> = new Set(),
 ): ContextEntry[] => {
   const pending: ContextEntry[] = [];
   for (let i = Math.min(index, messages.length) - 1; i >= 0; i--) {
@@ -152,7 +158,8 @@ export const pendingContextEntries = (
         text: branchSummaryText(summary),
         sideReceiptKey: sideReceiptKey(summary),
       });
-    const note = threadNoteOf(message.parts);
+    const saved = threadNoteOf(message.parts);
+    const note = saved && withoutEntries(saved, asked);
     if (note) pending.push({ text: threadNoteText(note) });
     const gemini = geminiQuestionOf(message);
     if (gemini) pending.push({ text: geminiQuestionText(gemini) });

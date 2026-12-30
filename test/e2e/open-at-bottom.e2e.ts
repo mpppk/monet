@@ -512,7 +512,8 @@ test("ノートについての会話も一番下で開き、ノートから戻�
   await settle(page);
   expect((await position(main(page))).top).toBeCloseTo(before.top, 0);
 
-  // ノートの表示中に読み直すと、会話は隠れたまま作られる。初めて見えたときに一番下を表示する
+  // ノートの表示中に読み直すと、会話は隠れたまま作られる。初めて見えたときに位置を合わせる。
+  // 戻ったときは離れたときの位置、新しく開いたときは一番下を表示する
   await openNote();
   await page.reload();
   await heading.waitFor();
@@ -522,6 +523,19 @@ test("ノートについての会話も一番下で開き、ノートから戻�
   await expect(main(page)).toBeHidden();
   await settle(page);
   await page.goBack();
+  await expect(main(page)).toBeVisible();
+  await expect
+    .poll(async () => (await position(main(page))).top)
+    .toBeCloseTo(before.top, 0);
+
+  await openNote();
+  await page.reload();
+  await heading.waitFor();
+  await expect(
+    page.locator('[aria-label="メインのチャット"] [data-message-id]').last(),
+  ).toBeAttached();
+  await expect(main(page)).toBeHidden();
+  await page.getByRole("button", { name: "回答に戻る" }).click();
   await expect(main(page)).toBeVisible();
   await expectBottom(main(page));
   await expectFollowing(page, main(page));
@@ -616,4 +630,58 @@ test("別ウィンドウへの切り離しと戻す操作で、今の位置を�
   await expect
     .poll(async () => Math.abs((await position(main(page))).top - top))
     .toBeGreaterThan(500);
+});
+
+test("別ウィンドウに切り離した会話は、メインで戻る・進むをしても動かさない（#1317）", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const key = crypto.randomUUID().slice(0, 6);
+  const [title, other] = [`別窓で読む${key}`, `メインで開く${key}`];
+  const id = await createLong(page, title);
+  const otherId = await createLong(page, other);
+  await page.goto(`/c/${id}#token=e2e-token`);
+  await expectBottom(main(page));
+  /** 上へ読み進め、落ち着いた位置を返す。 */
+  const scrollUp = async (window: Page, region: Locator) => {
+    const before = (await position(region)).top;
+    await region.locator("[data-message-id]").last().hover();
+    await window.mouse.wheel(0, -300);
+    await expect
+      .poll(async () => (await position(region)).top)
+      .toBeLessThan(before - 100);
+    await settle(window);
+    return (await position(region)).top;
+  };
+  await scrollUp(page, main(page));
+  // この会話を離れて、位置を履歴に残す
+  await openThread(page, other);
+  await expect(page).toHaveURL(new RegExp(`/c/${otherId}$`));
+  await expectBottom(main(page));
+  await page.getByRole("button", { name: "戻る", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/c/${id}$`));
+  await expect(main(page)).toContainText(`${title}の2問目の結び`);
+
+  const popup = await popOut(page, "メインのチャット");
+  const remote = popup.locator("body");
+  await expect(remote.locator("[data-message-id]").last()).toBeAttached();
+  await settle(popup);
+  const top = await scrollUp(popup, remote);
+  await openThread(page, other);
+  await expect(page).toHaveURL(new RegExp(`/c/${otherId}$`));
+  await page.getByRole("button", { name: "戻る", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/c/${id}$`));
+  await settle(page);
+  expect((await position(remote)).top).toBeCloseTo(top, 0);
+  await page.getByRole("button", { name: "進む", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/c/${otherId}$`));
+  await settle(page);
+  expect((await position(remote)).top).toBeCloseTo(top, 0);
+
+  // 元のウィンドウに戻しても、別ウィンドウで読んでいた位置のまま
+  await page.getByRole("button", { name: "戻る", exact: true }).click();
+  await returnPopupToOpener(popup);
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  await settle(page);
+  expect((await position(main(page))).top).toBeCloseTo(top, 0);
 });

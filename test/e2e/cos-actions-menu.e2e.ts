@@ -1,8 +1,13 @@
 import {
   call,
+  chosenAfter,
+  openDetail,
   openProposals,
   openSideProposals,
   popOutSide,
+  rowOf,
+  started,
+  startsAfter,
 } from "./cos-start-menu.ts";
 import { expect, type Locator, test } from "./fixtures.ts";
 
@@ -13,23 +18,25 @@ const partsOf = (pane: Locator) => {
     trigger: panel.getByRole("button", { name: "推奨アクション全体の操作" }),
     menu: panel.getByRole("menu", { name: "推奨アクション全体の操作" }),
     stop: panel.getByRole("menuitem", { name: "自動委任を全停止" }),
-    waiting: panel.getByText(/^自動委任 · /),
+    waiting: panel.getByRole("button", { name: /」は開始待ち$/ }),
   };
 };
 
 /** 2 件とも、未完了の「設計」を前提にして自動委任に登録する。 */
 const registerAll = async (pane: Locator, designId: string) => {
-  const { panel, waiting } = partsOf(pane);
+  const { panel, trigger, waiting } = partsOf(pane);
   for (const title of ["認証調査", "CI調査"]) {
-    const card = panel
-      .locator("[data-cos-action]")
-      .filter({ hasText: title })
-      .first();
-    await card
-      .getByRole("combobox", { name: "前提タスク" })
-      .selectOption(designId);
-    await card.getByRole("button", { name: "完了後に開始" }).click();
+    const card = rowOf(panel, title);
+    const detail = await openDetail(card);
+    // 認証調査には、CoS が前提を付けている
+    if (title === "CI調査")
+      await detail
+        .getByRole("combobox", { name: "前提タスク" })
+        .selectOption(designId);
+    await expect(chosenAfter(card)).toHaveText(/設計/);
+    await startsAfter(card).click();
     await expect(card.getByText(/^自動委任 · 設計/)).toBeVisible();
+    await trigger.page().keyboard.press("Escape");
   }
   await expect(waiting).toHaveCount(2);
 };
@@ -38,9 +45,8 @@ const registerAll = async (pane: Locator, designId: string) => {
 const stopAll = async (pane: Locator) => {
   const { panel, trigger, menu, stop, waiting } = partsOf(pane);
   const view = trigger.page();
-  // 個々のカードには増やさず、全体に 1 つだけ置く
+  // 行の「…」とは別に、全体に 1 つだけ置く
   await expect(trigger).toHaveCount(1);
-  await expect(panel.locator('[aria-haspopup="menu"]')).toHaveCount(1);
   await expect(panel.getByText("自動委任を全停止")).toHaveCount(0);
   await trigger.focus();
   await view.keyboard.press("Enter");
@@ -56,9 +62,7 @@ const stopAll = async (pane: Locator) => {
   await expect(stop).toBeFocused();
   await view.keyboard.press("Enter");
   await expect(waiting).toHaveCount(0);
-  await expect(
-    panel.getByRole("button", { name: "完了後に開始" }).first(),
-  ).toBeVisible();
+  await expect(startsAfter(panel).first()).toBeVisible();
   await expect(trigger).toBeFocused();
 };
 
@@ -77,7 +81,7 @@ test("自動委任の全停止は常時出さず、推奨アクション全体�
   await expect(stop).toHaveAttribute("aria-disabled", "true");
   await expect(stop).toHaveAttribute(
     "title",
-    "自動で開始する予定の提案はありません",
+    "自動で開始・再開する予定の依頼はありません",
   );
   await stop.click({ force: true });
   await page.keyboard.press("Escape");
@@ -92,9 +96,7 @@ test("自動委任の全停止は常時出さず、推奨アクション全体�
   for (let i = 0; i < 2; i++)
     await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
   await expect(waiting).toHaveCount(0);
-  await expect(
-    page.getByRole("region", { name: "開始済みアクション" }),
-  ).toHaveCount(0);
+  await expect(started(main)).toHaveCount(0);
 
   // 狭い幅でも右上に残り、メニューは欄からはみ出さない
   await page.setViewportSize({ width: 640, height: 720 });

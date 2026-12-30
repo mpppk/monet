@@ -6,6 +6,7 @@ import {
   taskIdFromPath,
   wikiFromPath,
 } from "./route.ts";
+import { rememberScroll, restoreScroll, startFresh } from "./scroll-memory.ts";
 
 /**
  * ヘッダーの「戻る」「進む」のために、monet の画面の履歴と現在の位置を覚える。
@@ -156,6 +157,8 @@ const arrived = (proven?: Position): Position => {
 };
 
 let position: Position | undefined;
+/** 現在のエントリの ID。同じ番号に別の画面を足し直しても変わるので、スクロール位置のキーにする。 */
+let entryId = "";
 /** 移動を頼んでから終わるまでの間。連打で行き過ぎて monet の外に出ないようにする。 */
 let traversing: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
@@ -176,11 +179,18 @@ const remember = (next?: string) => {
   }
 };
 
+/** 現在のエントリを離れる前に、スクロール位置を覚える。 */
+const leave = () => {
+  const path = position?.paths[position.index - position.base];
+  if (path !== undefined) rememberScroll(entryId, path);
+};
+
 /** 位置を、現在のエントリの state と、次の文書のための記録に残す。 */
 const store = (next: Position) => {
   position = next;
+  entryId = window.history.state?.monetEntry ?? crypto.randomUUID();
   window.history.replaceState(
-    { ...window.history.state, monetHistory: next },
+    { ...window.history.state, monetHistory: next, monetEntry: entryId },
     "",
   );
   remember();
@@ -200,9 +210,11 @@ const save = (next: Position) => {
 const currentPosition = (): Position => {
   if (position !== undefined) return position;
   const [entry] = performance.getEntriesByType("navigation");
-  const reloaded = (entry as PerformanceNavigationTiming | undefined)?.type;
-  const next = (reloaded === "reload" ? stored() : undefined) ?? arrived();
+  const type = (entry as PerformanceNavigationTiming | undefined)?.type;
+  const next = (type === "reload" ? stored() : undefined) ?? arrived();
   store(next);
+  // 読み直しや、同じ URL を開き直したときは、state が残っていても復元しない
+  if (type === "back_forward") restoreScroll(entryId, window.location.pathname);
   return next;
 };
 
@@ -211,7 +223,10 @@ export const pushHistory = (url: string, state?: object | null) => {
   const from = currentPosition();
   // 移動した直後（popstate の処理中）でも、実際にいるエントリの次に足す
   const index = window.history.state?.monetHistory?.index ?? from.index;
-  window.history.pushState(state ?? null, "", url);
+  leave();
+  // 移動を取りやめたときの state には、元のエントリの ID が入っている
+  window.history.pushState({ ...state, monetEntry: undefined }, "", url);
+  startFresh();
   save(appended(from, index, window.location.pathname));
 };
 
@@ -219,6 +234,7 @@ export const pushHistory = (url: string, state?: object | null) => {
 export const replaceHistory = (url: string) => {
   const { run, index, base, paths } = currentPosition();
   window.history.replaceState(null, "", url);
+  startFresh();
   save({
     run,
     index,
@@ -241,7 +257,19 @@ const moved = (): Position => {
 
 const onMove = () => {
   settle();
-  store(moved());
+  const from = currentPosition();
+  const next = moved();
+  // ハッシュが変わると popstate と hashchange の両方が届く。移ったときに 1 回だけ扱う
+  const changed = window.history.state?.monetEntry !== entryId;
+  // ページ内リンクは、ここに来る前にスクロールしている。押したとき（onClick）に覚えてある
+  if (
+    changed &&
+    (window.history.state?.monetHistory !== undefined ||
+      from.paths[from.index - from.base] !== window.location.pathname)
+  )
+    leave();
+  store(next);
+  if (changed) restoreScroll(entryId, window.location.pathname);
   // 先に知らせると、画面が古いパスと新しい history.state の組で描かれ、
   // ノートの裏で保っている会話が作り直される。画面側の popstate の処理が済んでから知らせる
   setTimeout(notify);
@@ -253,6 +281,8 @@ const onPageShow = (event: PageTransitionEvent) => {
   // monet 外に置き換わった先の履歴を含むことがあるので、少し待ってから読む
   const safe = known(undefined) ?? arrived();
   save(safe);
+  // WKWebView は、保存していた画面の中のスクロール領域を先頭に戻す
+  restoreScroll(entryId, window.location.pathname);
   setTimeout(() => {
     if (position === safe) save(arrived(safe));
   }, 500);
@@ -275,11 +305,15 @@ const onClick = (event: MouseEvent) => {
   ) {
     return;
   }
+  leave();
   remember(relativeUrl(link));
 };
 
 // 画面が replaceState でクエリだけを変えることがあるので、離れるときの URL に直す
-const onPageHide = () => remember(lastPosition()?.next);
+const onPageHide = () => {
+  leave();
+  remember(lastPosition()?.next);
+};
 
 const subscribe = (listener: () => void) => {
   if (listeners.size === 0) {

@@ -110,6 +110,90 @@ const normalizeState = (raw: State): State => {
   return state;
 };
 
+/** 確認事項がまだ有効か。gone は答え終えたか元の回答が無いもの、queued は返信が予約で待っているもの。 */
+const questionState = (
+  db: Db,
+  { chatId, messageId }: Pick<ReplyInboxItem, "chatId" | "messageId">,
+): "open" | "queued" | "gone" => {
+  const source = db
+    .select({ seq: messages.seq })
+    .from(messages)
+    .where(and(eq(messages.id, messageId), eq(messages.chatId, chatId)))
+    .get();
+  if (!source) return "gone";
+  // 確認事項ダイアログからの部分回答（clarification:%）では未回答の質問を消さない。
+  // 利用者が通常のチャット入力で返信したときだけ古い確認事項を取り除く。
+  const manualUserAfter = db
+    .select({ seq: messages.seq })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.chatId, chatId),
+        eq(messages.role, "user"),
+        notLike(messages.id, "clarification:%"),
+        gt(messages.seq, source.seq),
+      ),
+    )
+    .get();
+  if (manualUserAfter) return "gone";
+  return db
+    .select({ id: queuedMessages.id })
+    .from(queuedMessages)
+    .where(
+      and(
+        eq(queuedMessages.chatId, chatId),
+        notLike(queuedMessages.id, "clarification:%"),
+      ),
+    )
+    .get()
+    ? "queued"
+    : "open";
+};
+
+export type OpenReplies = {
+  /** 利用者がまだ答えていない質問の数。 */
+  questions: number;
+  /** 実行中の承認待ちが、利用者への質問だけのとき true。 */
+  asking: boolean;
+};
+
+/**
+ * 利用者の返事を待っている会話。整理も登録もせず、DB を読むだけにする。
+ * 承認のブローカーを持たない別プロセス（monet mcp）でも使えるように、承認が続いているかは会話の状態で見る。
+ */
+export const openReplies = (db: Db, env: string): Map<string, OpenReplies> => {
+  const stored = db
+    .select({ value: appState.value })
+    .from(appState)
+    .where(eq(appState.key, prefix + env))
+    .get()?.value as State | undefined;
+  const result = new Map<string, OpenReplies>();
+  for (const [chatId, items] of Map.groupBy(
+    stored?.items ?? [],
+    (item) => item.chatId,
+  )) {
+    const awaiting =
+      db
+        .select({ status: chats.status })
+        .from(chats)
+        .where(eq(chats.id, chatId))
+        .get()?.status === "awaiting_approval";
+    const pending = awaiting ? items.filter((item) => item.approvalId) : [];
+    const questions = items
+      .filter(
+        (item) =>
+          item.questions.length > 0 &&
+          (pending.includes(item) || questionState(db, item) === "open"),
+      )
+      .reduce((sum, item) => sum + item.questions.length, 0);
+    const asking =
+      pending.length > 0 &&
+      pending.every((item) => item.tool === ASK_USER_QUESTION_TOOL);
+    if (questions || asking) result.set(chatId, { questions, asking });
+  }
+  return result;
+};
+
 export const createReplyInbox = (
   db: Db,
   approvals: Pick<ApprovalBroker, "pendingFor">,
@@ -256,42 +340,9 @@ export const createReplyInbox = (
           }
         }
         if (!i.approvalId) {
-          const source = tx
-            .select({ seq: messages.seq })
-            .from(messages)
-            .where(
-              and(eq(messages.id, i.messageId), eq(messages.chatId, i.chatId)),
-            )
-            .get();
-          if (!source) return false;
-          // 確認事項ダイアログからの部分回答（clarification:%）では未回答の質問を消さない。
-          // 利用者が通常のチャット入力で返信したときだけ古い確認事項を取り除く。
-          const manualUserAfter = tx
-            .select({ seq: messages.seq })
-            .from(messages)
-            .where(
-              and(
-                eq(messages.chatId, i.chatId),
-                eq(messages.role, "user"),
-                notLike(messages.id, "clarification:%"),
-                gt(messages.seq, source.seq),
-              ),
-            )
-            .get();
-          if (manualUserAfter) return false;
-          if (
-            tx
-              .select({ id: queuedMessages.id })
-              .from(queuedMessages)
-              .where(
-                and(
-                  eq(queuedMessages.chatId, i.chatId),
-                  notLike(queuedMessages.id, "clarification:%"),
-                ),
-              )
-              .get()
-          )
-            return true;
+          const state = questionState(tx, i);
+          if (state === "gone") return false;
+          if (state === "queued") return true;
         }
         if (includeSnoozed || i.until <= Date.now())
           rows.push({ ...i, title: target.title });
@@ -368,6 +419,59 @@ export const createReplyInbox = (
     return isCos(origin.chat)
       ? active(origin.bucket, undefined, false, id)
       : active(origin.bucket, id);
+  };
+
+  // 担当を開いていないときも、回答終了時に既存の確認事項抽出を一度だけ実行する。
+  const extractQuestions = async (
+    id: string,
+    repo: ChatRepository,
+    extract: ClarificationQuestionExtractor,
+  ) => {
+    const origin = scope(db, id);
+    if (
+      !origin?.env ||
+      !db
+        .select({ id: cosDelegations.id })
+        .from(cosDelegations)
+        .where(
+          and(
+            eq(cosDelegations.environmentId, origin.env),
+            eq(cosDelegations.chatId, id),
+            eq(cosDelegations.dismissed, false),
+          ),
+        )
+        .get()
+    )
+      return;
+    const result = repo.getChat(id);
+    if (Result.isFailure(result)) return;
+    const { chat, messages: history } = result.value;
+    const message = history.at(-1);
+    if (message?.role !== "assistant") return;
+    const questions = await extract(chat, history, message.id);
+    if (scope(db, id)?.env === origin.env) register(id, message.id, questions);
+  };
+
+  // 最後の回答の質問を確かめ終えた・確かめている会話と、そのときの最後のメッセージ。
+  const checkedAt = new Map<string, string | undefined>();
+  const checking = new Map<string, Promise<void>>();
+  const collect = (
+    id: string,
+    repo: ChatRepository,
+    extract: ClarificationQuestionExtractor,
+  ): Promise<void> => {
+    const messageId = last(db, id)?.id;
+    const key = `${id}:${messageId}`;
+    const running = checking.get(key);
+    if (running) return running;
+    const started = extractQuestions(id, repo, extract)
+      // 取り出せなかったときも、質問が無いときと同じように扱う（取り出す側の失敗と同じ）
+      .finally(() => {
+        checking.delete(key);
+        checkedAt.set(id, messageId);
+      });
+    checking.set(key, started);
+    return started;
   };
 
   return {
@@ -468,36 +572,9 @@ export const createReplyInbox = (
         return state.items.length !== before;
       });
     },
-    // 担当を開いていないときも、回答終了時に既存の確認事項抽出を一度だけ実行する。
-    collect: async (
-      id: string,
-      repo: ChatRepository,
-      extract: ClarificationQuestionExtractor,
-    ) => {
-      const origin = scope(db, id);
-      if (
-        !origin?.env ||
-        !db
-          .select({ id: cosDelegations.id })
-          .from(cosDelegations)
-          .where(
-            and(
-              eq(cosDelegations.environmentId, origin.env),
-              eq(cosDelegations.chatId, id),
-              eq(cosDelegations.dismissed, false),
-            ),
-          )
-          .get()
-      )
-        return;
-      const result = repo.getChat(id);
-      if (Result.isFailure(result)) return;
-      const { chat, messages: history } = result.value;
-      const message = history.at(-1);
-      if (message?.role !== "assistant") return;
-      const questions = await extract(chat, history, message.id);
-      if (scope(db, id)?.env === origin.env)
-        register(id, message.id, questions);
-    },
+    collect,
+    /** 最後の回答に、利用者への質問が無いかを確かめ終えたか。 */
+    checked: (id: string) =>
+      checkedAt.has(id) && checkedAt.get(id) === last(db, id)?.id,
   };
 };

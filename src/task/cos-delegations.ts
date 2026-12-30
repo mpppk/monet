@@ -3,6 +3,7 @@ import { Result } from "@praha/byethrow";
 import {
   and,
   asc,
+  count,
   desc,
   eq,
   gt,
@@ -15,20 +16,30 @@ import {
 } from "drizzle-orm";
 import * as z from "zod";
 import { ASK_USER_QUESTION_TOOL } from "../chat/ask-user-question.ts";
-import type { TurnOrigin } from "../chat/chat-service.ts";
+import {
+  BRANCH_SUMMARY_PART,
+  MERGE_RECEIPT_PART,
+} from "../chat/branch-summary.ts";
+import type { ChatMessageMetadata, TurnOrigin } from "../chat/chat-service.ts";
 import { isCos } from "../chat/cos.ts";
 import { type MessageSender, SENDER_PART } from "../chat/message-sender.ts";
 import { questionTextOf } from "../chat/quote.ts";
-import { COS_ACTION_NOTE_TITLE } from "../chat/thread-note.ts";
+import {
+  COS_ACTION_NOTE_TITLE,
+  THREAD_NOTE_PART,
+} from "../chat/thread-note.ts";
+import { excerptOf } from "../chat/thread-preview.ts";
 import { DatabaseError } from "../db/chat-repository.ts";
 import type { Db } from "../db/index.ts";
 import {
   type ChatRow,
+  type ChatStatus,
   chats,
   environments,
   cosDelegations as jobs,
   messages,
   queuedMessages,
+  TASK_STATUSES,
   type TaskRow,
   tags,
   taskChecklistItems,
@@ -52,7 +63,15 @@ import {
   type Workspace,
   worktreeBase,
 } from "./git-worktree.ts";
+import {
+  MAX_PREREQUISITES,
+  prerequisitesOf,
+  type SavedIds,
+  sameIds,
+  toIds,
+} from "./prerequisite-ids.ts";
 import { queueRevision } from "./queue-revision.ts";
+import { type OpenReplies, openReplies } from "./reply-inbox.ts";
 import { toOffsetIso } from "./snooze.ts";
 import { appendThreadNote } from "./thread-notes.ts";
 import type { createThreadSubmit } from "./thread-requests.ts";
@@ -69,13 +88,18 @@ export const proposalSchema = z
     sources: field,
     completion: field,
     exclusions: field,
-    after_task_id: z.string().min(1).optional(),
+    after_task_ids: z
+      .array(z.string().min(1))
+      .max(MAX_PREREQUISITES)
+      .optional(),
     after_reason: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
 type ProposalContent = z.infer<typeof proposalSchema>;
 /** 提案の JSON に足す項目。どれも持たない以前の提案は、書き換えも取り下げもしていないものとして扱う。 */
 export type Proposal = ProposalContent & {
+  /** 前提タスクを 1 件だけ指定できた頃の値。読むときは prerequisitesOf を使う。 */
+  after_task_id?: string;
   workspace?: Workspace;
   /** CoS による書き換え（#1230）。比べられるように、直前の版だけを残す。 */
   revision?: {
@@ -89,7 +113,7 @@ export type Proposal = ProposalContent & {
   /** CoS による取り下げ。利用者の見送りは dismissed だけで、これを持たない。 */
   withdrawn?: { reason: string; at: number; autoReleased: boolean };
   /** 書き換え・取り下げで解除した自動委任に、利用者が選んでいた前提タスク。登録し直すときの初期値にする。 */
-  selectedAfter?: string | null;
+  selectedAfter?: SavedIds;
   /** 同じく、利用者が選んでいた worktree を使うかどうか。 */
   selectedWorktree?: boolean;
   /** 開始に失敗するまでに作ったタスク。依頼先を変えてから戻しても、重複して作らない。 */
@@ -105,6 +129,19 @@ export type Proposal = ProposalContent & {
   startHeld?: string;
   /** 送信したあとで、依頼を登録した回答が再生成・編集でやり直された。 */
   superseded?: true;
+  /**
+   * 送信したあとで、担当が前提の完了を待っている。全部そろったら、同じ担当に続きを一度だけ送って外す。
+   * id は続きの質問の id にもなり、重ねて送られるのを防ぐ。
+   */
+  waiting?: {
+    id: string;
+    after: string[];
+    /** 前提待ちを登録した回答の質問。止められたら待つのをやめる。 */
+    questionId: string;
+    note?: string;
+    /** 続きを送れなかった理由。あれば自動では送り直さない。 */
+    error?: string;
+  };
   /** 担当に送った質問の id（#1244）。この依頼への回答かを見分ける。 */
   messageId?: string;
 };
@@ -121,8 +158,21 @@ const contentOf = ({
   startCancelled: _startCancelled,
   superseded: _superseded,
   messageId: _messageId,
+  waiting: _waiting,
+  after_task_id,
+  after_task_ids,
   ...content
-}: Proposal): ProposalContent => content;
+}: Proposal): ProposalContent => {
+  const ids = prerequisitesOf({ after_task_id, after_task_ids });
+  return { ...content, ...(ids.length ? { after_task_ids: ids } : {}) };
+};
+/** 提案の内容が同じか。前提の並びの違いは無視する。 */
+const sameContent = (a: ProposalContent, b: ProposalContent) =>
+  sameIds(prerequisitesOf(a), prerequisitesOf(b)) &&
+  isDeepStrictEqual(
+    { ...a, after_task_ids: undefined },
+    { ...b, after_task_ids: undefined },
+  );
 
 export const scopeSchema = z
   .object({
@@ -131,6 +181,11 @@ export const scopeSchema = z
     chat_id: z.string().min(1).optional(),
     offset: z.number().int().nonnegative().optional(),
     archived: z.boolean().optional(),
+    task_ids: z.array(z.string().min(1)).min(1).max(20).optional(),
+    status: z
+      .array(z.enum([...TASK_STATUSES, "unfinished"]))
+      .min(1)
+      .optional(),
   })
   .strict();
 /** 自動委任で、開始の直前に作った worktree か、作れなかった理由。 */
@@ -144,15 +199,25 @@ export const proposeSchema = proposalSchema
     proposal_id: z.string().min(1).optional(),
     withdraw_reason: z.string().trim().min(1).max(300).optional(),
     chat_id: z.string().min(1).nullable().optional(),
-    after_task_id: z.string().min(1).nullable().optional(),
+    after_task_ids: z
+      .array(z.string().min(1))
+      .max(MAX_PREREQUISITES)
+      .nullable()
+      .optional(),
+    after_task_id: z
+      .string()
+      .min(1)
+      .nullable()
+      .optional()
+      .describe("旧形式。after_task_ids を使う"),
     after_reason: z.string().trim().min(1).max(200).nullable().optional(),
     start_quote: z.string().trim().min(1).max(500).optional(),
   })
   .strict();
 export const COS_TASKS_DESCRIPTION =
-  "この環境のタスクと、この会話の未開始の提案（proposals）、担当の予約（queues。paused は一時停止中）の一覧。task_id を指定すると進捗・関連リンク・担当の状態と回答、proposal_id を指定すると未開始の提案の全文、chat_id を指定すると担当の最後の質問と回答の全文（続きは next_offset を offset に指定）、archived: true でアーカイブ済みのタスクの一覧を返す。";
+  "この環境のタスクの一覧。各タスクの status は仕事の状態、workers は担当の会話ごとの状況で、state の「回答終了」は仕事の完了を意味しない。last_answer は最後の回答の短い要約、open_questions は確認できた未回答の質問の数（無くても質問が無いとは限らない）、queued は予約の件数。progress は抜粋なので、書き換える前に task_id で全文を読む。details_omitted は workers と progress を省いた印。status（複数可。unfinished は完了以外）で tasks だけを絞り込める。この会話の未開始の提案（proposals）と担当の予約（queues。paused は一時停止中）も返す。一覧で足りなければ、task_ids に必要なタスクだけをまとめて指定して詳細を読む（20 件まで。remaining_task_ids があれば続けて指定）。task_id は 1 件の進捗・関連リンク・担当の状態と回答、proposal_id は未開始の提案の全文、chat_id は担当の最後の質問と回答の全文（続きは next_offset を offset に指定）、archived: true はアーカイブ済みのタスクの一覧。";
 const PROPOSE_WORK =
-  "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクを after_task_id、理由を after_reason に指定。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（chat_id・after_task_id・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。";
+  "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクをすべて after_task_ids、理由を after_reason に指定（全部の完了を待つ。「全タスク完了後」なら、cos_tasks で確かめた対象を 1 件ずつ列挙し、依頼先自身は除く）。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（after_task_ids は一覧ごと置き換え。chat_id・after_task_ids・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。";
 export const PROPOSE_WORK_DESCRIPTION = `${PROPOSE_WORK}利用者の開始操作まで実行しない。`;
 /** はっきり依頼した作業を確認なしで開始する環境での説明（#1254）。 */
 export const PROPOSE_WORK_START_DESCRIPTION = `${PROPOSE_WORK}利用者が実行をはっきり頼んだ作業だけ、根拠にした今回の利用者の発言を start_quote にそのまま抜き出すと、確認なしで開始を登録する（登録済みの提案は proposal_id と start_quote だけでよい）。start_quote が無ければ、利用者の開始操作まで実行しない。`;
@@ -160,6 +225,15 @@ export const PROPOSE_WORK_START_DESCRIPTION = `${PROPOSE_WORK}利用者が実行
 const MAX_LISTED = 50;
 const MAX_ARCHIVED = 200;
 const MAX_WITHDRAWN = 20;
+/** 一覧の 1 タスクで返す担当の会話の数と、進捗メモ・最後の回答の要約の長さ。 */
+const MAX_WORKERS = 3;
+const LISTED_PROGRESS = 120;
+const LISTED_ANSWER = 100;
+/** task_ids でまとめて返す詳細の上限。全体の長さを超えたら、残りの ID を返す。 */
+const BATCH_LENGTH = 20_000;
+const BATCH_TEXT = 1000;
+const BATCH_ANSWER = 300;
+const BATCH_ITEMS = 20;
 /** タスクの詳細で返す回答の先頭と、chat_id を指定したときに 1 回で返す回答の長さ。 */
 const ANSWER_EXCERPT = 800;
 const ANSWER_PAGE = 12_000;
@@ -258,30 +332,81 @@ export const workersOfTask = (db: Db, env: string, taskId: string) => {
   return delegated.length ? delegated : all;
 };
 
-/** 前提タスクに指定できない理由。AI が直せるように、何が問題かを返す。 */
+/**
+ * 前提タスクに指定できない理由。AI が直せるように、何が問題かを返す。
+ * known は、書き換える前から付いていた前提。完了してアーカイブされていても、付けたままにできる。
+ */
 const prerequisiteError = (
   db: Db,
   env: string,
   p: ProposalContent,
   taskId = p.task_id,
+  known: readonly string[] = [],
 ) => {
-  if (!p.after_task_id)
+  const ids = prerequisitesOf(p);
+  if (!ids.length)
     return p.after_reason
-      ? "after_reason は after_task_id と一緒に指定してください。"
+      ? "after_reason は after_task_ids と一緒に指定してください。"
       : null;
-  if (p.after_task_id === taskId)
+  if (taskId && ids.includes(taskId))
     return "提案先と同じタスクは前提タスクに指定できません。";
-  const task = db
-    .select({ archivedAt: tasks.archivedAt })
+  return prerequisiteProblem(
+    db,
+    env,
+    ids,
+    (task) => known.includes(task.id) && task.status === "done",
+    "cos_tasks",
+  );
+};
+/** この環境で前提にできないタスクがあれば、その理由。allowed は、アーカイブ済みでも使えるか。 */
+export const prerequisiteProblem = (
+  db: Db,
+  env: string,
+  ids: readonly string[],
+  allowed: (task: Pick<TaskRow, "id" | "status">) => boolean,
+  lister: string,
+) => {
+  const found = db
+    .select({
+      id: tasks.id,
+      name: tasks.name,
+      status: tasks.status,
+      archivedAt: tasks.archivedAt,
+    })
     .from(tasks)
-    .where(and(eq(tasks.environmentId, env), eq(tasks.id, p.after_task_id)))
-    .get();
+    .where(and(eq(tasks.environmentId, env), inArray(tasks.id, [...ids])))
+    .all();
   // 別の環境のタスクは、存在することも伝えない
-  if (!task)
-    return "前提タスクがこの環境に見つかりません。cos_tasks で返る task_id を指定してください。";
-  return task.archivedAt
-    ? "アーカイブ済みのタスクは前提タスクに指定できません。"
+  const absent = ids.filter((id) => !found.some((task) => task.id === id));
+  if (absent.length)
+    return `前提タスクがこの環境に見つかりません（${absent.join("、")}）。${lister} で返る task_id を指定してください。`;
+  const archived = found.filter((task) => task.archivedAt && !allowed(task));
+  return archived.length
+    ? `アーカイブ済みのタスクは前提タスクに指定できません（${archived.map(({ name }) => name).join("、")}）。`
     : null;
+};
+/** 「全タスク完了後」のような一覧から、依頼先自身を除く。自身だけなら除かず、検証で断る。 */
+const withoutSelf = (
+  p: ProposalContent,
+  taskId: string | null | undefined,
+): ProposalContent => {
+  const ids = prerequisitesOf(p).filter((id) => id !== taskId);
+  return ids.length ? { ...p, after_task_ids: ids } : p;
+};
+/** 前提を 1 件だけ渡す以前の形を、一覧にそろえる。 */
+const withPrerequisiteList = <
+  T extends {
+    after_task_id?: string | null | undefined;
+    after_task_ids?: string[] | null | undefined;
+  },
+>({
+  after_task_id,
+  ...input
+}: T) => {
+  if (after_task_id === undefined) return input;
+  return input.after_task_ids === undefined
+    ? { ...input, after_task_ids: after_task_id && [after_task_id] }
+    : "after_task_ids と after_task_id は、どちらか一方だけを指定してください。";
 };
 
 /** 登録と書き換えで共通の検証。AI が直せるように、何が問題かを返す。 */
@@ -290,6 +415,7 @@ const proposalError = (
   env: string,
   p: ProposalContent,
   taskId = p.task_id,
+  known: readonly string[] = [],
 ) => {
   if (Boolean(p.task_id) === Boolean(p.new_task))
     return "task_id と new_task は、どちらか一方だけを指定してください。";
@@ -298,11 +424,18 @@ const proposalError = (
   if (p.task_id && !destination(db, env, p.task_id)) return missing;
   if (p.task_id && !destination(db, env, p.task_id, p.chat_id))
     return "chat_id の会話は、このタスクの担当として利用できません。指定し直すか、null で外してください。";
-  return prerequisiteError(db, env, p, taskId);
+  return prerequisiteError(db, env, p, taskId, known);
 };
 const parseContent = (input: object) => {
   const parsed = proposalSchema.safeParse(
-    Object.fromEntries(Object.entries(input).filter(([, v]) => v != null)),
+    Object.fromEntries(
+      Object.entries(input).flatMap(([key, value]) => {
+        if (value == null) return [];
+        if (key !== "after_task_ids") return [[key, value]];
+        const ids = toIds(value);
+        return ids.length ? [[key, ids]] : [];
+      }),
+    ),
   );
   return parsed.success
     ? parsed.data
@@ -391,6 +524,165 @@ export const queueOf = (db: Db, chat: { id: string; queuePaused: boolean }) => {
   };
 };
 
+/** 担当の会話の稼働状態。「回答終了」は回答の生成が終わっただけで、仕事の完了とは限らない。 */
+const workerState = (
+  status: ChatStatus,
+  waiting: OpenReplies | undefined,
+  last: { role: string; aborted: boolean } | undefined,
+) => {
+  if (status === "awaiting_approval")
+    return waiting?.asking ? "利用者の回答待ち" : "承認待ち";
+  if (status === "running") return "稼働中";
+  // 答えの残る質問は open_questions で分かるので、エラーを隠さない
+  if (status === "error") return "エラーで停止";
+  if (waiting?.questions) return "利用者の回答待ち";
+  if (!last) return "未開始";
+  if (last.role === "user") return "未回答で停止";
+  return last.aborted ? "回答を中断" : "回答終了";
+};
+
+/** monet が会話の末尾に足す記録（発言でも回答でもない）を除く条件。 */
+const spoken = sql`NOT EXISTS (
+  SELECT 1 FROM json_each(${messages.parts}) AS part
+  WHERE json_extract(part.value, '$.type') IN (${THREAD_NOTE_PART}, ${BRANCH_SUMMARY_PART}, ${MERGE_RECEIPT_PART}))`;
+
+/** 会話の最後の発言と、最後の回答の短い要約。保存済みの要約が無ければ本文の先頭を使う。 */
+const latestOf = (db: Db, chatId: string) => {
+  const latest = (role?: "assistant") =>
+    db
+      .select({
+        role: messages.role,
+        parts: messages.parts,
+        metadata: messages.metadata,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.chatId, chatId),
+          role ? eq(messages.role, role) : undefined,
+          spoken,
+        ),
+      )
+      .orderBy(desc(messages.seq))
+      .get();
+  const last = latest();
+  const answer = last?.role === "assistant" ? last : latest("assistant");
+  const metadata = answer?.metadata as ChatMessageMetadata | null | undefined;
+  return {
+    last: last && {
+      role: last.role,
+      aborted: (last.metadata as ChatMessageMetadata | null)?.aborted === true,
+    },
+    answer: answer
+      ? excerptOf(
+          metadata?.summary?.trim() || questionTextOf(answer.parts),
+          LISTED_ANSWER,
+        )
+      : "",
+  };
+};
+
+/**
+ * 一覧に出す、タスクごとの担当の状況。利用者の対応が要るもの・動いているもの・予約があるものを先に、
+ * 残りの枠に最近の会話を 1 つだけ出す。省いた会話は件数を返す。
+ */
+const createOverview = (db: Db, env: string) => {
+  const waiting = openReplies(db, env);
+  const queued = new Map(
+    db
+      .select({ chatId: queuedMessages.chatId, count: count() })
+      .from(queuedMessages)
+      .groupBy(queuedMessages.chatId)
+      .all()
+      .map((row) => [row.chatId, row.count]),
+  );
+  const rows = db
+    .select({
+      id: chats.id,
+      taskId: chats.taskId,
+      status: chats.status,
+      queuePaused: chats.queuePaused,
+    })
+    .from(chats)
+    .innerJoin(tasks, eq(tasks.id, chats.taskId))
+    .where(and(worker, activeTask(env)))
+    .orderBy(desc(chats.updatedAt), asc(chats.id))
+    .all();
+  const byTask = Map.groupBy(rows, (row) => row.taskId);
+  const rank = (chat: (typeof rows)[number]) => {
+    if (chat.status === "awaiting_approval") return 0;
+    if (waiting.get(chat.id)?.questions) return 1;
+    if (chat.status === "error") return 2;
+    if (chat.status === "running") return 3;
+    return queued.has(chat.id) ? 4 : 5;
+  };
+  return {
+    /** 担当のどれかが、待っているか動いているか、予約を持っている。 */
+    busy: (taskId: string) =>
+      (byTask.get(taskId) ?? []).some((chat) => rank(chat) < 5),
+    workers: (taskId: string) => {
+      const all = byTask.get(taskId) ?? [];
+      const recent = all[0];
+      const picked = all
+        .filter((chat) => rank(chat) < 5 || chat === recent)
+        .toSorted((a, b) => rank(a) - rank(b))
+        .slice(0, MAX_WORKERS);
+      if (!picked.length) return {};
+      return {
+        workers: picked.map((chat) => {
+          const { last, answer } = latestOf(db, chat.id);
+          const replies = waiting.get(chat.id);
+          return {
+            chat_id: chat.id,
+            state: workerState(chat.status, replies, last),
+            ...(replies?.questions
+              ? { open_questions: replies.questions }
+              : {}),
+            ...(queued.has(chat.id)
+              ? {
+                  queued: queued.get(chat.id),
+                  ...(chat.queuePaused ? { queue_paused: true } : {}),
+                }
+              : {}),
+            ...(answer ? { last_answer: answer } : {}),
+          };
+        }),
+        ...(all.length > picked.length
+          ? { omitted_workers: all.length - picked.length }
+          : {}),
+      };
+    },
+  };
+};
+
+/** まとめて返す詳細から、空の項目を除き、長い項目を切る。全文は task_id か chat_id で読む。 */
+const compactDetail = (detail: object) =>
+  Object.fromEntries(
+    Object.entries(detail).flatMap(([key, value]): [string, unknown][] => {
+      if (value == null || value === "") return [];
+      if (typeof value === "string")
+        return value.length > BATCH_TEXT
+          ? [
+              [key, value.slice(0, BATCH_TEXT)],
+              [`${key}_truncated`, true],
+            ]
+          : [[key, value]];
+      if (!Array.isArray(value)) return [[key, value]];
+      if (!value.length) return [];
+      return [
+        [key, value.slice(0, BATCH_ITEMS)],
+        ...(value.length > BATCH_ITEMS
+          ? [
+              [`omitted_${key}`, value.length - BATCH_ITEMS] as [
+                string,
+                unknown,
+              ],
+            ]
+          : []),
+      ];
+    }),
+  );
+
 /** 担当の最後の質問と、その回答の全文。まだ回答が無ければ、回答は空。 */
 const lastTurn = (db: Db, chatId: string) => {
   const questionBefore = (seq = Number.MAX_SAFE_INTEGER) =>
@@ -469,7 +761,9 @@ const changesOf = (db: Db, env: string, p: Proposal) => {
         "見つからないスレッド")
       : "新規スレッド";
   const after = (c: ProposalContent) =>
-    c.after_task_id ? taskLabel(db, env, c.after_task_id) : "なし";
+    prerequisitesOf(c)
+      .map((id) => taskLabel(db, env, id))
+      .join("、") || "なし";
   const labels = Object.entries(FIELD_LABELS) as [
     keyof typeof FIELD_LABELS,
     string,
@@ -487,7 +781,7 @@ const changesOf = (db: Db, env: string, p: Proposal) => {
     ...(previous.chat_id !== p.chat_id
       ? [{ label: "スレッド", before: chat(previous), after: chat(p) }]
       : []),
-    ...(previous.after_task_id !== p.after_task_id
+    ...(!sameIds(prerequisitesOf(previous), prerequisitesOf(p))
       ? [{ label: "前提タスク", before: after(previous), after: after(p) }]
       : []),
     ...labels.flatMap(([key, label]) =>
@@ -658,7 +952,7 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
     row: Job,
     patch: Omit<
       z.infer<typeof proposeSchema>,
-      "proposal_id" | "withdraw_reason" | "start_quote"
+      "after_task_id" | "proposal_id" | "withdraw_reason" | "start_quote"
     >,
   ) => {
     const current = contentOf(row.proposal);
@@ -667,16 +961,26 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
     );
     if (!Object.keys(given).length)
       return "変える項目を指定してください。取り下げるときは withdraw_reason を指定してください。";
-    const next = parseContent({
+    const parsed = parseContent({
       ...current,
       // 委任先は、既存のタスクか新規タスクのどちらか一方
       ...(patch.task_id ? { new_task: null } : {}),
       ...(patch.new_task ? { task_id: null } : {}),
       // 前提を外したら、その理由も外す
-      ...(patch.after_task_id === null ? { after_reason: null } : {}),
+      ...(patch.after_task_ids !== undefined && !patch.after_task_ids?.length
+        ? { after_reason: null }
+        : {}),
       ...given,
     });
-    if (typeof next === "string") return next;
+    if (typeof parsed === "string") return parsed;
+    let next = withoutSelf(
+      parsed,
+      parsed.task_id ?? (parsed.new_task ? row.taskId : null),
+    );
+    const before = prerequisitesOf(current);
+    const sameAfter = sameIds(before, prerequisitesOf(next));
+    // 並びだけの違いでは書き換えない（登録済みの自動委任も解除しない）
+    if (sameAfter && before.length) next = { ...next, after_task_ids: before };
     if (isDeepStrictEqual(next, current))
       return {
         message: "内容が同じため、変更していません。",
@@ -684,9 +988,9 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
         auto_released: false,
       };
     if (
-      patch.after_task_id &&
+      patch.after_task_ids?.length &&
       current.after_reason &&
-      patch.after_task_id !== current.after_task_id &&
+      !sameAfter &&
       patch.after_reason === undefined
     )
       return "前提タスクを変えるときは、after_reason も指定してください。不要なら null で外してください。";
@@ -714,29 +1018,30 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
     )
       // 別の依頼先から、作成済みの新規タスクに戻した
       taskId = createdTaskId;
-    const error = proposalError(db, env, next, taskId ?? undefined);
+    next = withoutSelf(next, taskId);
+    const error = proposalError(db, env, next, taskId ?? undefined, before);
     if (error) return error;
     const same = openJobs(env).find(
       (other) =>
-        other.id !== row.id &&
-        isDeepStrictEqual(contentOf(other.proposal), next),
+        other.id !== row.id && sameContent(contentOf(other.proposal), next),
     );
     if (same)
       return `同じ内容の提案があります（proposal_id: ${same.id}）。1つにまとめるなら、片方を取り下げてください。`;
     const entry = releaseAuto(db, env, row.id);
     const released = !!entry;
     // 前提そのものを書き換えたとき以外は、利用者が選んだ前提を引き継ぐ
-    const selectedAfter = entry ? entry.after : row.proposal.selectedAfter;
+    const chosen = entry ? entry.after : row.proposal.selectedAfter;
+    const kept = toIds(chosen).filter((id) => id !== taskId);
+    const keepsAfter =
+      chosen !== undefined &&
+      sameAfter &&
+      (kept.length > 0 || !toIds(chosen).length);
     const selectedWorktree = entry
       ? entry.worktree
       : row.proposal.selectedWorktree;
     const proposal: Proposal = {
       ...next,
-      ...(selectedAfter !== undefined &&
-      next.after_task_id === current.after_task_id &&
-      (selectedAfter === null || selectedAfter !== taskId)
-        ? { selectedAfter }
-        : {}),
+      ...(keepsAfter ? { selectedAfter: kept } : {}),
       // 担当を既存・新規の間で変えたら、作業場所の選び直しになる
       ...(selectedWorktree !== undefined && !next.chat_id === !current.chat_id
         ? { selectedWorktree }
@@ -793,7 +1098,7 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
         // 確認を待っているだけの提案は、二重に始まらないので止めない
         (other.chatId ||
           (!other.dismissed && entries.some(({ id }) => id === other.id))) &&
-        isDeepStrictEqual(contentOf(other.proposal), contentOf(row.proposal)),
+        sameContent(contentOf(other.proposal), contentOf(row.proposal)),
     );
     if (same)
       return `同じ内容の提案が${same.chatId ? "送信済みです" : "すでに開始を待っています"}（proposal_id: ${same.id}）`;
@@ -852,8 +1157,8 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
           id,
           after:
             selectedAfter === undefined
-              ? (proposal.after_task_id ?? null)
-              : selectedAfter,
+              ? prerequisitesOf(proposal)
+              : toIds(selectedAfter),
           revision: revisionOf(row.proposal),
           worktree:
             !proposal.chat_id &&
@@ -879,6 +1184,194 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
         "開始を登録しました。この回答が終わったあと、前提タスク・同時実行数・利用枠・作業場所の条件がそろうと自動で始まります。まだ始まっていないので、開始済みとは伝えないでください。",
     };
   };
+  const afterOf = (env: string, ids: string[], reason?: string) =>
+    ids.length
+      ? {
+          after_tasks: ids.map((id) => ({
+            task_id: id,
+            name: taskLabel(db, env, id),
+          })),
+          ...(reason ? { after_reason: reason } : {}),
+        }
+      : {};
+  /** タスクの詳細。この環境に無ければ undefined。 */
+  const taskDetail = (env: string, task_id: string) => {
+    const target = destination(db, env, task_id);
+    if (!target) return;
+    const threads = db
+      .select({
+        chat_id: chats.id,
+        thread_id: chats.groupId,
+        title: chats.title,
+        status: chats.status,
+        queuePaused: chats.queuePaused,
+        summary: threadWorkSummaries.summary,
+      })
+      .from(chats)
+      .leftJoin(threadWorkSummaries, eq(chats.id, threadWorkSummaries.chatId))
+      .where(and(worker, eq(chats.taskId, task_id)))
+      .orderBy(desc(chats.updatedAt))
+      .all();
+    return {
+      name: target.task.name,
+      status: target.task.status,
+      description: target.task.description,
+      progress: target.task.progressNote,
+      due: target.task.dueDate,
+      snoozed_until: target.task.snoozedUntil
+        ? toOffsetIso(target.task.snoozedUntil)
+        : null,
+      now: toOffsetIso(new Date()),
+      tags: db
+        .select({ title: tags.title })
+        .from(taskTags)
+        .innerJoin(tags, eq(tags.id, taskTags.tagId))
+        .where(eq(taskTags.taskId, task_id))
+        .all()
+        .map(({ title }) => title),
+      links: db
+        .select({
+          id: taskLinks.id,
+          url: taskLinks.url,
+          label: taskLinks.label,
+        })
+        .from(taskLinks)
+        .where(eq(taskLinks.taskId, task_id))
+        .all(),
+      checklist: db
+        .select({
+          id: taskChecklistItems.id,
+          body: taskChecklistItems.body,
+          done: taskChecklistItems.done,
+        })
+        .from(taskChecklistItems)
+        .where(eq(taskChecklistItems.taskId, task_id))
+        // 画面と同じ並び（「一番上の項目」などの指定で取り違えないように）
+        .orderBy(
+          asc(taskChecklistItems.position),
+          asc(taskChecklistItems.createdAt),
+        )
+        .all(),
+      delegations: db
+        .select({
+          id: jobs.id,
+          taskId: jobs.taskId,
+          proposal: jobs.proposal,
+          chat_id: jobs.chatId,
+          error: jobs.error,
+        })
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.sourceId, sourceId),
+            eq(jobs.taskId, task_id),
+            eq(jobs.environmentId, env),
+            eq(jobs.dismissed, false),
+          ),
+        )
+        .orderBy(desc(jobs.createdAt))
+        .limit(20)
+        .all()
+        .filter(
+          (d) => !d.chat_id || threads.some((t) => t.chat_id === d.chat_id),
+        )
+        .map((d) => ({
+          ...(d.chat_id ? {} : { proposal_id: d.id }),
+          title: d.proposal.title,
+          chat_id: d.chat_id,
+          state: d.chat_id
+            ? d.proposal.waiting
+              ? d.proposal.waiting.error
+                ? "前提の完了後に再開できなかった"
+                : "前提待ち（全部の完了後に、同じ担当で自動で再開）"
+              : "送信済み"
+            : stateOf(d, env),
+          ...afterOf(
+            env,
+            d.chat_id
+              ? (d.proposal.waiting?.after ?? [])
+              : prerequisitesOf(d.proposal),
+            d.chat_id ? undefined : d.proposal.after_reason,
+          ),
+        })),
+      threads: threads.map(({ queuePaused, ...t }) => {
+        const last = db
+          .select({ parts: messages.parts })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.chatId, t.chat_id),
+              eq(messages.role, "assistant"),
+              spoken,
+            ),
+          )
+          .orderBy(desc(messages.seq))
+          .get();
+        const answer = last ? questionTextOf(last.parts) : undefined;
+        const sent = sentByCos(db, sourceId, t.chat_id);
+        const queue = queueOf(db, { id: t.chat_id, queuePaused });
+        return {
+          ...t,
+          answer: answer?.slice(0, ANSWER_EXCERPT),
+          // 続きは chat_id を指定して読む
+          ...((answer?.length ?? 0) > ANSWER_EXCERPT
+            ? { answer_truncated: true }
+            : {}),
+          ...(queue ? { queue } : {}),
+          ...(sent.length ? { sent_by_cos: sent } : {}),
+        };
+      }),
+    };
+  };
+  /** 複数のタスクの詳細。見つからない ID は、別の環境のものかどうかを区別せずに返す。 */
+  const taskDetails = (env: string, ids: string[]) => {
+    const found: object[] = [];
+    const notFound: string[] = [];
+    let length = 0;
+    let next = 0;
+    for (; next < ids.length && length < BATCH_LENGTH; next++) {
+      const id = ids[next] as string;
+      const detail = taskDetail(env, id);
+      if (!detail) {
+        notFound.push(id);
+        continue;
+      }
+      const { now: _now, threads, ...rest } = detail;
+      const item = {
+        task_id: id,
+        ...compactDetail({
+          ...rest,
+          threads: threads.map(
+            ({ sent_by_cos: _sent, answer, queue, ...thread }) => {
+              const { items: _items, ...counts } = queue ?? {};
+              return {
+                ...thread,
+                summary: thread.summary ?? undefined,
+                answer: answer?.slice(0, BATCH_ANSWER),
+                ...((answer?.length ?? 0) > BATCH_ANSWER
+                  ? { answer_truncated: true }
+                  : {}),
+                ...(queue ? { queue: counts } : {}),
+              };
+            },
+          ),
+        }),
+      };
+      const size = JSON.stringify(item).length;
+      // 1 件目は長くても返し、次の呼び出しで必ず先へ進めるようにする
+      if (found.length && length + size > BATCH_LENGTH) break;
+      length += size;
+      found.push(item);
+    }
+    const remaining = ids.slice(next);
+    if (!found.length) return missing;
+    return {
+      now: toOffsetIso(new Date()),
+      tasks: found,
+      ...(notFound.length ? { not_found: notFound } : {}),
+      ...(remaining.length ? { remaining_task_ids: remaining } : {}),
+    };
+  };
   return {
     inspect: ({
       task_id,
@@ -886,8 +1379,17 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
       chat_id,
       offset = 0,
       archived = false,
+      task_ids,
+      status,
     }: z.infer<typeof scopeSchema>) =>
       run((env) => {
+        // 黙ってどちらかを無視すると、絞り込めたと取り違える
+        if (
+          (task_ids || status) &&
+          (task_id || proposal_id || chat_id || (task_ids && status))
+        )
+          return "task_ids と status は、どちらか一方だけを、task_id・proposal_id・chat_id とは別に指定してください。";
+        if (task_ids) return taskDetails(env, [...new Set(task_ids)]);
         if (chat_id) {
           const found = workerOf(db, env, chat_id);
           if (!found || (task_id && task_id !== found.task.id))
@@ -927,7 +1429,7 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
         }
         if (!task_id) {
           const open = openJobs(env);
-          const all = db
+          const every = db
             .select({
               task_id: tasks.id,
               name: tasks.name,
@@ -943,6 +1445,13 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
             )
             .orderBy(desc(tasks.updatedAt))
             .all();
+          const all = status
+            ? every.filter(
+                (task) =>
+                  status.includes(task.status) ||
+                  (status.includes("unfinished") && task.status !== "done"),
+              )
+            : every;
           if (archived)
             return {
               archived_tasks: all
@@ -973,8 +1482,36 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
             // 止まっているものを先に
             .orderBy(desc(chats.queuePaused), desc(chats.updatedAt))
             .all();
+          const overview = createOverview(db, env);
+          // 件数が多いときも名前と状態はすべて返し、担当の状況は対応が要るものから上限まで付ける
+          const priority = (task: (typeof all)[number]) =>
+            overview.busy(task.task_id) ? 0 : task.status === "done" ? 2 : 1;
+          const detailed = new Set(
+            all
+              .toSorted((a, b) => priority(a) - priority(b))
+              .slice(0, MAX_LISTED),
+          );
           return {
-            tasks: all,
+            tasks: all.map((task) => {
+              const { task_id, name, status, progress, due } = task;
+              const base = { task_id, name, status, ...(due ? { due } : {}) };
+              if (!detailed.has(task))
+                return { ...base, details_omitted: true };
+              return {
+                ...base,
+                ...(progress.trim()
+                  ? { progress: excerptOf(progress, LISTED_PROGRESS) }
+                  : {}),
+                ...overview.workers(task_id),
+              };
+            }),
+            // 絞り込みで省いたタスクがあることを、件数で示す
+            status_counts: Object.fromEntries(
+              TASK_STATUSES.flatMap((value) => {
+                const n = every.filter((t) => t.status === value).length;
+                return n ? [[value, n]] : [];
+              }),
+            ),
             // 担当の予約。本文は task_id か chat_id を指定して読む
             ...(queued.length
               ? {
@@ -1006,136 +1543,13 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
               : {}),
           };
         }
-        const target = destination(db, env, task_id);
-        if (!target) return;
-        const threads = db
-          .select({
-            chat_id: chats.id,
-            thread_id: chats.groupId,
-            title: chats.title,
-            status: chats.status,
-            queuePaused: chats.queuePaused,
-            summary: threadWorkSummaries.summary,
-          })
-          .from(chats)
-          .leftJoin(
-            threadWorkSummaries,
-            eq(chats.id, threadWorkSummaries.chatId),
-          )
-          .where(and(worker, eq(chats.taskId, task_id)))
-          .orderBy(desc(chats.updatedAt))
-          .all();
-        return {
-          name: target.task.name,
-          status: target.task.status,
-          description: target.task.description,
-          progress: target.task.progressNote,
-          due: target.task.dueDate,
-          snoozed_until: target.task.snoozedUntil
-            ? toOffsetIso(target.task.snoozedUntil)
-            : null,
-          now: toOffsetIso(new Date()),
-          tags: db
-            .select({ title: tags.title })
-            .from(taskTags)
-            .innerJoin(tags, eq(tags.id, taskTags.tagId))
-            .where(eq(taskTags.taskId, task_id))
-            .all()
-            .map(({ title }) => title),
-          links: db
-            .select({
-              id: taskLinks.id,
-              url: taskLinks.url,
-              label: taskLinks.label,
-            })
-            .from(taskLinks)
-            .where(eq(taskLinks.taskId, task_id))
-            .all(),
-          checklist: db
-            .select({
-              id: taskChecklistItems.id,
-              body: taskChecklistItems.body,
-              done: taskChecklistItems.done,
-            })
-            .from(taskChecklistItems)
-            .where(eq(taskChecklistItems.taskId, task_id))
-            // 画面と同じ並び（「一番上の項目」などの指定で取り違えないように）
-            .orderBy(
-              asc(taskChecklistItems.position),
-              asc(taskChecklistItems.createdAt),
-            )
-            .all(),
-          delegations: db
-            .select({
-              id: jobs.id,
-              taskId: jobs.taskId,
-              proposal: jobs.proposal,
-              chat_id: jobs.chatId,
-              error: jobs.error,
-            })
-            .from(jobs)
-            .where(
-              and(
-                eq(jobs.sourceId, sourceId),
-                eq(jobs.taskId, task_id),
-                eq(jobs.environmentId, env),
-                eq(jobs.dismissed, false),
-              ),
-            )
-            .orderBy(desc(jobs.createdAt))
-            .limit(20)
-            .all()
-            .filter(
-              (d) => !d.chat_id || threads.some((t) => t.chat_id === d.chat_id),
-            )
-            .map((d) => ({
-              ...(d.chat_id ? {} : { proposal_id: d.id }),
-              title: d.proposal.title,
-              chat_id: d.chat_id,
-              state: d.chat_id ? "送信済み" : stateOf(d, env),
-              ...(!d.chat_id && d.proposal.after_task_id
-                ? {
-                    after_task_id: d.proposal.after_task_id,
-                    after_task_name: taskLabel(
-                      db,
-                      env,
-                      d.proposal.after_task_id,
-                    ),
-                    after_reason: d.proposal.after_reason,
-                  }
-                : {}),
-            })),
-          threads: threads.map(({ queuePaused, ...t }) => {
-            const last = db
-              .select({ parts: messages.parts })
-              .from(messages)
-              .where(
-                and(
-                  eq(messages.chatId, t.chat_id),
-                  eq(messages.role, "assistant"),
-                ),
-              )
-              .orderBy(desc(messages.seq))
-              .get();
-            const answer = last ? questionTextOf(last.parts) : undefined;
-            const sent = sentByCos(db, sourceId, t.chat_id);
-            const queue = queueOf(db, { id: t.chat_id, queuePaused });
-            return {
-              ...t,
-              answer: answer?.slice(0, ANSWER_EXCERPT),
-              // 続きは chat_id を指定して読む
-              ...((answer?.length ?? 0) > ANSWER_EXCERPT
-                ? { answer_truncated: true }
-                : {}),
-              ...(queue ? { queue } : {}),
-              ...(sent.length ? { sent_by_cos: sent } : {}),
-            };
-          }),
-        };
+        return taskDetail(env, task_id);
       }),
     propose: (input: z.input<typeof proposeSchema>) =>
       run((env) => {
-        const { proposal_id, withdraw_reason, start_quote, ...fields } = input;
+        const listed = withPrerequisiteList(input);
+        if (typeof listed === "string") return listed;
+        const { proposal_id, withdraw_reason, start_quote, ...fields } = listed;
         const changes = Object.values(fields).some((v) => v !== undefined);
         if (proposal_id) {
           const row = openJob(env, proposal_id);
@@ -1155,8 +1569,9 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
         }
         if (withdraw_reason !== undefined)
           return "取り下げる提案の proposal_id を指定してください。";
-        const p = parseContent(fields);
-        if (typeof p === "string") return p;
+        const parsed = parseContent(fields);
+        if (typeof parsed === "string") return parsed;
+        const p = withoutSelf(parsed, parsed.task_id);
         const error = proposalError(db, env, p);
         if (error) return error;
         const question = db
@@ -1174,8 +1589,8 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
         });
         const confirmation = {
           message: `推奨アクションに登録しました。開始は利用者が選びます。${
-            p.after_task_id
-              ? "前提タスクは初期値として表示します。利用者が自動委任を選ぶと完了を待ちますが、手動では未完了でも開始できます。"
+            prerequisitesOf(p).length
+              ? "前提タスクは初期値として表示します。利用者が自動委任を選ぶとすべての完了を待ちますが、手動では未完了でも開始できます。"
               : ""
           }`,
         };
@@ -1191,7 +1606,7 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
             // 前の質問で提案して確認を待っている作業を頼まれたら、それを始める（#1254）
             start_quote === undefined ? [] : openJobs(env),
           )
-          .find((row) => isDeepStrictEqual(contentOf(row.proposal), p));
+          .find((row) => sameContent(contentOf(row.proposal), p));
         if (same?.dismissed && !same.chatId)
           return same.proposal.withdrawn
             ? "同じ内容の提案を取り下げ済みのため、登録していません。利用者が推奨アクションから元に戻せます。"
@@ -1228,7 +1643,8 @@ function workerReport(
       metadata: messages.metadata,
     })
     .from(messages)
-    .where(eq(messages.chatId, chat.id))
+    // 中断のあとに足された monet の記録を、終わった回答と取り違えない
+    .where(and(eq(messages.chatId, chat.id), spoken))
     .orderBy(desc(messages.seq))
     .get();
   const queued = !!db
@@ -1277,6 +1693,8 @@ function workerReport(
   return {
     state,
     queued,
+    /** 予約が一時停止していて、利用者が再開するまで送られない。 */
+    paused: queued && chat.queuePaused && chat.status === "idle",
     answer,
     answerId: latest?.role === "assistant" ? latest.id : null,
     summary: excerpt.length > 160 ? `${excerpt.slice(0, 159)}…` : excerpt,
@@ -1292,13 +1710,16 @@ type Outcome =
   | { kind: "failed"; error: string }
   | { kind: "dismissed" }
   | { kind: "restored" }
-  | { kind: "held"; reason: string };
+  | { kind: "held"; reason: string }
+  | { kind: "waiting"; reason: string; chatId: string; key: string }
+  | { kind: "resumed"; queued: boolean; chatId: string; key: string }
+  | { kind: "unwaited"; reason: string; chatId: string; key: string };
 
 /**
  * 推奨アクションの開始・見送り・開始失敗を、依頼元の CoS の会話に記録する（#1214）。
  * AI は起動せず、次に利用者が送るときに渡る。記録できなくても、担当への送信には影響させない。
  */
-const recordOutcome = (
+export const recordOutcome = (
   db: Db,
   row: typeof jobs.$inferSelect,
   taskId: string | null,
@@ -1333,7 +1754,13 @@ const recordOutcome = (
               ? "取り下げを元に戻した"
               : outcome.kind === "held"
                 ? "CoS が登録した開始を確認待ちに戻した"
-                : "見送り";
+                : outcome.kind === "waiting"
+                  ? "前提待ち"
+                  : outcome.kind === "resumed"
+                    ? `前提の完了後に再開${outcome.queued ? "（予約）" : ""}`
+                    : outcome.kind === "unwaited"
+                      ? "前提待ちを終了"
+                      : "見送り";
       // まだ作っていないタスクを、既存のタスクと読み違えないようにする
       const kindLabel = name ? "タスク" : "新規タスク";
       const taskName = name ?? row.proposal.new_task;
@@ -1342,7 +1769,7 @@ const recordOutcome = (
       const reason =
         outcome.kind === "failed"
           ? oneLine(outcome.error, 200)
-          : outcome.kind === "held"
+          : "reason" in outcome
             ? outcome.reason
             : undefined;
       return appendThreadNote(
@@ -1353,7 +1780,8 @@ const recordOutcome = (
           title: COS_ACTION_NOTE_TITLE,
           entries: [
             {
-              key: `${row.id}:${outcome.kind}`,
+              // 前提待ちは同じ依頼で繰り返せるので、待つたびに分ける
+              key: `${row.id}:${"key" in outcome ? `${outcome.key}:` : ""}${outcome.kind}`,
               text: [
                 `${label}: ${title}`,
                 ...(task ? [`${kindLabel}「${task}」`] : []),
@@ -1369,7 +1797,7 @@ const recordOutcome = (
                 ...(reason === undefined ? {} : { reason }),
               },
               ...(taskId ? { taskId } : {}),
-              ...(outcome.kind === "started" ? { chatId: outcome.chatId } : {}),
+              ...("chatId" in outcome ? { chatId: outcome.chatId } : {}),
             },
           ],
           createdAt: new Date().toISOString(),
@@ -1395,6 +1823,7 @@ const statusHandling = (waiting: boolean) =>
     "タスクの状態の扱い: 利用者はこの依頼を始めるとき、このタスクの状態を次のとおり update_task で変えることも求めています。",
     // 担当に渡すタスクの情報は、monet が状態を変える前に作られる。予約の間に利用者が変えることもある
     "- 開始に合わせて、monet がこのタスクを「進行中」にした（「保留」なら変えていない）。最初に渡された情報の状態は古いことがあるので、今の状態は get_task で確かめる",
+    "- ほかのタスクの完了を待たないと進められないときは、「保留」や「要確認」にせず、wait_for_prerequisites に待つタスクをすべて指定して回答を終える。全部が「完了」になると、monet がこの会話に続きを一度だけ送る。このツールが無ければ、待っていることを回答に書いて終える",
     waiting
       ? "- このタスクには、あとから自動で始まる別の依頼が残っている。この依頼の完了条件を満たしても「完了」にはしない"
       : "- 完了条件をすべて満たし、このタスクに残りの作業（ほかのスレッドの分を含む）が無いことを確かめたら「完了」（done）にする",
@@ -1405,7 +1834,7 @@ const statusHandling = (waiting: boolean) =>
   ].join("\n");
 
 /**
- * 同じタスクに、自動委任で待機中の別の依頼があるか。先に「完了」にすると、このタスクを前提にする作業が早く始まる。
+ * 同じタスクに、自動委任か前提待ちで待機中の別の依頼があるか。先に「完了」にすると、このタスクを前提にする作業が早く始まる。
  * 確認待ちの提案は、始まるとは限らないので数えない。
  */
 const hasWaiting = (db: Db, env: string, taskId: string, id: string) => {
@@ -1418,16 +1847,18 @@ const hasWaiting = (db: Db, env: string, taskId: string, id: string) => {
         eq(jobs.environmentId, env),
         eq(jobs.taskId, taskId),
         eq(jobs.dismissed, false),
-        isNull(jobs.chatId),
       ),
     )
     .all()
     .some(
       (row) =>
         row.id !== id &&
-        entries.some(
-          (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
-        ),
+        (row.chatId
+          ? // 送れなかった前提待ちは、もう自動では始まらない
+            !!row.proposal.waiting && !row.proposal.waiting.error
+          : entries.some(
+              (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
+            )),
     );
 };
 
@@ -1452,6 +1883,44 @@ const markInProgress = (
       "開始したタスクの状態を「進行中」にできませんでした:",
       result.error,
     );
+};
+
+/** 依頼文に添える、前提タスクの一覧。 */
+const prerequisiteLines = (db: Db, env: string, ids: readonly string[]) =>
+  ids.length
+    ? [
+        `前提タスク: ${ids
+          .map((id) => {
+            const task = db
+              .select({ name: tasks.name, status: tasks.status })
+              .from(tasks)
+              .where(and(eq(tasks.environmentId, env), eq(tasks.id, id)))
+              .get();
+            return task
+              ? `「${task.name}」（task_id: ${id}、${task.status === "done" ? "完了" : "未完了"}）`
+              : `見つからないタスク（task_id: ${id}）`;
+          })
+          .join("、")}`,
+      ]
+    : [];
+
+/** 担当の前提待ちを終える。続きは送らない。書き込みのトランザクションの中で呼ぶ。 */
+export const endWaiting = (
+  db: Db,
+  row: Job,
+  reason: string,
+  automatic: boolean,
+) => {
+  const { waiting, ...proposal } = row.proposal;
+  if (!waiting || !row.chatId) return;
+  db.update(jobs).set({ proposal }).where(eq(jobs.id, row.id)).run();
+  recordOutcome(
+    db,
+    row,
+    row.taskId,
+    { kind: "unwaited", reason, chatId: row.chatId, key: waiting.id },
+    automatic,
+  );
 };
 
 /** 利用者が、CoS の登録した開始を取り消した提案。 */
@@ -1519,6 +1988,19 @@ export const discardAnswers = (
             .from(jobs)
             .where(eq(jobs.sourceId, sourceId))
             .all();
+          // 担当の回答をやり直すと、その回答が登録した前提待ちも無くなる
+          for (const row of tx
+            .select()
+            .from(jobs)
+            .where(eq(jobs.chatId, sourceId))
+            .all())
+            if (questionIds.includes(row.proposal.waiting?.questionId ?? ""))
+              endWaiting(
+                tx,
+                row,
+                "登録した回答を再生成・編集でやり直したため",
+                true,
+              );
           for (const row of rows) {
             const started = row.proposal.start?.questionId;
             if (
@@ -1658,6 +2140,8 @@ export const createCosDelegations = (
               taskStatus: target?.task.status ?? null,
               chatName: target?.chat?.title,
               revision: revisionOf(row.proposal),
+              /** 提案に付いた前提タスク。 */
+              after: prerequisitesOf(row.proposal),
               changes: row.chatId
                 ? []
                 : changesOf(db, row.environmentId, row.proposal),
@@ -1822,6 +2306,16 @@ export const createCosDelegations = (
             `出典: ${p.sources}`,
             `完了条件: ${p.completion}`,
             `対象外: ${p.exclusions}`,
+            ...prerequisiteLines(
+              tx,
+              row.environmentId,
+              readAuto(tx, row.environmentId).entries.find(
+                (e) => e.id === id && e.revision === revisionOf(p),
+              )?.after ??
+                (p.selectedAfter === undefined
+                  ? prerequisitesOf(p)
+                  : toIds(p.selectedAfter)),
+            ),
             statusHandling(hasWaiting(tx, row.environmentId, taskId, id)),
           ].join("\n");
           const messageId = crypto.randomUUID();
@@ -1860,6 +2354,91 @@ export const createCosDelegations = (
           );
           markInProgress(repository, target.task, sourceId);
           return { error: null };
+        },
+        { behavior: "immediate" },
+      ),
+    /**
+     * 前提がそろった担当に、続きを一度だけ送る。前提待ちを外すのと送信を同じトランザクションで行うので、
+     * 再起動や別の確認と重なっても、送るのは 1 回だけになる。送れなければ理由を残し、送り直さない。
+     */
+    resume: (id: string, waitId: string, canResume: () => boolean) =>
+      db.transaction(
+        (tx) => {
+          const row = tx.select().from(jobs).where(eq(jobs.id, id)).get();
+          if (!row?.taskId || !row.chatId || row.dismissed) return false;
+          const { waiting, ...proposal } = row.proposal;
+          if (!waiting || waiting.id !== waitId || waiting.error) return false;
+          if (!canResume()) return false;
+          const target = destination(
+            tx,
+            row.environmentId,
+            row.taskId,
+            row.chatId,
+          );
+          if (!target?.chat) return false;
+          const save = (next: Proposal, queued = row.queued) =>
+            tx
+              .update(jobs)
+              .set({ proposal: next, queued })
+              .where(eq(jobs.id, id))
+              .run();
+          // 予約を取り消したあとに残った一時停止で、続きを止めない（予約があれば canResume が待たせる）
+          tx.update(chats)
+            .set({ queuePaused: false })
+            .where(eq(chats.id, target.chat.id))
+            .run();
+          const sent = submit(
+            {
+              thread_id: target.chat.groupId,
+              chat_id: target.chat.id,
+              prompt: [
+                `前提タスクがすべて完了したので、前提待ちにしていた依頼「${proposal.title}」の続きを進めてください。（前提待ちの登録に合わせて、monet が自動で送りました）`,
+                ...prerequisiteLines(tx, row.environmentId, waiting.after),
+                ...(waiting.note
+                  ? [`前提待ちにしたときのメモ: ${waiting.note}`]
+                  : []),
+                "依頼の範囲・完了条件・対象外は、はじめの依頼のままです。済んだ作業は繰り返さないでください。",
+                "この送信は、利用者の承認・確認・質問への回答の代わりにはなりません。必要なら、これまでどおり利用者に確かめてください。",
+                statusHandling(
+                  hasWaiting(tx, row.environmentId, row.taskId, id),
+                ),
+              ].join("\n"),
+            },
+            undefined,
+            waiting.id,
+          );
+          if ("error" in sent) {
+            save({
+              ...row.proposal,
+              waiting: { ...waiting, error: sent.error },
+            });
+            recordOutcome(
+              tx,
+              row,
+              row.taskId,
+              {
+                kind: "failed",
+                error: `前提の完了後に続きを送れませんでした。${sent.error}`,
+              },
+              true,
+            );
+            return false;
+          }
+          save({ ...proposal, messageId: waiting.id }, sent.queued);
+          recordOutcome(
+            tx,
+            row,
+            row.taskId,
+            {
+              kind: "resumed",
+              queued: sent.queued,
+              chatId: row.chatId,
+              key: waiting.id,
+            },
+            true,
+          );
+          markInProgress(repository, target.task, row.sourceId);
+          return true;
         },
         { behavior: "immediate" },
       ),
