@@ -91,6 +91,9 @@ const messageIn = (region: Locator) =>
 
 /** ホイールで動かす（利用者の操作として扱われる）。 */
 const wheelTo = async (page: Page, inside: Locator, top: number) => {
+  await expect(async () => void (await scrollerOf(inside))).toPass({
+    timeout: 10_000,
+  });
   const pane = await scrollerOf(inside);
   const box = await pane.evaluate((el) => {
     const { x, y, width, height } = el.getBoundingClientRect();
@@ -309,9 +312,9 @@ test("タスク概要・タスク一覧・ノートと、横に開いたサイ�
     .getByRole("button", { name: `「${task.name}」のタスク概要を開く` })
     .click();
   await overview.waitFor();
-  await expect
-    .poll(() => position(overview).then(({ rest }) => rest))
-    .toBeGreaterThan(200);
+  await expect(async () => {
+    expect((await position(overview)).rest).toBeGreaterThan(200);
+  }).toPass({ timeout: 10_000 });
   await wheelTo(page, overview, 150);
   await openPath(page, "/tasks");
   const list = page.getByRole("heading", { name: "タスク", exact: false });
