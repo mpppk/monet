@@ -2,19 +2,27 @@ import { expect, test } from "bun:test";
 import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { asc, eq } from "drizzle-orm";
+import { pendingContext } from "../../src/chat/branch-summary.ts";
 import { cosChatId } from "../../src/chat/cos.ts";
 import {
   isWriteToolName,
   withEventTurnHooks,
 } from "../../src/chat/event-turn.ts";
 import { senderOf, withSender } from "../../src/chat/message-sender.ts";
+import { shownTaskEvents } from "../../src/chat/task-events.ts";
 import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { isUserTurn } from "../../src/chat/user-turn.ts";
 import { DatabaseError } from "../../src/db/chat-repository.ts";
-import { messages, queuedMessages, usageRecords } from "../../src/db/schema.ts";
+import {
+  chats,
+  messages,
+  queuedMessages,
+  usageRecords,
+} from "../../src/db/schema.ts";
 import type { QueryFunction } from "../../src/provider/index.ts";
 import { router } from "../../src/router.ts";
 import { readAuto, saveAuto } from "../../src/task/cos-auto-entries.ts";
+import { saveCosDailyReport } from "../../src/task/cos-daily.ts";
 import { createCosDelegations } from "../../src/task/cos-delegations.ts";
 import {
   changeCosEventOwner,
@@ -43,9 +51,23 @@ const setup = (timing: Partial<typeof COS_EVENT_TIMING> = {}) => {
   const scripted = createScriptedQuery();
   /** hold の間は答え始めず、fail なら答えずに失敗する。 */
   const claude = { hold: false, fail: false };
+  /** AI に渡した内容。 */
+  const sent: string[] = [];
   const query: QueryFunction = (input) => {
     if (claude.fail) throw Error("mock failure");
-    const stream = scripted(input);
+    const { prompt } = input;
+    const stream = scripted({
+      ...input,
+      prompt:
+        typeof prompt === "string"
+          ? prompt
+          : (async function* () {
+              for await (const message of prompt) {
+                sent.push(JSON.stringify(message));
+                yield message;
+              }
+            })(),
+    });
     const signal = input.options?.abortController?.signal;
     return (async function* () {
       while (claude.hold && signal?.aborted !== true) await Bun.sleep(5);
@@ -96,6 +118,7 @@ const setup = (timing: Partial<typeof COS_EVENT_TIMING> = {}) => {
     client: createRouterClient(router, { context }),
     cosEvents,
     claude,
+    sent,
     env,
     cos,
     task,
@@ -119,6 +142,17 @@ const setup = (timing: Partial<typeof COS_EVENT_TIMING> = {}) => {
       rows(cos).flatMap(({ parts }) =>
         (threadNoteOf(parts)?.entries ?? []).map(({ text }) => text),
       ),
+    /** 画面に出す出来事を、上から順に。自動の報告を始めた知らせの側に出すものは「報告:」を付ける。 */
+    shown: () => {
+      const saved = rows(cos);
+      const { notes, events } = shownTaskEvents(saved);
+      return saved.flatMap((message) => [
+        ...(notes.get(message)?.entries ?? []).map(({ text }) => text),
+        ...(events.get(message)?.entries ?? []).map(
+          ({ text }) => `報告: ${text}`,
+        ),
+      ]);
+    },
     state: () => listCosEventStates(db).find((item) => item.env === env)?.state,
     /** 会話の生成が終わり、後始末も済むまで待つ。 */
     idle: async (id: string) => {
@@ -319,7 +353,9 @@ test("要確認は利用者以外の操作だけで起動し、変えた会話�
   s.cosEvents.poll();
   await s.idle(s.cos);
   expect(s.reports()).toHaveLength(2);
-  expect(s.reports()[1]).toContain("「要確認」になりました");
+  expect(s.reports()[1]).toContain(
+    "「認証」 進行中 → 要確認（会話「調べて」）",
+  );
   expect(s.reports()[1]).toContain("回答が終わりました");
 
   // 送る前に利用者が状態を変えたら、起動しない
@@ -865,4 +901,198 @@ test("自動の報告を保存できなければ、予約を送らずに止め�
   s.cosEvents.recover();
   expect(pending(s)).toEqual([]);
   expect(s.reports()).toHaveLength(1);
+});
+
+/** 1 日 1 回の報告は、テストを動かす時刻によって始まるので止めておく。 */
+const setupWithoutDaily = (timing?: Partial<typeof COS_EVENT_TIMING>) => {
+  const s = setup(timing);
+  saveCosDailyReport(s.db, { enabled: false, time: "09:00" });
+  return s;
+};
+const change = (
+  s: Setup,
+  status: "in_progress" | "needs_review" | "on_hold" | "done",
+  origin: Parameters<Setup["tasks"]["updateProgress"]>[2],
+) => unwrap(s.tasks.updateProgress(s.task.id, { status }, origin));
+
+test("出来事は起きたときに 1 回だけ記録し、報告を始めたら知らせの側に移して、画面にも AI にも重ねない", async () => {
+  const s = setupWithoutDaily();
+  change(s, "in_progress", { source: "kanban", reason: "着手" });
+  change(s, "needs_review", { source: "mcp", reason: "二択の仕様" });
+  s.ask("調べて");
+  await s.idle(s.worker);
+  // AI を起動する前から、起きた順に全部読める
+  const plain = "「認証」 未着手 → 進行中（カンバン） / 理由: 着手";
+  const review = "「認証」 進行中 → 要確認（MCP） / 理由: 二択の仕様";
+  const finished = "「認証」の担当「調べて」: 回答が終わりました";
+  expect(s.shown()).toEqual([plain, review, finished]);
+  const before = s.rows(s.cos);
+  s.cosEvents.poll();
+  await s.idle(s.cos);
+  s.cosEvents.poll();
+  await s.idle(s.cos);
+  expect(s.reports()).toHaveLength(1);
+  expect(s.shown()).toEqual([plain, `報告: ${review}`, `報告: ${finished}`]);
+  // 記録は消さず、知らせに書いた分だけを AI に重ねて渡さない
+  expect(s.records()).toEqual([plain, review, finished]);
+  const event = s.rows(s.cos).find(({ role }) => role === "user");
+  const sender = senderOf(event?.parts ?? []);
+  if (sender?.by !== "event") throw Error("event");
+  const [prompt = "", ...others] = s.sent.filter((text) =>
+    text.includes("二択の仕様"),
+  );
+  expect(others).toEqual([]);
+  expect(prompt.split("二択の仕様")).toHaveLength(2);
+  expect(prompt.split("理由: 着手")).toHaveLength(2);
+  expect(pendingContext(before).join()).toContain("二択の仕様");
+  expect(sender.entries?.map(({ statusChange }) => statusChange)).toEqual([
+    {
+      taskName: "認証",
+      beforeStatus: "in_progress",
+      afterStatus: "needs_review",
+    },
+    undefined,
+  ]);
+  expect(sender.entries?.[1]?.chatId).toBe(s.worker);
+});
+
+test("連続する変化は、起動するものとしないものが混ざっても、欠けも重なりもなく残す", async () => {
+  const s = setupWithoutDaily();
+  const second = unwrap(
+    s.chats.createChat({ taskId: s.task.id, cwd: "/tmp" }),
+  ).id;
+  change(s, "needs_review", { source: "mcp" });
+  change(s, "in_progress", { source: "mcp" });
+  change(s, "needs_review", { source: "mcp" });
+  change(s, "on_hold", { source: "kanban" });
+  change(s, "needs_review", { source: "snooze" });
+  s.ask("一つ目");
+  s.ask("二つ目", second);
+  await Promise.all([s.idle(s.worker), s.idle(second)]);
+  s.cosEvents.poll();
+  await s.idle(s.cos);
+  expect(s.reports()).toHaveLength(1);
+  const shown = s.shown();
+  expect(shown.filter((text) => !text.startsWith("報告: "))).toEqual([
+    "「認証」 未着手 → 要確認（MCP）",
+    "「認証」 要確認 → 進行中（MCP）",
+    "「認証」 進行中 → 要確認（MCP）",
+    "「認証」 要確認 → 保留（カンバン）",
+  ]);
+  expect(shown.filter((text) => text.startsWith("報告: ")).toSorted()).toEqual(
+    [
+      "報告: 「認証」 保留 → 要確認（スヌーズの終了）",
+      "報告: 「認証」の担当「一つ目」: 回答が終わりました",
+      "報告: 「認証」の担当「二つ目」: 回答が終わりました",
+    ].toSorted(),
+  );
+  // 報告のあとの通常の変更は、起動せずに続きへ残す
+  change(s, "done", { source: "mcp" });
+  s.cosEvents.poll();
+  expect(s.registry.get(s.cos)).toBeUndefined();
+  expect(s.shown().at(-1)).toBe("「認証」 要確認 → 完了（MCP）");
+});
+
+test("オフと上限の間も、依頼ごとの結果と要確認を理由付きで残し、起動しない", async () => {
+  const s = setupWithoutDaily({ limit: 0 });
+  change(s, "needs_review", { source: "mcp", reason: "確認" });
+  s.ask("調べて");
+  await s.idle(s.worker);
+  s.cosEvents.poll();
+  const unread = unwrap(s.chats.getChatRow(s.cos)).unreadToken;
+  expect(unread).not.toBeNull();
+  saveAuto(s.db, s.env, { ...readAuto(s.db, s.env), events: false });
+  for (const prompt of ["続けて", "さらに"]) {
+    s.ask(prompt);
+    await s.idle(s.worker);
+  }
+  s.claude.fail = true;
+  s.ask("調べて");
+  await s.idle(s.worker);
+  s.claude.fail = false;
+  s.cosEvents.poll();
+  expect(s.reports()).toEqual([]);
+  const worker = "「認証」の担当「調べて」: ";
+  expect(s.shown()).toEqual([
+    "「認証」 未着手 → 要確認（MCP） / 理由: 確認 / 自動の報告の上限に達しました",
+    `${worker}回答が終わりました（自動の報告の上限に達しました）`,
+    `${worker}回答が終わりました`,
+    `${worker}回答が終わりました`,
+    `${worker}エラーで止まりました`,
+  ]);
+});
+
+test("報告する前に済んだ待ちも残し、同じ回答の承認の待ちは 1 件にまとめる", async () => {
+  const s = setupWithoutDaily();
+  s.ask("承認して");
+  await until(() => s.approvals.pendingFor(s.worker).length === 1);
+  s.cosEvents.onPendingChange(s.worker);
+  expect(s.shown()).toEqual([
+    "「認証」の担当「承認して」: ツール実行の承認を待っています",
+  ]);
+  s.approvals.denyAll(s.worker);
+  await s.idle(s.worker);
+  s.cosEvents.poll();
+  await s.idle(s.cos);
+  expect(s.shown()).toEqual([
+    "「認証」の担当「承認して」: ツール実行の承認を待っています（その後に対応が進みました）",
+    "報告: 「認証」の担当「承認して」: 回答が終わりました",
+  ]);
+});
+
+test("送れなかった報告と途切れた報告でも、出来事を欠かさず重ねない", async () => {
+  const s = setupWithoutDaily();
+  s.ask("調べて");
+  await s.idle(s.worker);
+  const [event] = s.state()?.pending ?? [];
+  if (!event) throw Error("event");
+  const finished = "「認証」の担当「調べて」: 回答が終わりました";
+  // 途切れてやり直した分は、はじめの知らせにだけ出す
+  s.claude.hold = true;
+  s.cosEvents.poll();
+  const inflight = s.state()?.inflight;
+  s.chatService.stop(s.cos);
+  await s.idle(s.cos);
+  s.claude.hold = false;
+  changeCosEvents(s.db, s.env, (state) => {
+    state.inflight = inflight ?? null;
+  });
+  s.cosEvents.recover();
+  s.cosEvents.poll();
+  await s.idle(s.cos);
+  expect(s.reports()).toHaveLength(2);
+  expect(s.shown()).toEqual([`報告: ${finished}`]);
+  // 知らせを保存できなければ、記録に理由を足して残す
+  s.ask("続けて");
+  await s.idle(s.worker);
+  createCosEvents({
+    db: s.db,
+    registry: s.registry,
+    approvals: s.approvals,
+    send: () => {
+      throw Error("送れない");
+    },
+    timing: { quietMs: 0 },
+    onError: () => {},
+  }).poll();
+  expect(s.shown()).toEqual([
+    `報告: ${finished}`,
+    `${finished}（自動の報告を始められませんでした）`,
+  ]);
+});
+
+test("利用者が続けて質問したあとに報告を見送っても、見終えた記録で未読にしない", async () => {
+  const s = setupWithoutDaily({ limit: 0 });
+  s.ask("調べて");
+  await s.idle(s.worker);
+  for await (const _ of await s.client.chat.send(question(s)));
+  await s.idle(s.cos);
+  s.db
+    .update(chats)
+    .set({ unreadToken: null })
+    .where(eq(chats.id, s.cos))
+    .run();
+  s.cosEvents.poll();
+  expect(s.shown()[0]).toContain("自動の報告の上限に達しました");
+  expect(unwrap(s.chats.getChatRow(s.cos)).unreadToken).toBeNull();
 });

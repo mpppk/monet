@@ -5,6 +5,10 @@
 import { eq, like } from "drizzle-orm";
 import * as z from "zod";
 import { cosChatId, isCos } from "../chat/cos.ts";
+import {
+  isThreadNoteEntry,
+  type ThreadNoteEntry,
+} from "../chat/thread-note.ts";
 import type { Db } from "../db/index.ts";
 import { appState, chats } from "../db/schema.ts";
 import { readAuto } from "./cos-auto-entries.ts";
@@ -37,6 +41,8 @@ const cosEvent = z.object({
   during: z.string().optional(),
   /** 再起動で途切れて、送り直した回数。 */
   retries: z.number().default(0),
+  /** 会話に記録した、この出来事。v0.74.0 以前に残したものや、記録できなかったものには無い。 */
+  entry: z.custom<ThreadNoteEntry>(isThreadNoteEntry).optional(),
 });
 export type CosEvent = z.infer<typeof cosEvent>;
 
@@ -180,8 +186,11 @@ export const activeCosOf = (db: Db, env: string) => {
     : undefined;
 };
 
-/** 同じ担当・同じタスクの古いイベントは、新しいものに置き換える。同時に待っている承認は、どれも残す。 */
-export const putCosEvent = (state: CosEventState, event: CosEvent) => {
+/** 同じ担当・同じタスクの古いイベントは、新しいものに置き換える。同時に待っている承認は、どれも残す。置き換えたものを返す。 */
+export const putCosEvent = (
+  state: CosEventState,
+  event: CosEvent,
+): CosEvent[] => {
   const same = (other: CosEvent) =>
     event.kind === "review" || other.kind === "review"
       ? other.kind === event.kind && other.taskId === event.taskId
@@ -189,7 +198,9 @@ export const putCosEvent = (state: CosEventState, event: CosEvent) => {
         (event.approvalId === undefined ||
           other.approvalId === undefined ||
           event.approvalId === other.approvalId);
+  const replaced = state.pending.filter(same);
   state.pending = [...state.pending.filter((other) => !same(other)), event];
+  return replaced;
 };
 
 /** タスクが利用者以外の操作で「要確認」になった。会話からの変更なら chatId を渡す。 */
@@ -202,6 +213,8 @@ export const queueReviewEvent = (
     /** `monet mcp`（別のプロセス）からの変更。どの会話が変えたかは分からない。 */
     external: boolean;
     at: number;
+    /** 会話に記録した、状態の変更。 */
+    entry: ThreadNoteEntry | undefined;
   },
 ) => {
   if (!readAuto(db, env).events || activeCosOf(db, env) === undefined) return;
@@ -215,6 +228,7 @@ export const queueReviewEvent = (
         : {}),
       at: input.at,
       retries: 0,
+      ...(input.entry === undefined ? {} : { entry: input.entry }),
     });
   });
 };

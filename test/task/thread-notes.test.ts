@@ -15,7 +15,10 @@ import { createTagRepository } from "../../src/db/tag-repository.ts";
 import { createTaskRepository } from "../../src/db/task-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import { createDesktopToolHandlers } from "../../src/mcp/desktop-tools.ts";
-import { createTaskThreadNoteWriterForDb } from "../../src/task/thread-notes.ts";
+import {
+  appendThreadNote,
+  createTaskThreadNoteWriterForDb,
+} from "../../src/task/thread-notes.ts";
 import { createTaskToolHandlers } from "../../src/task/tools.ts";
 
 const unwrap = <T>(result: Result.Result<T, unknown>): T => {
@@ -497,6 +500,43 @@ describe("CoS の会話への状態の変更の記録（#1243）", () => {
       );
     return { ...context, cosId, openCos, cos, entries };
   };
+
+  test("別の見出しの記録と交互に起きても見出しごとにまとめ、回答や質問はまたがない", () => {
+    const { db, tasks, chats, task, cosId, openCos, cos } = setupCos();
+    openCos();
+    const change = (status: "in_progress" | "on_hold") =>
+      unwrap(tasks.updateProgress(task.id, { status }, { source: "kanban" }));
+    const start = (key: string) =>
+      unwrap(
+        appendThreadNote(db, cosId, {
+          kind: "note",
+          title: "推奨アクションの記録",
+          entries: [{ key, text: key }],
+          createdAt: new Date().toISOString(),
+        }),
+      );
+    const cards = () =>
+      cos().messages.flatMap(({ parts }) => {
+        const note = threadNoteOf(parts);
+        return note ? [`${note.title}:${note.entries?.length}`] : [];
+      });
+    start("a");
+    change("in_progress");
+    start("b");
+    change("on_hold");
+    expect(cards()).toEqual(["推奨アクションの記録:2", "タスクイベント:2"]);
+    for (const role of ["user", "assistant"] as const) {
+      unwrap(
+        chats.saveMessage(cosId, {
+          id: role,
+          role,
+          parts: [{ type: "text", text: role }],
+        }),
+      );
+      change(role === "user" ? "in_progress" : "on_hold");
+    }
+    expect(cards().slice(2)).toEqual(["タスクイベント:1", "タスクイベント:1"]);
+  });
 
   test("変更の前後・経路・理由を 1 件の記録にまとめ、利用者が画面で変えたものは未読にしない", () => {
     const { tasks, chats, task, openCos, cos, entries } = setupCos();

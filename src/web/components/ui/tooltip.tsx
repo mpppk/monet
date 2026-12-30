@@ -147,7 +147,9 @@ export const Tooltip = ({
           >
             {children}
           </span>,
-          (portalDocument ?? document).body,
+          // popover は最前面に出るので、その中の説明は中に置かないと後ろに隠れる
+          trigger.current?.closest<HTMLElement>("[popover]") ??
+            (portalDocument ?? document).body,
         )
       ) : enabled && describeTrigger ? (
         <span id={tooltipId} hidden>

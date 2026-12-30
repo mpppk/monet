@@ -19,7 +19,9 @@ import {
 } from "./branch-summary.ts";
 import { geminiTurns } from "./gemini-context.ts";
 import { geminiQuestionOf, geminiQuestionText } from "./gemini-question.ts";
+import { senderOf } from "./message-sender.ts";
 import { noteRefsOf, questionTextOf, quotesOf } from "./quote.ts";
+import { shownTaskEvents, withoutEntries } from "./task-events.ts";
 import { threadNoteOf, threadNoteSummary } from "./thread-note.ts";
 
 /**
@@ -169,8 +171,14 @@ const textPartsOf = (parts: readonly unknown[]): string =>
 /** 要約するやり取りを、モデルに渡すテキストにする。ツールの呼び出しなどは省き、本文だけを渡す。 */
 export const buildBranchTranscriptDetails = (
   messages: readonly MessageRow[],
-  options?: { includeGemini: boolean },
+  options?: {
+    includeGemini: boolean;
+    /** この履歴に続けて送る知らせに書いてある出来事の key。 */
+    asked?: ReadonlySet<string>;
+  },
 ): { text: string; sideReceiptKeys: string[] } => {
+  // 自動の報告の知らせに書いてある出来事を、記録と重ねて渡さない
+  const { notes } = shownTaskEvents(messages);
   const entries = messages.flatMap(
     (message): { text: string; sideReceiptKey?: string | undefined }[] => {
       const parts = message.parts as { type: string; data?: unknown }[];
@@ -184,6 +192,13 @@ export const buildBranchTranscriptDetails = (
         const text = [...noteRefs, ...quotes, questionTextOf(parts)]
           .filter((line) => line !== "")
           .join("\n");
+        // monet の知らせには、変更の理由など利用者以外の文が入る。利用者の発言として渡さない
+        if (senderOf(parts)?.by === "event")
+          return [
+            {
+              text: `<turn role="task-event">\n${truncate(text.replace(/<\/?turn\b[^>]*>/gi, ""), MAX_MESSAGE_LENGTH)}\n</turn>`,
+            },
+          ];
         return text === ""
           ? []
           : [
@@ -196,8 +211,11 @@ export const buildBranchTranscriptDetails = (
         const gemini = geminiQuestionOf(message);
         if (gemini) return [{ text: geminiQuestionText(gemini) }];
       }
-      const note = threadNoteOf(parts);
-      if (note !== undefined) {
+      if (threadNoteOf(parts) !== undefined) {
+        const shown = notes.get(message);
+        const note =
+          shown && withoutEntries(shown, options?.asked ?? new Set());
+        if (note === undefined) return [];
         return [
           {
             text: `<turn role="thread-note">\n${truncate(threadNoteSummary(note), MAX_MESSAGE_LENGTH)}\n</turn>`,

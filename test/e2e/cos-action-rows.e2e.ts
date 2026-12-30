@@ -1,0 +1,467 @@
+import {
+  call,
+  choose,
+  openProposals,
+  openSideProposals,
+  popOutSide,
+  rowMenu,
+  rowOf,
+  started,
+  starts,
+  startsAfter,
+} from "./cos-start-menu.ts";
+import { expect, type Locator, type Page, test } from "./fixtures.ts";
+
+const LONG =
+  "認証調査のとても長い名前を一行に収めて、狭い幅でも印とバッジとメニューを残したまま省略できるかを確かめるための作業";
+
+const listOf = (pane: Locator) =>
+  pane.getByRole("region", { name: "CoSの推奨アクション" });
+const rowsOf = (pane: Locator) => listOf(pane).locator("[data-cos-action]");
+
+type Row = {
+  id: string;
+  chatId: string | null;
+  proposal: { title: string };
+  changes: { label: string; before: string; after: string }[];
+  report: Record<string, unknown> | null;
+};
+type Waiting = {
+  id: string;
+  reason: string | null;
+  prerequisite: null;
+  creating: boolean;
+  pausedChatId: string | null;
+  after: null;
+  worktree: boolean;
+};
+
+/** 一覧の応答だけを書き換える（DB は変えない）。 */
+const rewrite = async (
+  page: Page,
+  rows: (rows: Row[]) => void,
+  waiting: (rows: Waiting[]) => Waiting[] = (rows) => rows,
+) => {
+  await page.unroute("**/orpc/cos/list");
+  await page.unroute("**/orpc/cos/automatic");
+  await page.route("**/orpc/cos/list", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    rows(body.json);
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/orpc/cos/automatic", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.json) body.json.waiting = waiting(body.json.waiting);
+    await route.fulfill({ response, json: body });
+  });
+};
+
+/** 定期の読み直し（3 秒ごと）を待たずに、一覧を読み直す。 */
+const reread = (page: Page) =>
+  page.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+
+/** 各行が 1 行に収まり、印と「…」が縦にそろい、枠からはみ出していないか。 */
+const expectAligned = async (pane: Locator, count: number) => {
+  const rows = rowsOf(pane);
+  await expect(rows).toHaveCount(count);
+  const boxes = await rows.evaluateAll((items) =>
+    items.map((item) => {
+      const rect = (node: Element | null | undefined) => {
+        if (!node) throw new Error("ありません");
+        const { left, right, top, height } = node.getBoundingClientRect();
+        return { left, right, top, height };
+      };
+      return {
+        row: rect(item),
+        lead: rect(item.firstElementChild),
+        menu: rect(item.querySelector('[aria-haspopup="menu"]')),
+      };
+    }),
+  );
+  const [first] = boxes;
+  for (const { row, lead, menu } of boxes) {
+    expect(row.height).toBeLessThan(40);
+    expect(lead.left).toBeCloseTo(first?.lead.left ?? 0, 0);
+    expect(menu.right).toBeCloseTo(first?.menu.right ?? 0, 0);
+    expect(menu.right).toBeLessThanOrEqual(row.right);
+    expect(Math.abs(lead.top - menu.top)).toBeLessThan(2);
+  }
+};
+
+test("始める前と開始済みのアクションを一つの一覧に1件1行で並べ、長い名前や狭い幅でも印とメニューを残す", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const { main } = await openProposals(page);
+  await expect(starts(main)).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath("proposals.png") });
+  await starts(main).click();
+  await expect(started(main)).toHaveCount(1);
+  await expect(started(main)).toHaveText("CI調査");
+  await expect(startsAfter(main)).toHaveCount(1);
+  await expectAligned(main, 2);
+  await expect(
+    page.getByRole("region", { name: "開始済みアクション" }),
+  ).toHaveCount(0);
+
+  // 開始済みの行に、始める前だけの操作を出さない
+  const done = rowOf(main, "CI調査");
+  await rowMenu(done).click();
+  await expect(done.getByRole("menuitem")).toHaveText([
+    "サイドチャットで開く",
+    "詳細",
+  ]);
+  await page.keyboard.press("Escape");
+  const waiting = rowOf(main, "認証調査");
+  await rowMenu(waiting).click();
+  await expect(waiting.getByRole("menuitem")).toHaveText([
+    "条件がそろったら開始",
+    "完了を待たずに今すぐ開始",
+    "詳細",
+    "履歴",
+    "削除",
+  ]);
+  await expect(
+    waiting.getByRole("menuitem", { name: "削除" }).locator("svg"),
+  ).toHaveCount(0);
+  await expect(waiting.getByRole("menuitem", { name: "履歴" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await page.screenshot({ path: testInfo.outputPath("menu.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: /を非表示$/ })).toHaveCount(0);
+
+  // 長い名前だけを省略する。委任先の予約が止まっている行はバッジも残す
+  const resumed = { value: false };
+  await rewrite(
+    page,
+    (rows) => {
+      for (const row of rows)
+        if (row.proposal.title === "認証調査") row.proposal.title = LONG;
+    },
+    () => [],
+  );
+  let ids: Row[] = [];
+  page.on("response", async (response) => {
+    if (response.url().endsWith("/orpc/cos/list"))
+      ids = (await response.json().catch(() => ({ json: ids }))).json;
+  });
+  await expect(rowOf(main, LONG)).toBeVisible({ timeout: 8000 });
+  await expect.poll(() => ids.length).toBe(2);
+  const id = ids.find((row) => !row.chatId)?.id ?? "";
+  await rewrite(
+    page,
+    (rows) => {
+      for (const row of rows) {
+        if (!row.chatId) row.proposal.title = LONG;
+        // 書き換えの有無は、バッジの条件に影響しない
+        row.changes = row.chatId
+          ? []
+          : [{ label: "依頼内容", before: "変更前の文", after: "変更後の文" }];
+      }
+    },
+    () =>
+      resumed.value
+        ? [wait(id, "作業場所が重なるため待機中", null)]
+        : [wait(id, "委任先の予約が一時停止中", crypto.randomUUID())],
+  );
+  const long = rowOf(main, LONG);
+  const badge = main.getByText("要再開", { exact: true });
+  await expect(badge).toBeVisible({ timeout: 8000 });
+  await expect(main.getByText(/CoS が書き換えました/)).toHaveCount(0);
+  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expectAligned(main, 2);
+  // 上に記録が増えると縦に隠れるので、横に収まるかだけを確かめる
+  await badge.scrollIntoViewIfNeeded();
+  await expect(badge).toBeInViewport({ ratio: 1 });
+  const clipped = await long
+    .getByRole("button", { name: LONG, exact: true })
+    .evaluate((node) => node.scrollWidth > node.clientWidth);
+  expect(clipped).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("narrow.png") });
+  // メニューは画面からはみ出さない
+  await rowMenu(long).click();
+  await expect(long.getByRole("menu")).toBeInViewport({ ratio: 1 });
+  await expect(long.getByRole("menuitem")).toHaveText([
+    "自動委任を解除",
+    "予約を確認",
+    "詳細",
+    "履歴",
+    "削除",
+  ]);
+  await long.getByRole("menuitem", { name: "履歴" }).click();
+  const history = long.getByRole("dialog", { name: /の履歴$/ });
+  await expect(history).toContainText("変更前の文");
+  await expect(history).toContainText("変更後の文");
+  await expect(history).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath("history.png") });
+  await page.keyboard.press("Escape");
+  await expect(history).toHaveCount(0);
+  await expect(rowMenu(long)).toBeFocused();
+
+  // 自動で進む待機に変わったら、同じ位置の印が入れ替わり、バッジは消える
+  const mark = long.getByRole("button", { name: /」は/ });
+  const before = await mark.boundingBox();
+  await expect(mark.locator("svg.lucide-circle-pause")).toBeVisible();
+  resumed.value = true;
+  await expect(badge).toHaveCount(0, { timeout: 8000 });
+  await expect(mark.locator("svg.lucide-hourglass")).toBeVisible();
+  expect(await mark.boundingBox()).toEqual(before);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+const wait = (
+  id: string,
+  reason: string,
+  pausedChatId: string | null,
+): Waiting => ({
+  id,
+  reason,
+  pausedChatId,
+  prerequisite: null,
+  creating: false,
+  after: null,
+  worktree: false,
+});
+
+/** 名前のホバー・フォーカス・押下で詳細を読め、見るだけでは何も始まらない。 */
+const expectDetails = async (page: Page, pane: Locator) => {
+  const view = pane.page();
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (/\/orpc\/cos\/(act|configure|resumeQueue)$/.test(request.url()))
+      sent.push(request.url());
+  });
+  const auth = rowOf(listOf(pane), "認証調査");
+  const name = auth.getByRole("button", { name: "認証調査", exact: true });
+  const tooltip = view.getByRole("tooltip");
+  await expect(name).toBeVisible({ timeout: 15_000 });
+  await name.hover();
+  for (const text of ["認証調査", "前提の完了待ち", "前提の理由", "新規タスク"])
+    await expect(tooltip).toContainText(text);
+  await expect(tooltip).toBeInViewport({ ratio: 1 });
+  await view.mouse.move(0, 0);
+  await expect(tooltip).toHaveCount(0);
+
+  await startsAfter(auth).focus();
+  await view.keyboard.press("Tab");
+  await expect(name).toBeFocused();
+  await expect(tooltip).toContainText("前提の完了待ち");
+  await view.keyboard.press("Enter");
+  const detail = auth.getByRole("dialog", { name: "「認証調査」の詳細" });
+  await expect(detail).toBeFocused();
+  await expect(tooltip).toHaveCount(0);
+  await expect(
+    detail.getByRole("combobox", { name: "前提タスク" }),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("checkbox", { name: "別の Git worktree で実装" }),
+  ).toBeVisible();
+  await expect(detail).toBeInViewport({ ratio: 1 });
+  await view.keyboard.press("Escape");
+  await expect(detail).toHaveCount(0);
+  await expect(name).toBeFocused();
+  // 閉じた直後に、同じ内容を続けて出さない
+  await expect(tooltip).toHaveCount(0);
+  // 外側を押しても閉じる
+  await name.click();
+  await expect(detail).toBeVisible();
+  await listOf(pane).getByText("推奨アクション", { exact: true }).click();
+  await expect(detail).toHaveCount(0);
+  expect(sent).toEqual([]);
+};
+
+test("名前のホバー・フォーカス・押下で詳細を確かめられ、見るだけでは始まらない", async ({
+  page,
+}, testInfo) => {
+  const { main } = await openProposals(page);
+  await expectDetails(page, main);
+  await rowOf(main, "認証調査")
+    .getByRole("button", { name: "認証調査", exact: true })
+    .hover();
+  await page.screenshot({ path: testInfo.outputPath("preview.png") });
+  await page.mouse.move(0, 0);
+  await choose(rowOf(main, "認証調査"), "詳細");
+  await page.screenshot({ path: testInfo.outputPath("detail.png") });
+});
+
+test("固定表示の基準が会話の欄になるブラウザでも、詳細とメニューを行の近くに出す", async ({
+  page,
+}) => {
+  const { main } = await openProposals(page);
+  await page.addStyleTag({
+    content: '[class*="container-type"] { contain: layout !important; }',
+  });
+  const auth = rowOf(main, "認証調査");
+  const near = async (target: Locator) => {
+    await expect(target).toBeInViewport({ ratio: 1 });
+    const [row, box] = [await auth.boundingBox(), await target.boundingBox()];
+    if (!row || !box) throw new Error("表示されていません");
+    const below = Math.abs(box.y - (row.y + row.height));
+    const above = Math.abs(box.y + box.height - row.y);
+    expect(Math.min(below, above)).toBeLessThan(12);
+  };
+  await rowMenu(auth).click();
+  await near(auth.getByRole("menu"));
+  await auth.getByRole("menuitem", { name: "詳細" }).click();
+  await near(auth.getByRole("dialog"));
+});
+
+test("サイドチャットと別ウィンドウのCoSでも、同じ一覧で詳細を開き、選んだ行だけを削除する", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1500, height: 900 });
+  const { main } = await openProposals(page);
+  const side = await openSideProposals(page, main);
+  await expectDetails(page, side);
+  await expectAligned(side, 2);
+  await page.screenshot({ path: testInfo.outputPath("side.png") });
+  const { popup, pane } = await popOutSide(page);
+  await expectDetails(page, pane);
+  await expectAligned(pane, 2);
+  await popup.screenshot({ path: testInfo.outputPath("popup.png") });
+  await choose(rowOf(listOf(pane), "CI調査"), "削除");
+  await expect(rowsOf(pane)).toHaveCount(1);
+  await expect(
+    pane.getByRole("button", { name: "認証調査", exact: true }),
+  ).toBeVisible();
+  // 別の会話の同じ名前の提案は消えない
+  await expect(rowsOf(main)).toHaveCount(2);
+});
+
+test("開始済みの行は状態ごとに印の形が変わり、動きを減らす設定では止まり、担当の予約が止まれば「要再開」を出す", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { main } = await openProposals(page);
+  await starts(main).click();
+  await expect(started(main)).toHaveCount(1);
+  const row = rowOf(main, "CI調査");
+  const mark = row.getByRole("img");
+  const report = { state: "生成中", queued: false, paused: false };
+  await rewrite(page, (rows) => {
+    for (const item of rows)
+      if (item.report) Object.assign(item.report, report, { summary: "要約" });
+  });
+  const shapes = new Set<string>();
+  for (const state of [
+    "生成中",
+    "承認待ち",
+    "入力待ち",
+    "予約中",
+    "中断",
+    "エラー",
+    "回答終了",
+  ]) {
+    report.state = state;
+    await reread(page);
+    const icon = mark.and(page.getByRole("img", { name: state, exact: true }));
+    await expect(icon.first()).toBeVisible({ timeout: 8000 });
+    const svg = row.locator('[role="img"] svg').first();
+    shapes.add(
+      (await svg.getAttribute("class"))?.match(/lucide-\S+/)?.[0] ?? "",
+    );
+    await expect(svg).toHaveCSS("animation-name", "none");
+    await expect(row).toContainText(`状態: ${state}`);
+  }
+  expect(shapes.size).toBe(7);
+  await expect(main.getByText("要再開", { exact: true })).toHaveCount(0);
+  Object.assign(report, { state: "中断", queued: true, paused: true });
+  await expect(main.getByText("要再開", { exact: true })).toBeVisible({
+    timeout: 8000,
+  });
+  await expectAligned(main, 2);
+  await choose(row, "詳細");
+  const detail = row.getByRole("dialog");
+  await expect(detail).toContainText("再開するまで送られません");
+  await page.screenshot({ path: testInfo.outputPath("paused.png") });
+  report.paused = false;
+  await expect(main.getByText("要再開", { exact: true })).toHaveCount(0, {
+    timeout: 8000,
+  });
+  // 開いたままの詳細も更新される
+  await expect(detail).toContainText("状態: 中断・予約あり");
+  await page.keyboard.press("Escape");
+
+  // 待機中の印も止まる
+  await startsAfter(main).click();
+  await expect(
+    main.getByRole("button", { name: /」は開始待ち$/ }).locator("svg"),
+  ).toHaveCSS("animation-name", "none");
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("担当の予約を止めると、開始済みの行に「要再開」を出し、担当の会話で再開すると消える", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { main } = await openProposals(page);
+  await starts(main).click();
+  await expect(started(main)).toHaveCount(1);
+  const row = rowOf(main, "CI調査");
+  await expect(
+    row.getByRole("img", { name: "回答終了", exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+  const chatId = (await started(main).getAttribute("href"))?.split("/c/")[1];
+  const message = (text: string) => ({
+    id: crypto.randomUUID(),
+    role: "user",
+    parts: [{ type: "text", text }],
+  });
+  await call(page, "queue/add", { chatId, message: message("じっくり数えて") });
+  await expect
+    .poll(
+      async () =>
+        (await call<{ active: boolean }>(page, "queue/list", { chatId }))
+          .active,
+    )
+    .toBe(true);
+  await call(page, "queue/add", { chatId, message: message("続きの予約") });
+  await call(page, "chat/stop", { chatId });
+  await expect(row.getByText("要再開", { exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
+  await row
+    .getByRole("button", { name: "CI調査をサイドチャットで開く" })
+    .click();
+  await page
+    .getByRole("complementary", { name: "サイドチャット" })
+    .getByRole("button", { name: /再開/ })
+    .first()
+    .click();
+  await expect(row.getByText("要再開", { exact: true })).toHaveCount(0, {
+    timeout: 15_000,
+  });
+});
+
+test.describe("タッチ", () => {
+  test.use({ hasTouch: true });
+  test("名前を押すか「…」の「詳細」から、始めずに詳細を開ける", async ({
+    page,
+  }) => {
+    const { main } = await openProposals(page);
+    const auth = rowOf(main, "認証調査");
+    await auth.getByRole("button", { name: "認証調査", exact: true }).tap();
+    await expect(auth.getByRole("dialog")).toBeVisible();
+    await auth
+      .getByRole("dialog")
+      .getByRole("button", { name: "閉じる" })
+      .tap();
+    await expect(auth.getByRole("dialog")).toHaveCount(0);
+    await starts(main).tap();
+    await expect(started(main)).toHaveCount(1);
+    const done = rowOf(main, "CI調査");
+    await rowMenu(done).tap();
+    await done.getByRole("menuitem", { name: "詳細" }).tap();
+    await expect(done.getByRole("dialog")).toContainText("状態");
+    await expect(startsAfter(main)).toHaveCount(1);
+  });
+});
