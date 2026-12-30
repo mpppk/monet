@@ -11,6 +11,7 @@ import {
 import { cn } from "../../lib/utils.ts";
 import { useColumnDocument } from "../column-window.tsx";
 import { Button } from "./button.tsx";
+import { useAnchored } from "./use-anchored.ts";
 
 export type DropdownMenuItem = {
   label: string;
@@ -43,6 +44,7 @@ export const DropdownMenu = ({
   align = "end",
   menuLabel,
   disabled = false,
+  floating = false,
 }: {
   /** ボタンの名前（aria-label / title）。 */
   label: string;
@@ -59,12 +61,16 @@ export const DropdownMenu = ({
   /** メニューの名前。省くと label。 */
   menuLabel?: string;
   disabled?: boolean;
+  /** スクロールする欄の中でも切れないよう、画面を基準に置く（上下は空きに合わせる）。 */
+  floating?: boolean;
 }) => {
   const [open, setOpen] = useState(false);
   const popupDocument = useColumnDocument();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useAnchored(open && floating, triggerRef, menuRef, align);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const focusItem = (index: number) => {
@@ -145,14 +151,20 @@ export const DropdownMenu = ({
       </Button>
       {open && (
         <div
+          ref={menuRef}
           id={menuId}
           role="menu"
           aria-label={menuLabel ?? label}
           tabIndex={-1}
           className={cn(
-            "absolute z-50 flex min-w-44 flex-col rounded-md border bg-background p-1 shadow-md",
-            placement === "above" ? "bottom-full mb-1" : "top-full mt-1",
-            align === "start" ? "left-0" : "right-0",
+            "z-50 flex min-w-44 flex-col rounded-md border bg-background p-1 shadow-md",
+            floating
+              ? "fixed text-foreground"
+              : [
+                  "absolute",
+                  placement === "above" ? "bottom-full mb-1" : "top-full mt-1",
+                  align === "start" ? "left-0" : "right-0",
+                ],
           )}
           onKeyDown={onMenuKeyDown}
         >

@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { starts } from "./cos-start-menu.ts";
 import { expect, test } from "./fixtures.ts";
 
 /** 自動の報告を動かすサーバ。ほかのテストの CoS に割り込まないよう、専用に起動する。 */
@@ -76,10 +77,7 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
     await input.press("Enter");
     const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
     await expect(panel.getByText("認証調査").first()).toBeVisible();
-    await panel
-      .getByRole("button", { name: "開始", exact: true })
-      .first()
-      .click();
+    await starts(panel).first().click();
 
     const main = page.getByRole("main");
     const report = main.getByRole("region", { name: "タスクイベント" });

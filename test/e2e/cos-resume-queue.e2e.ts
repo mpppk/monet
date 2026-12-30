@@ -6,7 +6,7 @@ import { RPCLink } from "@orpc/client/fetch";
 import type { RouterClient } from "@orpc/server";
 import type { Locator, Page } from "@playwright/test";
 import type { Router } from "../../src/router.ts";
-import { startWhenReady } from "./cos-start-menu.ts";
+import { choose, counts, startWhenReady } from "./cos-start-menu.ts";
 import { expect, test } from "./fixtures.ts";
 
 const message = (text: string) => ({
@@ -110,13 +110,24 @@ for (const place of ["メイン", "サイドチャット", "別ウィンドウ"]
     await send(pane, `CoSの既存担当テスト chat_id: ${chatId}`);
     const panel = pane.getByRole("region", { name: "CoSの推奨アクション" });
     await startWhenReady(panel);
+    // 手動の再開が必要なことは、ホバーしなくても行に出す
+    const badge = panel.getByText("要再開", { exact: true });
+    await expect(badge).toBeVisible();
+    const row = panel
+      .locator("[data-cos-action]")
+      .filter({ hasText: "要再開" });
     await expect(
-      panel.getByText("自動委任 · 委任先の予約が一時停止中"),
+      row.getByRole("button", { name: /」は委任先の予約が一時停止中$/ }),
     ).toBeVisible();
+    expect((await row.boundingBox())?.height).toBeLessThan(40);
 
-    const toggle = panel.getByRole("button", { name: "予約を確認" });
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    // 予約を確認するだけでは、再開も送信もしない
+    const resumes: string[] = [];
+    page.on("request", (request) => {
+      if (/\/orpc\/(cos\/(resumeQueue|act)|queue\/resume)/.test(request.url()))
+        resumes.push(request.url());
+    });
+    await choose(row, "予約を確認");
     const details = panel.getByRole("region", { name: /の一時停止中の予約$/ });
     await expect(details.getByRole("listitem")).toHaveText([
       "予約の一つ目",
@@ -126,6 +137,13 @@ for (const place of ["メイン", "サイドチャット", "別ウィンドウ"]
       "href",
       `/c/${chatId}`,
     );
+
+    await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
+    expect(resumes).toEqual([]);
+    expect(await api.queue.list({ chatId })).toMatchObject({
+      paused: true,
+      items: [{}, {}],
+    });
 
     // 表示したあとに担当の会話で予約が変わったら、古い内容のまま再開しない
     const resume = details.getByRole("button", { name: "2 件の予約を再開" });
@@ -151,9 +169,10 @@ for (const place of ["メイン", "サイドチャット", "別ウィンドウ"]
     // 連打しても、予約と後続は一度ずつ送る
     await resume.dblclick();
     await expect(details).toHaveCount(0);
-    await expect(
-      pane.getByRole("region", { name: "開始済みアクション" }),
-    ).toContainText("回答終了 1件", { timeout: 20_000 });
+    await expect(badge).toHaveCount(0);
+    await expect(counts(panel)).toContainText("回答終了 1件", {
+      timeout: 20_000,
+    });
     const { messages } = await api.chats.get({ id: chatId });
     expect(
       messages

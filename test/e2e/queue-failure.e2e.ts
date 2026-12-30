@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startWhenReady } from "./cos-start-menu.ts";
+import { choose, startWhenReady } from "./cos-start-menu.ts";
 import { test as base, expect, type Locator, type Page } from "./fixtures.ts";
 import { returnPopupToOpener } from "./popup-return.ts";
 
@@ -300,7 +300,9 @@ test("CoS の推奨アクションから再開しても、送れない理由と�
   await send(main(page), `CoSの既存担当テスト chat_id: ${chatId}`);
   const panel = main(page).getByRole("region", { name: "CoSの推奨アクション" });
   await startWhenReady(panel);
-  await panel.getByRole("button", { name: "予約を確認" }).click();
+  const row = panel.locator("[data-cos-action]").filter({ hasText: "要再開" });
+  await expect(row).toHaveCount(1);
+  await choose(row, "予約を確認");
   const details = panel.getByRole("region", { name: /の一時停止中の予約$/ });
   const resume = details.getByRole("button", { name: "1 件の予約を再開" });
   await expect(resume).toBeEnabled();
