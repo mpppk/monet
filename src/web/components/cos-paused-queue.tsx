@@ -9,6 +9,7 @@ import {
   type QueueItem,
   type QueueState,
   textOf,
+  WorktreeWarning,
 } from "./queue-panel.tsx";
 import { Button } from "./ui/button.tsx";
 import { WorkerLink } from "./worker-link.tsx";
@@ -115,6 +116,7 @@ export function CosPausedQueue({
             <p className="text-muted-foreground">予約を読み込んでいます…</p>
           )}
           {state?.failure && <QueueFailureNote failure={state.failure} />}
+          {state && <WorktreeWarning state={state} />}
           {items.length > 0 && (
             <>
               <ol className="flex list-decimal flex-col gap-1 pl-5">
