@@ -13,6 +13,7 @@ const selectTask = installGroups({
 });
 function connected(ok) {
   if (!ok) {
+    $("#sources").hidePopover();
     selectTask(null);
     $("#tabs").hidden = true;
     $("section").hidden = true;
@@ -112,29 +113,33 @@ async function capture(mode) {
   let source = { title: tab.title || "", url: tab.url };
   if (mode !== "link") {
     const host = new URL(tab.url);
+    const access = { origins: [`${host.protocol}//${host.hostname}/*`] };
     if (
-      !(await chrome.permissions.request({
-        origins: [host.protocol + "//" + host.hostname + "/*"],
-      }))
+      !(await chrome.permissions.contains(access)) &&
+      !(await chrome.permissions.request(access))
     ) {
       status.textContent = "このサイトの読み取りが許可されませんでした。";
       return;
     }
-    const [result] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      args: [mode],
-      func: (kind) => ({
-        title: document.title,
-        url: location.href,
-        text:
-          kind === "selection"
-            ? window.getSelection()?.toString()
-            : document.body.innerText,
-      }),
-    });
-    source = result.result;
+    const target = { tabId: tab.id };
+    const [result] = await chrome.scripting.executeScript(
+      mode === "body"
+        ? { target, files: ["defuddle.full.js", "body.js"] }
+        : {
+            target,
+            func: () => ({
+              title: document.title,
+              url: location.href,
+              text: window.getSelection()?.toString(),
+            }),
+          },
+    );
+    source = result?.result;
     if (!source?.text?.trim()) {
-      status.textContent = "文章を取得できません。選択範囲を確認してください。";
+      status.textContent =
+        mode === "body"
+          ? "本文を抽出できません。「選択範囲」をお試しください。"
+          : "文章を取得できません。選択範囲を確認してください。";
       return;
     }
   }
@@ -152,12 +157,21 @@ async function capture(mode) {
   status.textContent =
     "送り先の入力欄で「引用を追加」を押し、内容を確認してください。";
 }
+const sources = $("#sources");
+sources.onbeforetoggle = (event) => {
+  if (event.newState !== "open") return;
+  const rect = $("#capture").getBoundingClientRect();
+  sources.style.left = `${rect.left}px`;
+  sources.style.top = `${rect.bottom + 4}px`;
+};
 for (const mode of ["link", "selection", "body"])
-  $("#" + mode).onclick = () =>
+  $(`#${mode}`).onclick = () => {
+    sources.hidePopover();
     capture(mode).catch(() => {
       status.textContent =
         "このページを読み取れません。リンクのみの取り込みもお試しください。";
     });
+  };
 const saved = await chrome.storage.session.get("launchUrl");
 if (saved.launchUrl) connect(saved.launchUrl);
 

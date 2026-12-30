@@ -40,6 +40,21 @@ form button:first-of-type {
 button:disabled {
   opacity: 0.45;
 }
+#sources {
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  min-width: 108px;
+  border: 1px solid #8885;
+  border-radius: 10px;
+  box-shadow: 0 4px 14px #0002;
+}
+#sources button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+}
 form {
   padding: 16px;
 }

@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import { $ } from "bun";
 import { developmentOrigin } from "../src/chrome-related.ts";
 
@@ -66,7 +66,13 @@ try {
       const site = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
-        fetch: () => new Response("example"),
+        fetch: () =>
+          new Response(
+            `<title>Example</title><article><h2>Installation</h2>
+            <p>Read the <a href="/guide">guide</a> for more information about installing the application.</p>
+            <pre><code>npm install example</code></pre></article>`,
+            { headers: { "Content-Type": "text/html; charset=utf-8" } },
+          ),
       });
       try {
         const tab = await ctx.newPage();
@@ -76,7 +82,29 @@ try {
           .locator("#lookup")
           .evaluate((button) => (button as HTMLButtonElement).click());
         await panel.getByText("関連する記録はありません。").waitFor();
-        console.log("Chrome 拡張の接続と URL 照合に成功しました。");
+        const frame = await panel
+          .locator("iframe")
+          .contentFrame()
+          .locator("body");
+        await frame.evaluate((body) => {
+          window.addEventListener("message", ({ data }) => {
+            if (data?.type === "monet:source")
+              body.setAttribute("data-citation", data.text);
+          });
+        });
+        for (const id of ["capture", "body"]) {
+          await panel
+            .locator(`#${id}`)
+            .evaluate((button) => (button as HTMLButtonElement).click());
+        }
+        await expect(frame).toHaveAttribute("data-citation", /Installation/);
+        const citation = await frame.getAttribute("data-citation");
+        expect(citation).toContain("> ## Installation");
+        expect(citation).toContain(`[guide](${site.url.href}guide)`);
+        expect(citation).toContain("> ```");
+        console.log(
+          "Chrome 拡張の接続、URL 照合、本文の Markdown 変換に成功しました。",
+        );
       } finally {
         site.stop(true);
       }

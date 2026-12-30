@@ -3,7 +3,10 @@
 <link rel="stylesheet" href="panel.css"><script type="module" src="panel.js"></script></head>
 <body>
 <header><strong>monet</strong>
+<button type="button" id="capture" popovertarget="sources" disabled>追加 <span aria-hidden="true">▾</span></button>
+<div id="sources" popover>
 <button type="button" id="link" disabled>リンク</button><button type="button" id="selection" disabled>選択範囲</button><button type="button" id="body" disabled>本文</button>
+</div>
 <button type="button" id="task" disabled title="monet の回答で選択した文章を新しいタスクの説明に使います">選択からタスク</button>
 <button type="button" id="groups" disabled>タブ</button>
 <button type="button" id="lookup" disabled>関連</button>
