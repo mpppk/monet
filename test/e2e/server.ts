@@ -53,6 +53,7 @@ import {
   createCosMessageHold,
   createCosToolGate,
 } from "../../src/task/cos-tools.ts";
+import { createQueueResumer } from "../../src/task/queue-resume.ts";
 import { createReplyInbox } from "../../src/task/reply-inbox.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 
@@ -186,6 +187,14 @@ import {
   TERM_EXTRACTION_SETTINGS,
 } from "../../src/wiki/terms.ts";
 import { createWikiToolServers } from "../../src/wiki/tools.ts";
+import {
+  CODEX_COMPUTER_USE_FIXTURE_MODEL,
+  createCodexComputerUseFixture,
+} from "../helpers/codex-computer-use-fixture.ts";
+import {
+  CODEX_DIRECTIVES_FIXTURE_MODEL,
+  spawnCodexDirectivesFixture,
+} from "../helpers/codex-directives-fixture.ts";
 import {
   CODEX_WRITER_FIXTURE_MODEL,
   createCodexWriterFixture,
@@ -394,6 +403,7 @@ const approvals = createApprovalBroker({
   }),
 });
 const writerFixture = createCodexWriterFixture();
+const computerUseFixture = createCodexComputerUseFixture();
 // Claude Desktop で開くと、Desktop で質問と回答を 1 組足したことにする（#244）
 const sessions = createFakeSessions(chats);
 sessions.setOnLaunch((sessionId) => {
@@ -548,21 +558,34 @@ const chatService = createChatService({
   languageModel: (modelId, options) =>
     modelId === CODEX_WRITER_FIXTURE_MODEL && options.agent === "codex"
       ? createCodex({ spawn: writerFixture.spawn })(modelId)
-      : createClaudeCode({
-          cwd: "/e2e",
-          query,
-          onRateLimit:
-            options?.agent === "codex"
-              ? () => {
-                  codexRateLimitStep += 1;
-                }
-              : onRateLimit,
-          ...options,
-        })(modelId),
+      : modelId === CODEX_COMPUTER_USE_FIXTURE_MODEL &&
+          options.agent === "codex"
+        ? createCodex({
+            spawn: computerUseFixture.spawn,
+            canUseTool: options.canUseTool,
+          })(modelId)
+        : modelId === CODEX_DIRECTIVES_FIXTURE_MODEL &&
+            options.agent === "codex"
+          ? createCodex({ spawn: spawnCodexDirectivesFixture })(modelId)
+          : createClaudeCode({
+              cwd: "/e2e",
+              query,
+              onRateLimit:
+                options?.agent === "codex"
+                  ? () => {
+                      codexRateLimitStep += 1;
+                    }
+                  : onRateLimit,
+              ...options,
+            })(modelId),
   refuseTool: createCosToolGate(opened.value.db),
   taskTools: createTaskToolServers({
     cosDb: opened.value.db,
-    threads: { chats, submit: (request) => submitThread(request) },
+    threads: {
+      chats,
+      submit: (request) => submitThread(request),
+      resumeQueues: (request) => resumeQueues(request),
+    },
     tasks,
     environments,
     chats,
@@ -940,6 +963,12 @@ const routineScheduler = createRoutineScheduler({
           : undefined,
     });
   },
+});
+const resumeQueues = createQueueResumer({
+  db: opened.value.db,
+  queue,
+  dispatcher: queueDispatcher,
+  hold: createCosMessageHold(opened.value.db),
 });
 const submitThread = createThreadSubmit({
   chats,

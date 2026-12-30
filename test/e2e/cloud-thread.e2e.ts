@@ -1,8 +1,19 @@
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import type { RouterClient } from "@orpc/server";
+import type { Page } from "@playwright/test";
 import type { Router } from "../../src/router.ts";
 import { expect, test } from "./fixtures.ts";
+
+const searchPalette = async (page: Page, query: string) => {
+  const mac = await page.evaluate(() =>
+    /Mac|iPhone|iPad/.test(navigator.platform),
+  );
+  await page.keyboard.press(mac ? "Meta+K" : "Control+K");
+  const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+  await palette.getByRole("combobox", { name: "コマンドを検索" }).fill(query);
+  return palette.getByRole("option");
+};
 
 test("既存クラウドスレッドを登録・送信し、受付記録を再表示する", async ({
   page,
@@ -23,8 +34,23 @@ test("既存クラウドスレッドを登録・送信し、受付記録を再�
   await expect(
     page.getByRole("button", { name: "設定", exact: true }),
   ).toBeVisible();
+  // 設定メニューには出さず、コマンドパレットから開く。
   await page.getByRole("button", { name: "設定", exact: true }).click();
-  await page.getByText("クラウドスレッド", { exact: true }).click();
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "環境一覧",
+    "一般",
+    "モバイルアクセス",
+    "ルーティン",
+    "タグ",
+    "使用量",
+    "推奨アクションのフィードバック",
+  ]);
+  await page.keyboard.press("Escape");
+  const options = await searchPalette(page, "クラウドスレッド");
+  await expect(options).toHaveText([
+    "Claudeのクラウドスレッドを開く・登録する",
+  ]);
+  await options.first().click();
   const dialog = page.getByRole("dialog", { name: "クラウドスレッド" });
   await dialog.getByLabel("所属環境").selectOption(env.id);
   await dialog
@@ -247,4 +273,71 @@ test("タスク削除で同名の未所属クラウドスレッドがあって�
   await expect(dialog.getByText("引き継ぐ質問", { exact: true })).toHaveCount(
     0,
   );
+});
+
+test("タスクを開いているとき、パレットからタスクと未所属のクラウドスレッドを開き分けられる", async ({
+  page,
+  baseURL,
+}) => {
+  const api: RouterClient<Router> = createORPCClient(
+    new RPCLink({
+      url: `${baseURL}/orpc`,
+      headers: { authorization: "Bearer e2e-token" },
+    }),
+  );
+  const env = await api.environments.create({
+    name: "Cloud palette",
+    directories: ["/tmp"],
+  });
+  const task = await api.tasks.create({
+    name: "パレット確認タスク",
+    environmentId: env.id,
+  });
+  await page.goto(`/t/${task.id}#token=e2e-token`);
+  await expect(
+    page.getByRole("region", { name: "タスクのクラウドスレッド" }),
+  ).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "クラウドスレッド" });
+  const options = await searchPalette(page, "クラウドスレッド");
+  await expect(options).toHaveText([
+    `Claudeのクラウドスレッドを開く・登録する タスク: ${task.name}`,
+    "Claudeのクラウドスレッドを開く・登録する 未所属",
+  ]);
+  await options.first().click();
+  await expect(dialog.getByText(`所属タスク: ${task.name}`)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await searchPalette(page, "クラウドスレッド");
+  await options.nth(1).click();
+  await expect(dialog.getByLabel("所属環境")).toBeEnabled();
+  await expect(dialog.getByText(/所属タスク:/)).toHaveCount(0);
+  await dialog.getByLabel("所属環境").selectOption(env.id);
+  await dialog
+    .getByLabel("クラウドセッションURLまたはID")
+    .fill("session_palette_fixture");
+  await dialog.getByRole("button", { name: "登録", exact: true }).click();
+  await expect(
+    dialog.getByRole("link", { name: "ブラウザで開く" }),
+  ).toBeVisible();
+  expect(
+    await api.cloudThreads.list({ environmentId: env.id, taskId: null }),
+  ).toHaveLength(1);
+  expect(
+    await api.cloudThreads.list({ environmentId: env.id, taskId: task.id }),
+  ).toEqual([]);
+
+  // ダイアログを開いたまま切り替えても、前の対象の選択・環境を残さない
+  await searchPalette(page, "クラウドスレッド");
+  await options.first().click();
+  await expect(dialog.getByText(`所属タスク: ${task.name}`)).toBeVisible();
+  await expect(dialog.getByLabel("所属環境")).toHaveValue(env.id);
+  await expect(
+    dialog.getByRole("link", { name: "ブラウザで開く" }),
+  ).toHaveCount(0);
+  await searchPalette(page, "クラウドスレッド");
+  await options.nth(1).click();
+  await expect(dialog.getByText(/所属タスク:/)).toHaveCount(0);
+  await expect(dialog.getByLabel("所属環境")).toBeEnabled();
+  await expect(dialog.getByLabel("所属環境")).toHaveValue("");
 });

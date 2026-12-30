@@ -1222,7 +1222,9 @@ export const threadRequests = sqliteTable("thread_requests", {
   request: text("request", { mode: "json" }).$type<unknown>().notNull(),
   expiresAt: integer("expires_at").notNull(),
   result: text("result", { mode: "json" }).$type<
-    { error: string } | { thread_id: string; chat_id: string; queued: boolean }
+    | { error: string }
+    | { thread_id: string; chat_id: string; queued: boolean }
+    | { queues: import("../task/queue-resume.ts").QueueResumeOutcome[] }
   >(),
 });
 

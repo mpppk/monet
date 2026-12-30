@@ -1999,10 +1999,25 @@ export const App = ({ api }: { api: ApiClient }) => {
     {
       id: "cloud-threads",
       label: "Claudeのクラウドスレッドを開く・登録する",
+      ...(task === undefined ? {} : { detail: `タスク: ${task.name}` }),
       keywords: ["claude", "cloud", "クラウド", "セッション", "登録"],
       icon: <ExternalLink />,
       run: () => setCloudThreadsOpen({ taskId }),
     },
+    // 上の操作はタスクを開いているとそのタスクの一覧になるので、未所属の一覧も開けるようにする。
+    // 「未所属」は操作名に入れず補足に出す（「所属」の検索で「所属タスクを変更」より先に当たるため）
+    ...(taskId === null
+      ? []
+      : [
+          {
+            id: "unassigned-cloud-threads",
+            label: "Claudeのクラウドスレッドを開く・登録する",
+            detail: "未所属",
+            keywords: ["claude", "cloud", "クラウド", "セッション", "登録"],
+            icon: <ExternalLink />,
+            run: () => setCloudThreadsOpen({ taskId: null }),
+          },
+        ]),
     {
       id: "teleport-claude-cloud",
       label: "Claudeのクラウドセッションを取り込む",
@@ -3258,6 +3273,12 @@ export const App = ({ api }: { api: ApiClient }) => {
                     (item) => item.id === cloudThreadsOpen.taskId,
                   )) && (
                   <CloudThreadDialog
+                    // 開いたままパレットで対象を切り替えたとき、前の対象の選択・環境を残さない
+                    key={JSON.stringify([
+                      cloudThreadsOpen.taskId,
+                      cloudThreadsOpen.environmentId,
+                      cloudThreadsOpen.id,
+                    ])}
                     api={api}
                     environments={environments}
                     task={tasks?.find(

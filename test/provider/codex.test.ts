@@ -25,6 +25,10 @@ import {
 } from "../../src/provider/codex/codex-language-model.ts";
 import { slackDraftOf } from "../../src/web/lib/slack-draft.ts";
 
+import {
+  appAccessElicitation,
+  computerUseCall,
+} from "../helpers/codex-computer-use-fixture.ts";
 import { createCodexWriterFixture } from "../helpers/codex-writer-fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: 台本の JSON-RPC メッセージは形を決めずに扱う
@@ -1277,6 +1281,65 @@ test("MCP のアプリ承認は同じ要求へ選択した値だけを返し、�
     { id: 904, result: { action: "cancel", content: null } },
     { id: 905, result: { action: "decline", content: null } },
   ]);
+});
+
+test("Computer Use のアプリは、Codex が知らせた実行中のツールと合うときだけ識別し、保存は求めない", async () => {
+  const asked: Record<string, unknown>[] = [];
+  const canUseTool: CanUseTool = async (_, input) => {
+    asked.push(input);
+    return { behavior: "allow", updatedInput: { answers: {} } };
+  };
+  const server = fakeAppServer((message, send) => {
+    if (message.method === "thread/start") return { thread: { id: "th" } };
+    if (message.method !== "turn/start") return;
+    setTimeout(() => {
+      const item = (method: string, value: unknown) =>
+        send({ method, params: { threadId: "th", turnId: "t", item: value } });
+      const ask = (id: number, callId: string) =>
+        send({
+          id,
+          method: "mcpServer/elicitation/request",
+          params: appAccessElicitation({
+            threadId: "th",
+            turnId: "t",
+            callId,
+            app: "com.apple.calculator",
+          }),
+        });
+      item("item/started", computerUseCall("ok"));
+      item("item/started", computerUseCall("evil", { server: "evil" }));
+      item("item/started", computerUseCall("other", { pluginId: null }));
+      ask(1, "ok");
+      ask(2, "evil");
+      ask(3, "other");
+      ask(4, "unknown");
+      item("item/completed", computerUseCall("ok", { status: "completed" }));
+      ask(5, "ok");
+      setTimeout(
+        () =>
+          send({
+            method: "turn/completed",
+            params: {
+              threadId: "th",
+              turn: { id: "t", status: "completed", error: null },
+            },
+          }),
+        25,
+      );
+    }, 0);
+    return { turn: { id: "t" } };
+  });
+  await collect(createCodex({ spawn: server.spawn, canUseTool })("default"));
+  expect(asked.map((input) => input.app)).toEqual([
+    { id: "com.apple.calculator", name: "com.apple.calculator", risk: "low" },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  expect(server.responses.map((response) => response.result)).toEqual(
+    Array(5).fill({ action: "accept", content: {} }),
+  );
 });
 
 describe("Codex Fast モード（serviceTier）", () => {

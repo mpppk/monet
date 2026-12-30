@@ -30,6 +30,7 @@ import {
   revisionOf,
   sourceOf,
   startBlocker,
+  workersOfTask,
 } from "./cos-delegations.ts";
 import { answerStateOf } from "./cos-start.ts";
 import { plannedWorktree } from "./git-worktree.ts";
@@ -48,6 +49,10 @@ export const autoChange = z.discriminatedUnion("kind", [
 ]);
 /** 既存の担当への依頼を、その担当自身の一時停止中の予約が止めているときの待機理由。 */
 const PAUSED_QUEUE = "委任先の予約が一時停止中";
+/** 始められない理由。前提タスクの完了待ちは、画面から担当を開けるようにタスクの ID も持つ。 */
+type Unmet = string | { taskId: string; name: string };
+const unmetText = (why: Unmet | null) =>
+  why === null || typeof why === "string" ? why : `${why.name} の完了待ち`;
 function directory(path: string) {
   try {
     return realpathSync(path);
@@ -304,7 +309,7 @@ export function createCosAuto(
         (c.queued && !c.paused),
     );
     const now = Date.now();
-    function blocked(id: string, prerequisite: boolean) {
+    function blocked(id: string, prerequisite: boolean): Unmet | null {
       const task = list.find((t) => t.id === id);
       if (!task) return "タスクが見つかりません";
       if (task.status === "on_hold") return task.name + " は保留中";
@@ -313,10 +318,10 @@ export function createCosAuto(
       if (busy.some((c) => c.task === id && c.status === "error"))
         return task.name + " の担当が失敗しました";
       if (task.status === "needs_review") return task.name + " は確認待ち";
-      if (!prerequisite)
-        return task.status === "done" ? "委任先は完了済み" : null;
+      // 委任先が「完了」でも始める。送信か予約を受け付けたときに act が「進行中」に戻す（#1290）
+      if (!prerequisite) return null;
       if (task.status !== "done" || active.some((c) => c.task === id))
-        return task.name + " の完了待ち";
+        return { taskId: id, name: task.name };
       if (
         db
           .select()
@@ -337,7 +342,7 @@ export function createCosAuto(
       id: string,
       target: string | null,
       seen = new Set<string>(),
-    ): string | null {
+    ): Unmet | null {
       if (id === target || seen.has(id))
         return "前提タスクの依存が循環しています";
       seen.add(id);
@@ -352,7 +357,11 @@ export function createCosAuto(
       seen.delete(id);
       return blocked(id, true);
     }
-    function reason({ row, after, worktree }: (typeof selected)[number]) {
+    function reason({
+      row,
+      after,
+      worktree,
+    }: (typeof selected)[number]): Unmet | null {
       if (row.error)
         return "開始失敗。自動委任を解除すると、手動で再試行できます";
       // 止める・やり直す時間を残すため、登録した回答が終わるまで始めない
@@ -434,7 +443,12 @@ export function createCosAuto(
         after: item.after,
         worktree: item.worktree,
         creating: creating.has(item.row.id),
-        reason: why,
+        reason: unmetText(why),
+        /** 完了を待っている前提タスクと、その担当の会話。ほかの理由で待っているときは null。 */
+        prerequisite:
+          why !== null && typeof why !== "string"
+            ? { ...why, chats: workersOfTask(db, env, why.taskId) }
+            : null,
         /** 予約を再開すれば待機が進む担当の会話。ほかの理由で待っているときは null。 */
         pausedChatId:
           why === PAUSED_QUEUE ? (item.row.proposal.chat_id ?? null) : null,
@@ -444,7 +458,7 @@ export function createCosAuto(
     const choices = list.map(({ id, name }) => ({
       id,
       name,
-      unmet: unmet(id, null),
+      unmet: unmetText(unmet(id, null)),
     }));
     return { worktree, choices, waiting };
   }

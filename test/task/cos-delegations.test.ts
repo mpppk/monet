@@ -455,6 +455,87 @@ test("前提が未完了の理由は、自動委任の待機と同じ判定で�
   expect(unmet()).toBeUndefined();
 });
 
+test("完了待ちの前提タスクは、名前ではなく ID で担当の会話と対応付ける", async () => {
+  const { auto, add, quota, tasks, task, db, id, tools, service, context } =
+    await automatic();
+  const environmentId = task.environmentId ?? "";
+  // 名前が同じタスクがあっても取り違えない
+  const [dep, twin, root] = ["設計", "設計", "調査"].map((name) =>
+    unwrap(tasks.createTask({ name, environmentId })),
+  );
+  if (!dep || !twin || !root) throw Error();
+  const chat = (taskId: string) =>
+    unwrap(context.chats.createChat({ taskId, cwd: "/tmp" }));
+  chat(twin.id);
+  quota();
+  const waiting = () =>
+    auto.status(id)?.waiting.find((w) => w.after === dep.id);
+  const opened = () => waiting()?.prerequisite?.chats.map((c) => c.id);
+
+  add(dep.id);
+  expect(waiting()?.prerequisite).toEqual({
+    taskId: dep.id,
+    name: "設計",
+    chats: [],
+  });
+  const first = chat(dep.id);
+  expect(opened()).toEqual([first.id]);
+  const second = chat(dep.id);
+  expect(opened()?.toSorted()).toEqual([first.id, second.id].toSorted());
+  // 選んでいる間に回答が進んでも、並びを変えない
+  const order = opened();
+  for (const { id: chatId } of [first, second]) {
+    db.update(chats)
+      .set({ updatedAt: new Date(Date.now() + 60_000) })
+      .where(eq(chats.id, chatId))
+      .run();
+    expect(opened()).toEqual(order);
+  }
+
+  // 開けない会話は候補にしない
+  const archive = (chatId: string, archivedAt: Date | null) =>
+    db.update(chats).set({ archivedAt }).where(eq(chats.id, chatId)).run();
+  archive(second.id, new Date());
+  expect(opened()).toEqual([first.id]);
+  archive(second.id, null);
+
+  // CoS から依頼を送った会話があれば、それを担当とする
+  await tools.propose({
+    ...proposal,
+    title: "設計の依頼",
+    task_id: dep.id,
+    chat_id: second.id,
+  });
+  const job = service.list(id).find((j) => j.taskId === dep.id);
+  if (!job) throw Error();
+  expect(opened()).toHaveLength(2);
+  // 前提の前提を待っているときは、実際に待っているタスクの担当を返す
+  const rootChat = chat(root.id);
+  auto.configure(id, {
+    kind: "add",
+    requestId: job.id,
+    after: root.id,
+    worktree: false,
+  });
+  expect(waiting()).toMatchObject({
+    reason: "調査 の完了待ち",
+    prerequisite: { taskId: root.id, chats: [{ id: rootChat.id }] },
+  });
+  auto.configure(id, { kind: "remove", requestId: job.id });
+  expect(service.act(id, job.id, false).error).toBeNull();
+  expect(opened()).toEqual([second.id]);
+
+  // 完了待ちのほかの理由では返さない
+  db.update(taskTable)
+    .set({ status: "on_hold" })
+    .where(eq(taskTable.id, dep.id))
+    .run();
+  expect(waiting()).toMatchObject({
+    reason: "設計 は保留中",
+    prerequisite: null,
+  });
+});
+
 test("循環・保留・失敗・未完了の項目を区別し、前提を勝手に完了させない", async () => {
   const {
     auto,
@@ -1797,4 +1878,137 @@ test("自動委任で待機中の依頼が同じタスクに残っている間�
   expect(prompts()).toHaveLength(1);
   expect(prompts()[0]).toContain("（done）");
   expect(statusOf(db, task.id)).toBe("in_progress");
+});
+
+test("完了した委任先への追加の依頼は、受け付けたときだけ「進行中」に戻し、提案・登録・待機・取り消しでは戻さない（#1290）", async () => {
+  const { auto, restart, add, quota, reason, tasks, task, queue, target, id } =
+    await automatic();
+  const status = () => unwrap(tasks.getTask(task.id)).status;
+  const count = () => unwrap(queue.list(target.id)).length;
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  const dep = unwrap(
+    tasks.createTask({ name: "前提", environmentId: task.environmentId ?? "" }),
+  );
+  // 前提待ち・利用枠不足でも「完了」のまま待つ
+  expect(add(dep.id)).toBe(true);
+  quota("rejected");
+  await auto.poll();
+  expect(reason()).toBe("前提 の完了待ち");
+  add();
+  await auto.poll();
+  expect(reason()).toContain("不足");
+  expect([status(), count()]).toEqual(["done", 0]);
+  auto.configure(id, { kind: "stop" });
+  quota();
+  await auto.poll();
+  expect([status(), count()]).toEqual(["done", 0]);
+
+  add();
+  expect(status()).toBe("done");
+  await auto.poll();
+  expect([status(), count()]).toEqual(["in_progress", 1]);
+  // 受け付けたあとに利用者が変えた状態は戻さず、重ねて送らない
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  await auto.poll();
+  await restart().poll();
+  expect([status(), count()]).toEqual(["done", 1]);
+});
+
+test("完了した委任先への自動の開始に失敗したら「完了」のまま理由を残し、自動では再試行しない（#1290）", async () => {
+  const { db, id, task, tasks, preferences, add, quota, service } =
+    await automatic();
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  quota();
+  add();
+  let attempts = 0;
+  const failing = createCosDelegations(db, tasks, () => {
+    attempts++;
+    return { error: "busy" };
+  });
+  const auto = createCosAuto(
+    db,
+    failing,
+    preferences,
+    createRateLimitRepository(db),
+    "/tmp",
+    () => true,
+  );
+  await auto.poll();
+  await auto.poll();
+  expect(attempts).toBe(1);
+  expect(service.list(id)[0]).toMatchObject({
+    chatId: null,
+    error: "busy",
+    taskStatus: "done",
+  });
+});
+
+test.each([
+  ["on_hold", "保留中"],
+  ["needs_review", "確認待ち"],
+] as const)(
+  "自動委任は、登録のあとで「%s」に変わった委任先を始めず、状態も変えない（#1290）",
+  async (status, text) => {
+    const { auto, add, quota, reason, tasks, task, queue, target } =
+      await automatic();
+    unwrap(tasks.updateProgress(task.id, { status: "done" }));
+    quota();
+    add();
+    unwrap(tasks.updateProgress(task.id, { status }));
+    await auto.poll();
+    expect(reason()).toContain(text);
+    expect(unwrap(tasks.getTask(task.id)).status).toBe(status);
+    expect(unwrap(queue.list(target.id))).toEqual([]);
+  },
+);
+
+test("worktree の作成中に利用者が保留にしたら送らず保留のまま残し、「完了」に戻すと一度だけ始める（#1290）", async () => {
+  await inRepository(async ({ auto, propose, add, row, tasks, ...ctx }) => {
+    const requestId = await propose("追加");
+    const taskId = row("追加").taskId ?? ctx.task.id;
+    const set = (status: "done" | "on_hold") =>
+      unwrap(tasks.updateProgress(taskId, { status }));
+    const status = () => unwrap(tasks.getTask(taskId)).status;
+    set("done");
+    add(requestId, true);
+    const running = auto.poll();
+    set("on_hold");
+    await running;
+    expect(row("追加")).toMatchObject({ chatId: null, error: null });
+    expect(status()).toBe("on_hold");
+    set("done");
+    await auto.poll();
+    const { chatId } = row("追加");
+    expect(chatId).not.toBeNull();
+    expect(status()).toBe("in_progress");
+    await auto.poll();
+    expect(row("追加").chatId).toBe(chatId);
+    expect(ctx.worktrees()).toHaveLength(1);
+  });
+});
+
+test("完了したタスクが追加の依頼で再開したら、それを前提にする作業は次の完了まで待つ（#1290）", async () => {
+  const { auto, add, quota, db, tools, tasks, service, id, task } =
+    await automatic();
+  quota();
+  unwrap(tasks.updateProgress(task.id, { status: "done" }));
+  const next = unwrap(
+    tasks.createTask({ name: "次", environmentId: task.environmentId ?? "" }),
+  );
+  await tools.propose({ ...proposal, title: "次の作業", task_id: next.id });
+  const row = service.list(id).find((r) => r.taskId === next.id);
+  if (!row) throw Error();
+  add();
+  auto.configure(id, {
+    kind: "add",
+    requestId: row.id,
+    after: task.id,
+    worktree: true,
+  });
+  await auto.poll();
+  expect(statusOf(db, task.id)).toBe("in_progress");
+  expect(auto.status(id)?.waiting).toMatchObject([
+    { id: row.id, reason: "認証 の完了待ち" },
+  ]);
+  expect(statusOf(db, next.id)).toBe("not_started");
 });

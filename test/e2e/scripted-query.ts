@@ -1557,6 +1557,39 @@ export const createScriptedQuery = (
         } else {
           yield* textMessage(["削除を中止しました。"], 0);
         }
+      } else if (text.includes("CoSの予約の再開テスト")) {
+        // 環境内の一時停止中の予約を調べ、承認を求めてからまとめて再開する
+        const listed = await callTool("task", "cos_tasks", {});
+        const { queues = [] } = JSON.parse(
+          listed?.content[0]?.text ?? "{}",
+        ) as {
+          queues?: { chat_id: string; revision: string; paused: boolean }[];
+        };
+        const args = {
+          queues: queues
+            .filter((queue) => queue.paused)
+            .map(({ chat_id, revision }) => ({ chat_id, revision })),
+          quote: "全部再開して",
+        };
+        const decision = await options?.canUseTool?.(
+          "mcp__task__resume_queues",
+          args,
+          {
+            signal: signal ?? new AbortController().signal,
+            suggestions: [],
+            toolUseID: `toolu_${crypto.randomUUID()}`,
+          } as never,
+        );
+        yield* textMessage(
+          [
+            `再開の結果: ${
+              decision?.behavior === "allow"
+                ? ((yield* toolCall("task", "resume_queues", args)) ?? "")
+                : `拒否: ${decision?.message ?? ""}`
+            }`,
+          ],
+          0,
+        );
       } else if (text.includes("CoSの操作テスト")) {
         // 本文の JSON（[ツール名, 引数] の配列）を、承認を求めてから順に呼ぶ（#1237）
         const calls = JSON.parse(/\[\[.*\]\]/s.exec(text)?.[0] ?? "[]") as [

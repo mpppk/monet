@@ -5,6 +5,7 @@ import { useColumnDocument } from "./column-window.tsx";
 import { OpenSideChatButton } from "./open-side-chat-button.tsx";
 import {
   extrasOf,
+  QueueFailureNote,
   type QueueItem,
   type QueueState,
   textOf,
@@ -113,6 +114,7 @@ export function CosPausedQueue({
           {!state && !failed && (
             <p className="text-muted-foreground">予約を読み込んでいます…</p>
           )}
+          {state?.failure && <QueueFailureNote failure={state.failure} />}
           {items.length > 0 && (
             <>
               <ol className="flex list-decimal flex-col gap-1 pl-5">

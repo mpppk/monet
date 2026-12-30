@@ -168,6 +168,7 @@ import {
   taskPriority,
   taskUpdateFields,
 } from "./task/inputs.ts";
+import { resumeCheckedQueue } from "./task/queue-resume.ts";
 import type { RecommendationService } from "./task/recommendations.ts";
 import { relatedLinkPatterns } from "./task/related-link-patterns.ts";
 import { answerReply, replyInput } from "./task/reply-answer.ts";
@@ -1834,28 +1835,25 @@ export const router = {
           throw conflict(
             "待機の状況が変わったため、予約を再開しませんでした。最新の表示を確認してください。",
           );
-        const queued = context.queue.list(input.workerId);
-        if (Result.isFailure(queued))
-          return await unwrapForOrpc(queued, ERROR_CODES);
         const seen = input.items.map((item) => `${item.id}:${item.updatedAt}`);
-        const current = queued.value.map(
-          (item) => `${item.id}:${item.updatedAt.getTime()}`,
+        const outcome = await unwrapForOrpc(
+          resumeCheckedQueue(
+            { queue: context.queue, dispatcher: context.queueDispatcher },
+            input.workerId,
+            (items) =>
+              items
+                .map((item) => `${item.id}:${item.updatedAt.getTime()}`)
+                .join("\n") === seen.join("\n"),
+          ),
+          ERROR_CODES,
         );
-        if (seen.join("\n") !== current.join("\n"))
+        if ("problem" in outcome)
           throw conflict(
-            "予約の内容が変わったため、再開しませんでした。最新の予約を確認してください。",
-          );
-        if (queued.value.some((item) => item.status !== "pending"))
-          throw conflict(
-            "送信済みか確認できない予約があります。担当の会話で、送るか取り消してください。",
-          );
-        context.queueDispatcher.resume(input.workerId);
-        const paused = context.queue.isPaused(input.workerId);
-        if (Result.isFailure(paused))
-          return await unwrapForOrpc(paused, ERROR_CODES);
-        if (paused.value)
-          throw conflict(
-            "予約を送れなかったため、一時停止のままです。担当の会話を確認してください。",
+            outcome.problem === "unconfirmed"
+              ? "送信済みか確認できない予約があります。担当の会話で、送るか取り消してください。"
+              : outcome.problem === "still_paused"
+                ? "予約を送れなかったため、一時停止のままです。担当の会話を確認してください。"
+                : "予約の内容が変わったため、再開しませんでした。最新の予約を確認してください。",
           );
         return { chatId: input.workerId };
       }),
@@ -4664,6 +4662,18 @@ export const router = {
         );
         return { id: input.id };
       }),
+    /** 未読のまま折りたたまれた回答を、利用者が開いたことを記録する。 */
+    markAnswerRead: base
+      .input(
+        z.object({ id: z.string(), questionId: z.string(), token: z.string() }),
+      )
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(
+          context.chats.markAnswerRead(input.id, input.questionId, input.token),
+          ERROR_CODES,
+        );
+        return { id: input.id };
+      }),
     /** この会話を開いたことを記録する（スレッドを開き直したときにこの会話を表示する）。 */
     select: base.input(chatId).handler(async ({ context, input }) => {
       await unwrapForOrpc(context.chats.getChat(input.id), ERROR_CODES);
@@ -5356,8 +5366,14 @@ export const router = {
           context.queue.isPaused(input.chatId),
           ERROR_CODES,
         );
+        const failure = context.queueDispatcher.failureOf(input.chatId);
         return {
           paused,
+          /** 予約を送れずに一時停止した理由と対処（#1292）。その予約が無くなれば示さない。 */
+          failure:
+            paused && items.some((item) => item.id === failure?.itemId)
+              ? (failure ?? null)
+              : null,
           canSteer: context.chatService.canSteer(chat.id),
           /** サーバで生成中か（予約が送られて始まった生成を画面に映すため）。 */
           active:
@@ -5893,6 +5909,17 @@ export const router = {
       })),
   },
   approvals: {
+    /** この会話で許可している Computer Use のアプリ。 */
+    computerUseApps: base
+      .input(chatId)
+      .handler(({ context, input }) => context.approvals.grantedApps(input.id)),
+    /** Computer Use のアプリの許可を取り消し、残りの許可を返す。 */
+    revokeComputerUseApp: base
+      .input(z.object({ id: z.string().min(1), appId: z.string().min(1) }))
+      .handler(({ context, input }) => {
+        context.approvals.revokeApp(input.id, input.appId);
+        return context.approvals.grantedApps(input.id);
+      }),
     pendingForNote: base
       .input(chatId)
       .handler(({ context, input }) =>
@@ -5919,6 +5946,8 @@ export const router = {
             approvalId: z.string().min(1),
             note: z.boolean().optional(),
             answers: z.record(z.string().max(4000), z.string().max(4000)),
+            /** Computer Use のアプリを、この会話の間は確認なしで許可する。 */
+            grantApp: z.boolean().optional(),
           }),
           z.object({
             chatId: z.string().min(1),

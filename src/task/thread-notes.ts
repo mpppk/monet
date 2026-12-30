@@ -13,6 +13,7 @@ import { Result } from "@praha/byethrow";
 import { and, desc, eq, gt, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { cosChatId } from "../chat/cos.ts";
 import {
+  statusChangeText,
   THREAD_NOTE_PART,
   type ThreadNoteData,
   threadNoteOf,
@@ -28,7 +29,6 @@ import {
   type TaskFieldEdit,
   type TaskRow,
 } from "../db/schema.ts";
-import { TASK_STATUS_LABELS } from "../web/lib/task-status.ts";
 import { recordDailyChange } from "./cos-daily.ts";
 import { queueReviewEvent } from "./cos-event-store.ts";
 import { oneLine } from "./one-line.ts";
@@ -263,6 +263,11 @@ const recordInCos = (
     ...(origin.editedBy ? [oneLine(origin.editedBy, 60)] : []),
   ].join("・");
   const reason = oneLine(origin.reason ?? "", 300);
+  const statusChange = {
+    taskName: oneLine(after.name, 100),
+    beforeStatus: before.status,
+    afterStatus: after.status,
+  };
   return Result.pipe(
     appendThreadNote(
       db,
@@ -275,11 +280,12 @@ const recordInCos = (
             // 同じタスクが続けて変わっても、途中の変更と理由を残す
             key: `${after.id}:${options.newId()}`,
             text: [
-              `「${oneLine(after.name, 100)}」 ${TASK_STATUS_LABELS[before.status]} → ${TASK_STATUS_LABELS[after.status]}（${by}）`,
+              `${statusChangeText(statusChange)}（${by}）`,
               ...(reason === "" ? [] : [`理由: ${reason}`]),
             ].join(" / "),
             taskId: after.id,
             ...(originChat === undefined ? {} : { chatId: originChat.id }),
+            statusChange,
           },
         ],
         createdAt: (after.progressUpdatedAt ?? options.now()).toISOString(),

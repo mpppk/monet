@@ -56,6 +56,7 @@ import {
   createCosToolGate,
 } from "../../src/task/cos-tools.ts";
 import { createLinkLabeler } from "../../src/task/link-labels.ts";
+import { createQueueResumer } from "../../src/task/queue-resume.ts";
 import {
   createRecommendationRepository,
   createRecommendationService,
@@ -197,7 +198,11 @@ export const createTestContext = (
     maxConcurrent: options.maxConcurrent,
   });
   const presence = createPresence();
+  // 本番（serve.ts）と同じく、会話とノートの承認で許可を共有する
+  const grantedApps = new Map();
+  const noteApprovals = createApprovalBroker({ grantedApps });
   const approvals = createApprovalBroker({
+    grantedApps,
     onPendingChange: (chatId, count) => {
       chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
       presence.onApprovalCount(chatId, count);
@@ -242,6 +247,7 @@ export const createTestContext = (
     registry,
     ...(options.steering === true ? { queue } : {}),
     approvals,
+    noteApprovals,
     onAnswerUsage: usageRecorder.recordAnswer,
     sessionReader: options.sessionReader ?? sessions.reader,
     ...(options.readLegacyCodexTurns === undefined
@@ -298,6 +304,16 @@ export const createTestContext = (
                   dispatch: (id) => queueDispatcher?.dispatch(id),
                   cwd: "/work",
                 })(request),
+              resumeQueues: (request) => {
+                if (queueDispatcher === undefined)
+                  throw new Error("dispatcher");
+                return createQueueResumer({
+                  db: opened.value.db,
+                  queue,
+                  dispatcher: queueDispatcher,
+                  hold: createCosMessageHold(opened.value.db),
+                })(request);
+              },
             },
           }
         : {}),

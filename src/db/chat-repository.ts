@@ -179,6 +179,18 @@ export type ChatUpdate = Partial<
   >
 >;
 
+/** 分岐に引き継ぐ履歴では、分岐元の回答の未読の印を外す。 */
+const withoutUnreadAnswer = (metadata: unknown): unknown => {
+  if (
+    typeof metadata !== "object" ||
+    metadata === null ||
+    !("unreadAnswerToken" in metadata)
+  )
+    return metadata;
+  const { unreadAnswerToken: _, ...rest } = metadata;
+  return rest;
+};
+
 const withoutAutomaticCompaction = (metadata: unknown): unknown => {
   if (
     typeof metadata !== "object" ||
@@ -727,7 +739,7 @@ export const createChatRepository = (db: Db) => {
                 metadata:
                   message.seq === input.upToSeq && message.metadata !== null
                     ? withoutAutomaticCompaction(message.metadata)
-                    : message.metadata,
+                    : withoutUnreadAnswer(message.metadata),
                 sdkUuid: message.sdkUuid,
                 createdAt: message.createdAt,
               })
@@ -1040,6 +1052,27 @@ export const createChatRepository = (db: Db) => {
         db.update(chats)
           .set({ unreadToken: null })
           .where(and(eq(chats.id, id), eq(chats.unreadToken, token)))
+          .run();
+      }),
+
+    /** 予約の自動送信で折りたたまれた回答を既読にする。会話の未読の印は変えない。 */
+    markAnswerRead: (
+      chatId: string,
+      questionId: string,
+      token: string,
+    ): Result.Result<void, DatabaseError> =>
+      run(() => {
+        db.update(messages)
+          .set({
+            metadata: sql`json_remove(${messages.metadata}, '$.unreadAnswerToken')`,
+          })
+          .where(
+            and(
+              eq(messages.chatId, chatId),
+              eq(messages.id, questionId),
+              sql`json_extract(${messages.metadata}, '$.unreadAnswerToken') = ${token}`,
+            ),
+          )
           .run();
       }),
 

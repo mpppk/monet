@@ -94,6 +94,9 @@ test("別スレッドからのタスク状態変更で依頼元スレッドに�
   await expect(noteCard.locator("[data-thread-note-status]")).toContainText(
     "進行中",
   );
+  await expect(
+    noteCard.locator("[data-thread-note-status] [data-task-status-change]"),
+  ).toHaveText("保留 → 進行中");
   await expect(noteCard.locator("[data-thread-note-body]")).toContainText(
     "Slack で担当者から承認の返信がありました",
   );
@@ -123,7 +126,10 @@ test("別スレッドからのタスク状態変更で依頼元スレッドに�
 
   await sendFollowUp("届いた背景記録を教えて");
   await expect(main.getByText(/背景記録あり:/)).toBeVisible();
-  await expect(main.getByText(/保留 → 進行中/)).toBeVisible();
+  // 記録のカードではなく、AI の回答に出る
+  await expect(
+    main.locator("[data-assistant-message]").getByText(/保留 → 進行中/),
+  ).toBeVisible();
   await expect(noteCard.locator("[data-thread-note-state]")).toHaveText(
     "AI に渡しました。",
   );

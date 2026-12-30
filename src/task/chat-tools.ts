@@ -53,7 +53,11 @@ import {
   DEFAULT_WATCH_MAX_RUNS,
 } from "../routine/schedule.ts";
 import type { RecordTaskChange } from "./changes.ts";
-import { createCosTools, describeCosSend } from "./cos-tools.ts";
+import {
+  createCosTools,
+  describeCosResume,
+  describeCosSend,
+} from "./cos-tools.ts";
 import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
@@ -391,13 +395,18 @@ export const describeTaskToolApproval =
     chatId?: string,
   ): string | undefined => {
     if (
-      toolName === TASK_TOOL_NAMES.sendToThread &&
+      (toolName === TASK_TOOL_NAMES.sendToThread ||
+        toolName === TASK_TOOL_NAMES.resumeQueues) &&
       deps.cosDb !== undefined &&
       chatId !== undefined
     ) {
       const chat = deps.chats.getChatRow(chatId);
       if (Result.isSuccess(chat) && isCos(chat.value))
-        return describeCosSend(deps.cosDb, chatId, input);
+        return (
+          toolName === TASK_TOOL_NAMES.sendToThread
+            ? describeCosSend
+            : describeCosResume
+        )(deps.cosDb, chatId, input);
     }
     if (
       toolName === TASK_TOOL_NAMES.startThread ||
@@ -756,7 +765,11 @@ export const createChatTaskMcpServer = (
         ? createCosTools(
             deps.cosDb,
             scope.chatId,
-            { ...deps, submit: deps.threads?.submit },
+            {
+              ...deps,
+              submit: deps.threads?.submit,
+              resumeQueues: deps.threads?.resumeQueues,
+            },
             scope.turn,
           )
         : [];

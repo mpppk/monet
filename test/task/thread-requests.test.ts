@@ -29,8 +29,8 @@ test("monet mcp の依頼で Codex の回答を開始し、生成中の質問を
     prompt: "質問",
     task_id: task.value.id,
   });
-  pollThreadRequests(db, submit);
-  pollThreadRequests(db, submit);
+  pollThreadRequests(db, submit, () => []);
+  pollThreadRequests(db, submit, () => []);
   const result = await pending;
   if ("error" in result) throw Error(result.error);
   const id = result.thread_id;
@@ -67,7 +67,8 @@ test("停止中に期限切れになった質問は起動後も実行しない",
   expect(await requestThread(db, { prompt: "調査" }, 0)).toMatchObject({
     error: expect.stringContaining("起動"),
   });
-  pollThreadRequests(db, () => {
+  const late = () => {
     throw Error("期限切れ");
-  });
+  };
+  pollThreadRequests(db, late, late);
 });

@@ -4,8 +4,19 @@ import type {
   ChatService,
   ChatUIMessage,
   RunnerOutcome,
+  SendError,
 } from "./chat-service.ts";
 import type { RunnerRegistry } from "./runner-registry.ts";
+
+/** 予約を送れずに一時停止した理由と対処（#1292）。 */
+export type QueueFailure = { itemId: string; message: string; at: number };
+
+const failureText = (error: SendError) =>
+  error.name === "WorktreeError"
+    ? `${error.message}（対処したら、入力し直さずに「再開」を押してください）`
+    : error.name === "WikiPageUnavailableError"
+      ? error.message
+      : "会話を読み書きできませんでした。少し待ってから再開してください。";
 
 /**
  * 予約したメッセージ（#102）を、会話ごとに 1 件ずつ送る。
@@ -40,6 +51,8 @@ export const createQueueDispatcher = (deps: {
   const confirmed = new Set<string>();
   /** これから一時停止する会話と、一時停止を保存できなかった会話。保存できるまで、自動では送らない。 */
   const unpaused = new Set<string>();
+  /** 送れずに一時停止した会話の理由。保存はせず、サーバの再起動後は次に再開したときに確かめ直す。 */
+  const failures = new Map<string, QueueFailure>();
   const pause = (chatId: string) => {
     if (Result.isSuccess(queue.setPaused(chatId, true)))
       unpaused.delete(chatId);
@@ -49,8 +62,12 @@ export const createQueueDispatcher = (deps: {
   /**
    * 会話の次の予約を送る。送ったら true。
    * itemId を渡すと、一時停止中でもその予約を送る（「すぐに送る」。#444）。
+   * automatic は利用者の操作によらない送信。直前の回答が未読なら、その回答に未読の印を残す。
    */
-  const dispatch = (chatId: string, itemId?: string): boolean => {
+  const dispatchNext = (
+    chatId: string,
+    { itemId, automatic = false }: { itemId?: string; automatic?: boolean },
+  ): boolean => {
     if (registry.get(chatId) !== undefined) return false;
     if (itemId === undefined) {
       if (unpaused.has(chatId)) {
@@ -76,7 +93,7 @@ export const createQueueDispatcher = (deps: {
     if (Result.isSuccess(sent) && sent.value) {
       queue.remove(next.id);
       confirmed.delete(next.id);
-      return itemId === undefined ? dispatch(chatId) : false;
+      return itemId === undefined ? dispatchNext(chatId, { automatic }) : false;
     }
     if (
       itemId === undefined &&
@@ -86,6 +103,11 @@ export const createQueueDispatcher = (deps: {
       queue.setPaused(chatId, true);
       return false;
     }
+    // 「再開」した予約は、上限で待ってから送っても利用者の操作による送信とみなす
+    const unread =
+      automatic && !confirmed.has(next.id)
+        ? queue.unreadAnswer(chatId)
+        : undefined;
     queue.setStatus(next.id, "sending");
     const result = deps.chatService.send({
       chatId,
@@ -97,7 +119,20 @@ export const createQueueDispatcher = (deps: {
     });
     if (Result.isSuccess(result)) {
       confirmed.delete(next.id);
+      failures.delete(chatId);
       queue.remove(next.id);
+      if (unread !== undefined) {
+        const marked = Result.pipe(
+          unread,
+          Result.andThen((answer) =>
+            answer === undefined
+              ? Result.succeed(undefined)
+              : queue.markAnswerUnread(answer),
+          ),
+        );
+        // 印を残せなくても、予約は送れている
+        if (Result.isFailure(marked)) onError(marked.error);
+      }
       return true;
     }
     // 上限や生成中なら、あとで送り直す
@@ -105,10 +140,19 @@ export const createQueueDispatcher = (deps: {
     const name = result.error.name;
     if (name !== "TooManyRunnersError" && name !== "ChatAlreadyRunningError") {
       onError(result.error);
+      failures.set(chatId, {
+        itemId: next.id,
+        message: failureText(result.error),
+        at: Date.now(),
+      });
       queue.setPaused(chatId, true);
     }
     return false;
   };
+
+  /** 利用者の操作で、会話の次の予約（itemId があればその予約）を送る。 */
+  const dispatch = (chatId: string, itemId?: string): boolean =>
+    dispatchNext(chatId, itemId === undefined ? {} : { itemId });
 
   /** 送信待ちのある会話をすべて送れるだけ送る（上限で待っていた会話のため）。 */
   const dispatchAll = () => {
@@ -118,7 +162,7 @@ export const createQueueDispatcher = (deps: {
       return;
     }
     for (const chatId of chatIds.value) {
-      dispatch(chatId);
+      dispatchNext(chatId, { automatic: true });
     }
   };
 
@@ -131,6 +175,8 @@ export const createQueueDispatcher = (deps: {
     },
     /** 会話の生成が終わったとき。正常に終わったら次を送り、止まったら一時停止する。 */
     onRunnerFinish: (chatId: string, outcome: RunnerOutcome) => {
+      // 生成を始められたので、前に送れなかった理由は当てはまらない
+      failures.delete(chatId);
       const urgentId = urgent.get(chatId);
       if (outcome === "unsaved") {
         // 「すぐに送る」で止めた回答でも、欠けたまま続けてよいかを利用者に選んでもらう
@@ -148,7 +194,7 @@ export const createQueueDispatcher = (deps: {
           queue.setPaused(chatId, true);
         }
       } else {
-        dispatch(chatId);
+        dispatchNext(chatId, { automatic: true });
       }
       dispatchAll();
     },
@@ -176,9 +222,12 @@ export const createQueueDispatcher = (deps: {
         : undefined;
       if (next !== undefined) confirmed.add(next.id);
       unpaused.delete(chatId);
+      failures.delete(chatId);
       queue.setPaused(chatId, false);
       dispatch(chatId);
     },
+    /** 会話の予約を送れずに一時停止した理由。 */
+    failureOf: (chatId: string) => failures.get(chatId),
   };
 };
 

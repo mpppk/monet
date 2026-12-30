@@ -39,10 +39,16 @@ export const worktreeBranch = (cwd: string) => {
   return id ? `monet/${id}` : undefined;
 };
 
-// 追加指示でも、消失した worktree や別のブランチでは生成を始めない。
-export function matchesWorktree(cwd: string, branch: string) {
+/**
+ * 担当の worktree で生成を始められない理由と対処。始めてよければ undefined。
+ * 追加指示でも、消失した worktree や別のブランチでは生成を始めない。
+ */
+export function worktreeProblem(cwd: string, branch: string) {
+  if (!existsSync(cwd))
+    return `担当の Git worktree がありません（${cwd}）。作業場所を元に戻すと続けられます。新しい会話で進めるなら、この会話の予約は取り消してください。`;
+  let output: string;
   try {
-    const output = execFileSync(
+    output = execFileSync(
       "git",
       ["rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"],
       {
@@ -51,12 +57,46 @@ export function matchesWorktree(cwd: string, branch: string) {
         timeout: 3000,
         stdio: ["ignore", "pipe", "ignore"],
       },
-    );
-    return output.trimEnd() === `${cwd}\n${branch}`;
+    ).trimEnd();
   } catch {
-    return false;
+    return `担当の Git worktree の状態を確認できません（${cwd}）。作業場所で「git status」の結果を確かめてください。`;
   }
+  if (output === `${cwd}\n${branch}`) return undefined;
+  const [root, current] = output.split("\n");
+  if (root !== cwd)
+    return `担当の作業場所が Git worktree ではなくなっています（${cwd}）。作業場所を元に戻すと続けられます。新しい会話で進めるなら、この会話の予約は取り消してください。`;
+  let exists = true;
+  let head = "HEAD";
+  try {
+    execFileSync(
+      "git",
+      ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
+      { cwd, timeout: 3000, stdio: "ignore" },
+    );
+    head = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    // 担当がブランチの名前を変えたときなど。今のコミットから作り直す
+    exists = false;
+  }
+  const command = `「git switch ${exists ? "" : "-c "}${branch}」`;
+  const place = `作業場所: ${cwd}`;
+  if (current !== "HEAD")
+    return `担当の Git worktree のブランチが「${current}」に切り替わっています。変更を確かめ、作業場所で${command}を実行すると続けられます${exists ? "（今のブランチのコミットは引き継ぎません）" : ""}。${place}`;
+  // 切り離された状態のコミットは、別のブランチに移るとどこからも辿れなくなる。移る前に残してもらう。
+  // 二度目でも名前が重ならないよう、コミットごとに名前を変える
+  const keep = exists
+    ? `「git branch keep/${branch}-${head}」で今のコミットを残し、`
+    : "";
+  return `担当の Git worktree がブランチから切り離されています。途中の rebase などがあれば先に終えるか中止し、まだ切り離されていれば、作業場所で${keep}${command}を実行すると続けられます。${place}`;
 }
+
+export const matchesWorktree = (cwd: string, branch: string) =>
+  worktreeProblem(cwd, branch) === undefined;
 
 const pathIn = (root: string, id: string) =>
   join(dirname(root), `.monet-worktree-${id}`);

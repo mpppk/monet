@@ -28,7 +28,10 @@ import { router } from "../../src/router.ts";
 import { createRoutineScheduler } from "../../src/routine/scheduler.ts";
 import { describeTaskToolApproval } from "../../src/task/chat-tools.ts";
 import { createCosToolGate, createCosTools } from "../../src/task/cos-tools.ts";
-import { createThreadSubmit } from "../../src/task/thread-requests.ts";
+import {
+  createThreadSubmit,
+  pollThreadRequests,
+} from "../../src/task/thread-requests.ts";
 import { TASK_TOOL_NAMES } from "../../src/task/tool-names.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext, TEST_AGENTS } from "../helpers/context.ts";
@@ -91,6 +94,7 @@ const setup = () => {
     wiki,
     tags: createTagRepository(db),
     submit,
+    resumeQueues: () => [],
     requestAutoStart: (
       _task: unknown,
       options?: { startWork?: boolean | undefined },
@@ -582,7 +586,13 @@ test("Codex などに渡す monet mcp でも、同じツールと同じ制限を
     tasks.createTask({ name: "非公開", environmentId: b.id }),
   );
   for (const [questionId, parts] of [
-    ["from-user", [{ type: "data-sender", data: { by: "user" } }]],
+    [
+      "from-user",
+      [
+        { type: "data-sender", data: { by: "user" } },
+        { type: "text", text: "予約を再開して" },
+      ],
+    ],
     ["from-routine", [{ type: "text", text: "報告" }]],
   ] as const)
     unwrap(
@@ -629,6 +639,38 @@ test("Codex などに渡す monet mcp でも、同じツールと同じ制限を
     expect(unwrap(tasks.getTask(task.id)).status).toBe("not_started");
     expect((await update(user, task.id)).isError).not.toBe(true);
     expect(unwrap(tasks.getTask(task.id)).status).toBe("done");
+
+    // 予約の再開は、質問の id を付けて本体に頼む。利用者の質問でなければ頼まない
+    const worker = unwrap(chats.createChat({ taskId: task.id, cwd: "/tmp" }));
+    const requests: unknown[] = [];
+    const timer = setInterval(
+      () =>
+        pollThreadRequests(
+          db,
+          () => ({ error: "送信ではない" }),
+          (request) => {
+            requests.push(request);
+            return [{ chat_id: worker.id, result: "resumed", message: "" }];
+          },
+        ),
+      50,
+    );
+    try {
+      const queues = [{ chat_id: worker.id, revision: "r" }];
+      const resume = (client: Client) =>
+        client.callTool({
+          name: "resume_queues",
+          arguments: { queues, quote: "再開して" },
+        });
+      expect((await resume(routine)).isError).toBe(true);
+      expect((await resume(unknown)).isError).toBe(true);
+      expect((await resume(user)).isError).not.toBe(true);
+      expect(requests).toEqual([
+        { cos_chat_id: id, question_id: "from-user", resume_queues: queues },
+      ]);
+    } finally {
+      clearInterval(timer);
+    }
   } finally {
     await Promise.all(clients.map((client) => client.close()));
     sqlite.close();

@@ -96,6 +96,122 @@ describe("予約したメッセージ（#102）", () => {
     ]);
   }, 20_000);
 
+  /** 未読の印が付いた回答の質問と印。 */
+  const unreadAnswers = async (client: Client, chatId: string) =>
+    (await client.chats.get({ id: chatId })).messages.flatMap((m) => {
+      const token = (m.metadata as { unreadAnswerToken?: string } | undefined)
+        ?.unreadAnswerToken;
+      return token === undefined ? [] : [{ questionId: m.id, token }];
+    });
+
+  test("予約の自動送信で折りたたまれる回答ごとに未読の印を残し、開いた回答だけ既読にする", async () => {
+    const { client } = setup();
+    const chat = await client.chats.create({});
+    const { reading } = await startSlow(client, chat.id);
+    await client.queue.add({
+      chatId: chat.id,
+      message: message("予約1", "q1"),
+    });
+    await client.queue.add({
+      chatId: chat.id,
+      message: message("予約2", "q2"),
+    });
+    await reading;
+    await idle(client, chat.id);
+
+    const [first, second, ...rest] = await unreadAnswers(client, chat.id);
+    const slow = (await client.chats.get({ id: chat.id })).messages[0];
+    expect(first?.questionId).toBe(slow?.id ?? "");
+    expect(second?.questionId).toBe("q1");
+    expect(rest).toEqual([]);
+    if (first === undefined || second === undefined) throw new Error("no mark");
+
+    // 会話を既読にしても、回答ごとの印は残る。回答を既読にしても、会話の印は変えない
+    const before = (await client.chats.get({ id: chat.id })).chat.unreadToken;
+    expect(before).toBeString();
+    await client.chats.markAnswerRead({ id: chat.id, ...first });
+    expect((await client.chats.get({ id: chat.id })).chat.unreadToken).toBe(
+      before as string,
+    );
+    await client.chats.markRead({ id: chat.id, token: before as string });
+    expect(await unreadAnswers(client, chat.id)).toEqual([second]);
+    // 古い印では消さない
+    await client.chats.markAnswerRead({
+      id: chat.id,
+      questionId: "q1",
+      token: first.token,
+    });
+    expect(await unreadAnswers(client, chat.id)).toEqual([second]);
+
+    // 分岐した会話には、分岐元の印を引き継がない
+    const last = (await client.chats.get({ id: chat.id })).messages.at(-1);
+    const branchId = crypto.randomUUID();
+    await client.chat.branch({
+      parentId: chat.id,
+      messageId: last?.id ?? "",
+      branchId,
+      message: message("分岐"),
+    });
+    await idle(client, branchId);
+    expect(await unreadAnswers(client, branchId)).toEqual([]);
+  }, 20_000);
+
+  test("通常の送信と、今の回答を止めて「すぐに送る」では未読の印を付けない", async () => {
+    const { client } = setup();
+    const chat = await client.chats.create({});
+    for (const text of ["1つ目", "2つ目"]) {
+      const stream = await client.chat.send({
+        chatId: chat.id,
+        message: message(text),
+      });
+      for await (const _ of stream) {
+        // 読み切る
+      }
+      await idle(client, chat.id);
+    }
+    const { reading } = await startSlow(client, chat.id);
+    await client.queue.sendNow({ chatId: chat.id, message: message("急ぎ") });
+    await reading;
+    await idle(client, chat.id);
+    expect(await unreadAnswers(client, chat.id)).toEqual([]);
+  }, 20_000);
+
+  test("上限で待つ間に既読になった回答には、未読の印を付けない", async () => {
+    const { client } = setup({ maxConcurrent: 1 });
+    const a = await client.chats.create({});
+    const b = await client.chats.create({});
+    await client.queue.add({ chatId: b.id, message: message("B の質問") });
+    await idle(client, b.id);
+    const { reading } = await startSlow(client, a.id);
+    const { unreadToken } = (await client.chats.get({ id: b.id })).chat;
+    await client.chats.markRead({ id: b.id, token: unreadToken as string });
+    await client.queue.add({ chatId: b.id, message: message("B の予約") });
+    await reading;
+    await idle(client, b.id);
+    expect(await textsOf(client, b.id)).toContain("了解: B の予約");
+    expect(await unreadAnswers(client, b.id)).toEqual([]);
+  }, 20_000);
+
+  test("「再開」した予約は、上限で待ってから送っても、直前の回答に未読の印を付けない", async () => {
+    const { client } = setup({ maxConcurrent: 1 });
+    const a = await client.chats.create({});
+    const b = await client.chats.create({});
+    const stopped = await startSlow(client, b.id);
+    await client.queue.add({ chatId: b.id, message: message("B の予約") });
+    await client.chat.stop({ chatId: b.id });
+    await stopped.reading;
+    await waitFor(
+      async () => (await client.queue.list({ chatId: b.id })).paused,
+    );
+    const { reading } = await startSlow(client, a.id);
+    await client.queue.resume({ chatId: b.id });
+    expect((await client.queue.list({ chatId: b.id })).items).toHaveLength(1);
+    await reading;
+    await idle(client, b.id);
+    expect(await textsOf(client, b.id)).toContain("了解: B の予約");
+    expect(await unreadAnswers(client, b.id)).toEqual([]);
+  }, 20_000);
+
   test("生成中でなければ、予約はすぐ送る", async () => {
     const { client } = setup();
     const chat = await client.chats.create({});

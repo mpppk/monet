@@ -13,6 +13,7 @@ import { RPCLink } from "@orpc/client/fetch";
 import type { RouterClient } from "@orpc/server";
 import type { Locator } from "@playwright/test";
 import type { Router } from "../../src/router.ts";
+import { startMenus, startWhenReady } from "./cos-start-menu.ts";
 import { expect, type Page, test } from "./fixtures.ts";
 import { returnPopupToOpener } from "./popup-return.ts";
 
@@ -509,10 +510,7 @@ test("CoSの生成を止めて再生成しても開始と記録が残り、生�
   await expect(toggle).toContainText("回答終了 1件", { timeout: 10000 });
   await main.getByRole("button", { name: "再生成" }).click();
   await expect(stop).toBeVisible();
-  await panel
-    .getByRole("button", { name: "この提案を自動委任" })
-    .first()
-    .click();
+  await startWhenReady(panel);
   await expect(panel.getByText(/作業場所が重なるため待機中/)).toBeVisible();
   await expect(sent).toHaveCount(1);
   await expect(stop).toBeVisible();
@@ -597,6 +595,8 @@ test("作業場所を確認して CoS から専用 worktree に委任し、再�
     await panel.getByRole("button", { name: "開始", exact: true }).click();
     const retry = panel.getByRole("button", { name: "再試行" });
     await expect(retry).toBeVisible();
+    // 失敗した提案は自動委任に登録できないので、再試行だけを出す
+    await expect(startMenus(panel)).toHaveCount(0);
     await expect(panel).toContainText(location);
     rmSync(hook);
     const [branch, path] = (
@@ -777,10 +777,7 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
     await expect(worktree.last()).toBeChecked();
     await expect(panel).not.toContainText(baseNote);
     await worktree.last().uncheck();
-    await panel
-      .getByRole("button", { name: "この提案を自動委任" })
-      .first()
-      .click();
+    await startWhenReady(panel);
     const delegated = page.getByRole("region", { name: "開始済みアクション" });
     const toggle = delegated.getByRole("button", {
       name: /^開始済みアクション /,
@@ -1314,12 +1311,12 @@ test("選んだ提案だけを自動委任し、再読込後も重複しない�
   await box.fill("CoSの委任テスト");
   await box.press("Enter");
   const panel = page.getByRole("region", { name: "CoSの推奨アクション" });
-  const add = panel.getByRole("button", { name: "この提案を自動委任" });
+  const add = startMenus(panel);
   await expect(add).toHaveCount(2);
   await expect(panel.getByRole("combobox", { name: /同時実行/ })).toHaveCount(
     0,
   );
-  await add.first().click();
+  await startWhenReady(panel);
   const toggle = page
     .getByRole("region", { name: "開始済みアクション" })
     .getByRole("button", { name: /^開始済みアクション / });
@@ -1363,7 +1360,7 @@ test("全体の同時生成の上限に達している間は、自動委任を�
     await box.fill("CoSの委任テスト");
     await box.press("Enter");
     const { panel, toggle, stop } = cosPane(page);
-    const add = panel.getByRole("button", { name: "この提案を自動委任" });
+    const add = startMenus(panel);
     await expect(add).toHaveCount(2);
     await expect(stop).toHaveCount(0);
 
@@ -1381,7 +1378,7 @@ test("全体の同時生成の上限に達している間は、自動委任を�
       });
       running.push(chatId);
     }
-    await add.first().click();
+    await startWhenReady(panel);
     const reason = panel.getByText("monet 全体の同時生成の上限に達しています");
     await expect(reason).toBeVisible();
     // 1 秒ごとの確認を何度か挟んでも、失敗にも開始にもならない
@@ -1439,7 +1436,7 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
   await expect(reason).toBeVisible();
   await expect(card.getByText("前提が未完了 · 設計 の完了待ち")).toBeVisible();
   await expect(
-    card.getByRole("button", { name: "開始", exact: true }),
+    card.getByRole("button", { name: "完了後に開始" }),
   ).toBeEnabled();
   await expect(bulk).toHaveText("まとめて開始（1件）");
   await expect(panel.getByText("前提が未完了の1件は含みません")).toBeVisible();
@@ -1454,7 +1451,7 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
 
   // 表示中の前提で自動委任に登録し、解除すると手動に戻る
   await select.selectOption(design.id);
-  await card.getByRole("button", { name: "この提案を自動委任" }).click();
+  await card.getByRole("button", { name: "完了後に開始" }).click();
   await expect(card.getByText("自動委任 · 設計 の完了待ち")).toBeVisible();
   await expect(reason).toBeVisible();
   await card.getByRole("button", { name: "自動委任を解除" }).click();
@@ -1467,7 +1464,7 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
   ).toHaveText(/(進行中|回答終了) 1件/);
   await expect(panel.locator("[data-cos-action]")).toHaveCount(1);
   await expect(
-    card.getByRole("button", { name: "開始", exact: true }),
+    card.getByRole("button", { name: "完了後に開始" }),
   ).toBeVisible();
 
   // 提案のあとで前提タスクがアーカイブされても、選び直せる
@@ -1475,10 +1472,21 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
   await expect(
     card.getByText("前提タスクが見つかりません。選び直してください"),
   ).toBeVisible({ timeout: 8000 });
-  const auto = card.getByRole("button", { name: "この提案を自動委任" });
-  await expect(auto).toBeDisabled();
+  const auto = startMenus(card);
+  // 見つからない前提では登録できず、理由を読める
+  await auto.click();
+  const whenReady = card.getByRole("menuitem", {
+    name: "条件がそろったら開始",
+  });
+  await expect(whenReady).toHaveAttribute("aria-disabled", "true");
+  await expect(whenReady).toHaveAttribute(
+    "title",
+    "前提タスクが見つかりません。選び直してください",
+  );
+  await page.keyboard.press("Escape");
   await select.selectOption("");
-  await expect(auto).toBeEnabled();
+  await auto.click();
+  await expect(whenReady).not.toHaveAttribute("aria-disabled", "true");
 });
 
 /** 新しい環境の CoS で 2 件の提案を登録し、変更を頼めるようにする（#1230）。 */
@@ -1588,7 +1596,7 @@ test("CoSが書き換えた提案は、古い画面からの開始・まとめ�
 
   // 自動委任への登録
   await rewrite("条件B");
-  await auth.getByRole("button", { name: "この提案を自動委任" }).click();
+  await startWhenReady(auth);
   await expect(alert).toContainText("自動委任に登録しませんでした");
   await expect(panel.getByText(/自動委任 ·/)).toHaveCount(0);
 
@@ -1616,7 +1624,7 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
     const { call, design, panel, main, send, card, sentCount } =
       await openProposals(page, "CoSの委任テスト 前提付き", root);
     const auth = card("認証調査");
-    const register = auth.getByRole("button", { name: "この提案を自動委任" });
+    const register = auth.getByRole("button", { name: "完了後に開始" });
     const waiting = auth.getByText("自動委任 · 設計 の完了待ち");
     const worktree = auth.getByRole("checkbox", {
       name: "別の Git worktree で実装",
@@ -1645,7 +1653,7 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
     const ci = card("CI調査");
     const ciAfter = ci.getByRole("combobox", { name: "前提タスク" });
     await ciAfter.selectOption(design.id);
-    await ci.getByRole("button", { name: "この提案を自動委任" }).click();
+    await ci.getByRole("button", { name: "完了後に開始" }).click();
     await expect(ci.getByText("自動委任 · 設計 の完了待ち")).toBeVisible();
 
     await send("CoSの提案の変更テスト「認証も調べる」まとめる");
@@ -1953,14 +1961,24 @@ test("はっきり依頼した作業は確認なしで始まり、根拠を必�
   await expect(toggle).toContainText("回答終了 1件", { timeout: 15000 });
 
   // 前提タスクを待つ間は理由を示し、始まる前に取り消せる
-  await post("tasks/create", { name: "設計", environmentId: env.id });
+  const design = await post("tasks/create", {
+    name: "設計",
+    environmentId: env.id,
+  });
+  const worker = await post("chats/create", { taskId: design.id });
   await ask("CoSの委任テスト。前提付き。確認なしで始めてください");
   await expect(panel).toContainText("開始待ち · 設計 の完了待ち", {
     timeout: 10000,
   });
+  await expect(
+    panel.getByRole("link", { name: "設計", exact: true }),
+  ).toHaveAttribute("href", `/c/${worker.id}`);
   await expectStartReason(page, panel);
   await panel.getByRole("button", { name: "開始を取り消す" }).click();
-  await expect(start).toHaveCount(4);
+  await expect(start).toHaveCount(3);
+  await expect(
+    panel.getByRole("button", { name: "完了後に開始" }),
+  ).toBeEnabled();
   // 取り消したら、根拠を出さない普通の「開始」に戻る
   await expect(panel.locator('button[aria-disabled="true"]')).toHaveCount(0);
   await expect(panel.getByText(/根拠にした/)).toHaveCount(0);
@@ -1981,3 +1999,150 @@ test("はっきり依頼した作業は確認なしで始まり、根拠を必�
   );
   await expect(delegated.getByRole("link", { name: /調査$/ })).toHaveCount(1);
 });
+
+test("開始待ちの理由の前提タスク名から、担当の会話をサイドチャットで開く", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const { call, design, main, card } = await openProposals(
+    page,
+    "CoSの委任テスト 前提付き",
+  );
+  const auth = card("認証調査");
+  const reason = auth.getByText("自動委任 · 設計 の完了待ち");
+  await auth.getByRole("button", { name: "完了後に開始" }).click();
+  // 担当の会話が無ければ、文字のまま
+  await expect(reason).toBeVisible();
+  await expect(reason.locator("a, button")).toHaveCount(0);
+
+  const chat = async (title: string) => {
+    const { id } = await call("chats/create", { taskId: design.id });
+    await call("chats/rename", { id, title });
+    return id;
+  };
+  const first = await chat("設計の担当A");
+  const link = reason.getByRole("link", { name: "設計", exact: true });
+  await expect(link).toHaveAttribute("href", `/c/${first}`, { timeout: 8000 });
+  const path = new URL(page.url()).pathname;
+  const expectSide = async (id: string) => {
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    // 送った内容が届くことで、開いた会話を確かめる
+    const text = `確認${crypto.randomUUID().slice(0, 6)}`;
+    await side
+      .getByRole("textbox", { name: "サイドチャットのメッセージ" })
+      .fill(text);
+    await side.getByRole("button", { name: "送信", exact: true }).click();
+    await expect
+      .poll(async () => JSON.stringify(await call("chats/get", { id })))
+      .toContain(text);
+    // メインの会話も、待っている状態も変わらない
+    expect(new URL(page.url()).pathname).toBe(path);
+    await expect(main.getByText("自動委任 · 設計 の完了待ち")).toBeVisible();
+  };
+  await link.click();
+  await expectSide(first);
+
+  // 担当が複数なら、選んだ会話を開く。キーボードだけで操作できる
+  const second = await chat("設計の担当B");
+  const choose = reason.getByRole("button", { name: "設計", exact: true });
+  await expect(choose).toHaveAttribute("aria-expanded", "false", {
+    timeout: 8000,
+  });
+  await choose.focus();
+  await page.keyboard.press("Enter");
+  const options = auth.getByRole("list", { name: "「設計」の担当の会話" });
+  await expect(options.getByRole("listitem")).toHaveCount(2);
+  await options.getByRole("link", { name: "設計の担当B" }).focus();
+  await page.keyboard.press("Enter");
+  await expectSide(second);
+
+  // ほかの理由は文字のまま
+  await call("tasks/updateProgress", { id: design.id, status: "on_hold" });
+  const held = auth.getByText("自動委任 · 設計 は保留中");
+  await expect(held).toBeVisible({ timeout: 8000 });
+  await expect(held.locator("a, button")).toHaveCount(0);
+  await expect(options).toHaveCount(0);
+});
+
+for (const detached of [false, true])
+  test(`${detached ? "別ウィンドウ" : "サイドチャット"}のCoSでも、前提タスク名から担当の会話を開く`, async ({
+    page,
+  }) => {
+    test.setTimeout(90000);
+    const { call, design, main } = await openProposals(
+      page,
+      "CoSの委任テスト 前提付き",
+    );
+    const { id } = await call("chats/create", { taskId: design.id });
+    await expect(
+      main.getByRole("button", { name: "回答をコピー" }),
+    ).toBeVisible({
+      timeout: 20000,
+    });
+    const answer = main.locator("[data-assistant-message]").last().locator("p");
+    await answer.first().evaluate((paragraph) => {
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+    });
+    const toolbar = main.getByRole("toolbar", { name: "選択範囲の操作" });
+    await toolbar.getByRole("button", { name: "質問", exact: true }).click();
+    await toolbar
+      .getByRole("menuitem", { name: "サイドチャットで質問" })
+      .click();
+    const box = { name: "サイドチャットのメッセージ" };
+    const side = page.getByRole("complementary", { name: "サイドチャット" });
+    await side.getByRole("textbox", box).fill("CoSの委任テスト 前提付き");
+    await side.getByRole("button", { name: "送信", exact: true }).click();
+    await side
+      .locator("[data-cos-action]")
+      .filter({ hasText: "認証調査" })
+      .getByRole("button", { name: "完了後に開始" })
+      .click({ timeout: 15000 });
+    const link = (scope: Page) =>
+      scope
+        .getByRole("complementary", { name: "サイドチャット" })
+        .getByText("自動委任 · 設計 の完了待ち")
+        .getByRole("link", { name: "設計", exact: true });
+    await expect(link(page)).toHaveAttribute("href", `/c/${id}`, {
+      timeout: 8000,
+    });
+    const path = new URL(page.url()).pathname;
+    const expectOpened = async (scope: Page) => {
+      const text = `確認${crypto.randomUUID().slice(0, 6)}`;
+      const pane = scope
+        .getByRole("complementary", { name: "サイドチャット" })
+        .last();
+      await expect(pane.getByText("自動委任 · 設計 の完了待ち")).toHaveCount(0);
+      await pane.getByRole("textbox", box).fill(text);
+      await pane.getByRole("button", { name: "送信", exact: true }).click();
+      await expect
+        .poll(async () => JSON.stringify(await call("chats/get", { id })))
+        .toContain(text);
+      expect(new URL(page.url()).pathname).toBe(path);
+    };
+    if (!detached) {
+      await link(page).click();
+      await expectOpened(page);
+      return;
+    }
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      (async () => {
+        await page.keyboard.press("ControlOrMeta+k");
+        const palette = page.getByRole("dialog", { name: "コマンドパレット" });
+        await palette.getByRole("combobox").fill("ポップアウト");
+        await palette
+          .getByRole("option", { name: /サイドチャットを別ウィンドウで開く/ })
+          .click();
+      })(),
+    ]);
+    const popupUrl = popup.url();
+    await link(popup).focus();
+    await popup.keyboard.press("Enter");
+    // 別ウィンドウは CoS の会話を残し、担当は元の画面の右側に開く
+    await expectOpened(page);
+    expect(popup.url()).toBe(popupUrl);
+    await expect(link(popup)).toBeVisible();
+  });

@@ -55,6 +55,7 @@ import {
   CLAUDE_WORK_PLAN_TOOLS,
   claudeWorkPlanOf,
 } from "../../chat/claude-work-plan.ts";
+import { isCodexAnswer } from "../../chat/codex-directives.ts";
 import { isCos } from "../../chat/cos.ts";
 import { isFastModeAgent } from "../../chat/fast-mode.ts";
 import { geminiHistory } from "../../chat/gemini-context.ts";
@@ -159,6 +160,7 @@ import { describeSteps, finalAnswerStart, groupSteps } from "../lib/steps.ts";
 import { measureStickyLastQuestion } from "../lib/sticky-question.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
 import { collectEditedRelationGraphLinks } from "../lib/tool-display.ts";
+import { useUnreadAnswers } from "../lib/unread-answers.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
 import { useOpenAtBottom } from "../lib/use-open-at-bottom.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
@@ -181,12 +183,17 @@ import { AnswerWikiUndo, changedWiki } from "./answer-wiki-undo.tsx";
 import { ApprovalCard } from "./approval-card.tsx";
 import { BranchFromHere, BranchMenu } from "./branch-menu.tsx";
 import { BranchSummaryItem } from "./branch-summary-item.tsx";
+import { SidebarActivityDot } from "./chat-status-badge.tsx";
 import { ClaudeWorkPlan } from "./claude-work-plan.tsx";
 import {
   useCancelPositionRestore,
   useColumnDocument,
 } from "./column-window.tsx";
 import { Composer, type ComposerHandle } from "./composer.tsx";
+import {
+  ComputerUseApps,
+  notifyComputerUseAppsChanged,
+} from "./computer-use-apps.tsx";
 import { CosActions } from "./cos-actions.tsx";
 import { CosWorktree } from "./cos-worktree.tsx";
 import { EnvironmentPopover } from "./environment-popover.tsx";
@@ -350,10 +357,13 @@ const AnswerDisclosureButton = ({
   open,
   answerId,
   summary,
+  unread,
   onToggle,
 }: {
   open: boolean;
   answerId: string;
+  /** 未読のまま、予約の自動送信で折りたたまれた回答か。 */
+  unread: boolean;
   summary: string | undefined;
   onToggle: () => void;
 }) => {
@@ -423,6 +433,7 @@ const AnswerDisclosureButton = ({
           ) : (
             "回答を開く"
           )}
+          {!open && unread && <SidebarActivityDot />}
         </Button>
       }
     >
@@ -813,14 +824,17 @@ const MessageView = ({
           <div key={i} data-answer-text>
             <Markdown
               files={{ api, chatId }}
-              text={linkTaskMentions(
-                linkCitations(
-                  part.text,
-                  citations,
-                  wikiLinks === undefined ? undefined : knownWikiPages,
-                ),
-                taskLinks?.known ?? NO_TASKS,
-              )}
+              text={part.text}
+              transform={(text) =>
+                linkTaskMentions(
+                  linkCitations(
+                    text,
+                    citations,
+                    wikiLinks === undefined ? undefined : knownWikiPages,
+                  ),
+                  taskLinks?.known ?? NO_TASKS,
+                )
+              }
               {...(citations.sources.length === 0
                 ? {}
                 : { citations: citations.sources })}
@@ -829,6 +843,11 @@ const MessageView = ({
               {...(wikiLinks === undefined ? {} : { wikiLinks })}
               taskLinks={taskLinks}
               {...(termMatcher === undefined ? {} : { termMatcher })}
+              codexDirectives={
+                isCodexAnswer(message)
+                  ? { streaming: streaming && part.state === "streaming" }
+                  : undefined
+              }
             />
           </div>
         );
@@ -2174,8 +2193,20 @@ export const ChatView = ({
     : turns.findLast((turn) =>
         turn.answers.some((m) => m.role === "assistant"),
       );
-  const { isOpen, setOpen, setMany } = useAnswerDisclosure(
-    latestTurn?.question?.id,
+  const {
+    isOpen,
+    setOpen: setDisclosureOpen,
+    setMany,
+  } = useAnswerDisclosure(latestTurn?.question?.id);
+  const { isUnread: isUnreadAnswer, markRead: markAnswerRead } =
+    useUnreadAnswers(api, chat.id, messages);
+  /** 回答を開閉する。利用者が開いた（開いていたものを閉じた）回答は既読にする。 */
+  const setOpen = useCallback(
+    (id: string, open: boolean) => {
+      setDisclosureOpen(id, open);
+      markAnswerRead(id);
+    },
+    [setDisclosureOpen, markAnswerRead],
   );
 
   /** サーバが予約を送ったら、保存された会話を読み直して生成の続きを受け取る。 */
@@ -2722,6 +2753,9 @@ export const ChatView = ({
     openCount: toggleableIds.filter(isOpen).length,
     setAll: (open) => {
       keepPosition();
+      for (const id of toggleableIds) {
+        if (isOpen(id) !== open) markAnswerRead(id);
+      }
       setMany(toggleableIds, open);
     },
   };
@@ -3260,6 +3294,8 @@ export const ChatView = ({
 
   const respond = async (approvalId: string, response: ApprovalResponse) => {
     await api.approvals.respond({ chatId: chat.id, approvalId, ...response });
+    if ("grantApp" in response && response.grantApp === true)
+      notifyComputerUseAppsChanged(chat.id);
     onActivity?.();
   };
 
@@ -4598,6 +4634,7 @@ export const ChatView = ({
                           open={open}
                           answerId={answerId}
                           summary={summary}
+                          unread={isUnreadAnswer(question)}
                           onToggle={() => setOpen(question.id, !open)}
                         />
                       )}
@@ -4682,8 +4719,8 @@ export const ChatView = ({
                         <ApprovalCard
                           key={data.approvalId}
                           approval={data}
-                          onForm={(answers) =>
-                            respond(data.approvalId, { answers })
+                          onForm={(answers, grantApp) =>
+                            respond(data.approvalId, { answers, grantApp })
                           }
                           onRespond={(behavior, reason, grantDirectories) =>
                             respond(data.approvalId, {
@@ -5294,6 +5331,12 @@ export const ChatView = ({
               )}
             </div>
             <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+              <ComputerUseApps
+                key={`computer-use-${chat.id}`}
+                api={api}
+                chatId={chat.id}
+                activity={`${messages.length}:${status}`}
+              />
               {showRateLimit && !gemini && (
                 <RateLimitBadge
                   api={api}

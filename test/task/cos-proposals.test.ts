@@ -443,6 +443,7 @@ test("版を持たない以前の提案と自動委任の登録も、これま�
       worktree: false,
       creating: false,
       reason: null,
+      prerequisite: null,
       pausedChatId: null,
     },
   ]);

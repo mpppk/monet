@@ -48,6 +48,46 @@ describe("ApprovalCard", () => {
   });
 });
 
+describe("Computer Use のアプリへのアクセス", () => {
+  const app = { id: "com.apple.calculator", name: "Calculator", risk: "low" };
+  const request = (input: Record<string, unknown>): ApprovalData => ({
+    ...approval,
+    toolName: "CodexMcpElicitation",
+    input: { server: "cua_repl", message: "確認", fields: [], ...input },
+  });
+  const render = (data: ApprovalData) =>
+    renderToString(
+      <ApprovalCard approval={data} onRespond={noop} onForm={noop} />,
+    );
+
+  test("識別できたアプリには 3 択と bundle ID を出す", () => {
+    const html = render(request({ app }));
+    for (const text of [
+      "拒否",
+      "今回のみ許可",
+      "この会話では許可",
+      "com.apple.calculator",
+    ])
+      expect(html).toContain(text);
+    expect(html).not.toContain("危険度が高い");
+    expect(render(request({ app: { ...app, risk: "high" } }))).toContain(
+      "危険度が高い",
+    );
+  });
+
+  test("識別できない確認には、会話の間の許可を出さない", () => {
+    expect(render(request({}))).not.toContain("この会話では許可");
+  });
+
+  test("許可した範囲を結果に残す", () => {
+    const allowed = { ...request({ app }), status: "allowed" as const };
+    expect(render(allowed)).toContain("今回のみ許可しました");
+    expect(
+      render({ ...allowed, grantedApp: { ...app, risk: "low" } }),
+    ).toContain("この会話では許可しました");
+  });
+});
+
 describe("notify", () => {
   test("承認待ちの件数をタイトルに出す", () => {
     expect(titleFor(0)).toBe("monet");

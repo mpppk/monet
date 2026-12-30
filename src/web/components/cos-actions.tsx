@@ -1,5 +1,14 @@
 import { ORPCError } from "@orpc/client";
-import { ChevronRight, Sparkles, TriangleAlert, X } from "lucide-react";
+import {
+  ChevronRight,
+  CircleStop,
+  Clock,
+  Ellipsis,
+  Play,
+  Sparkles,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { notifyChatUpdated } from "../lib/chat-updates.ts";
@@ -10,6 +19,7 @@ import { cn } from "../lib/utils.ts";
 import { RunningIcon } from "./chat-status-badge.tsx";
 import { useColumnDocument } from "./column-window.tsx";
 import { CosPausedQueue } from "./cos-paused-queue.tsx";
+import { CosPrerequisiteReason } from "./cos-prerequisite-reason.tsx";
 import {
   ProposalChanges,
   WithdrawnProposals,
@@ -18,6 +28,7 @@ import { CosStartButton } from "./cos-start-button.tsx";
 import { OpenSideChatButton } from "./open-side-chat-button.tsx";
 import type { QueueItem } from "./queue-panel.tsx";
 import { Button } from "./ui/button.tsx";
+import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 import { HelpTooltip } from "./ui/help-tooltip.tsx";
 import { WorkerLink } from "./worker-link.tsx";
 
@@ -392,6 +403,93 @@ export function CosActions({
       )
     );
   };
+  /** 登録済みの提案が、まだ始まっていない理由。 */
+  const waitingReason = (row: Rows[number]) => {
+    const item = waiting(row.id);
+    const label = startedByCos(row) ? "開始待ち" : "自動委任";
+    if (item?.prerequisite && !item.creating)
+      return (
+        <CosPrerequisiteReason
+          // 待つタスクが変わったら、開いた一覧を閉じる
+          key={item.prerequisite.taskId}
+          label={label}
+          prerequisite={item.prerequisite}
+          onOpenSide={onOpenSide}
+        />
+      );
+    return (
+      <span>
+        {label} ·{" "}
+        {item?.creating
+          ? "worktree を作成中"
+          : (item?.reason ??
+            (startedByCos(row) ? "まもなく始まります" : "開始待ち"))}
+      </span>
+    );
+  };
+  /** 条件がそろったら始まるように登録する。登録するだけで、始めるのはサーバ。 */
+  const register = (row: Rows[number]) =>
+    void configure(
+      {
+        kind: "add",
+        requestId: row.id,
+        after: prerequisite(row) || null,
+        revision: row.revision,
+        worktree: usesWorktree(row),
+      },
+      [row],
+    );
+  const startButton = (row: Rows[number]) => {
+    const registered = !!waiting(row.id);
+    // 失敗した提案は登録できないので、再試行だけを出す
+    const canRegister = !!auto && !registered && !row.error;
+    const missing = !!prerequisite(row) && !choice(prerequisite(row));
+    const afterPrerequisite = canRegister && !missing && !!unmet(row);
+    return (
+      <CosStartButton
+        disabled={running || registered}
+        startedBy={startedByCos(row)?.quote}
+        describedBy={
+          !registered && unmet(row) ? `cos-prerequisite-${row.id}` : undefined
+        }
+        onClick={() => (afterPrerequisite ? register(row) : void act([row]))}
+        menu={
+          canRegister
+            ? {
+                label: `「${row.proposal.title}」の開始方法`,
+                // 開いている間に前提の状態が変わっても、登録が即時開始に入れ替わらないよう先頭に固定する
+                items: [
+                  {
+                    label: "条件がそろったら開始",
+                    icon: <Clock aria-hidden />,
+                    disabled: running || missing,
+                    ...(missing
+                      ? {
+                          title:
+                            "前提タスクが見つかりません。選び直してください",
+                        }
+                      : {}),
+                    onSelect: () => register(row),
+                  },
+                  ...(afterPrerequisite
+                    ? [
+                        {
+                          label: "完了を待たずに今すぐ開始",
+                          icon: <Play aria-hidden />,
+                          disabled: running,
+                          onSelect: () => void act([row]),
+                        },
+                      ]
+                    : []),
+                ],
+              }
+            : undefined
+        }
+      >
+        {row.error ? "再試行" : afterPrerequisite ? "完了後に開始" : "開始"}
+      </CosStartButton>
+    );
+  };
   const card = (row: Rows[number]) => (
     <div
       key={row.id}
@@ -436,20 +534,7 @@ export function CosActions({
           <span className="block text-xs text-destructive">{row.error}</span>
         )}
       </div>
-      {!row.chatId && (
-        <CosStartButton
-          disabled={running || !!waiting(row.id)}
-          startedBy={startedByCos(row)?.quote}
-          describedBy={
-            !waiting(row.id) && unmet(row)
-              ? `cos-prerequisite-${row.id}`
-              : undefined
-          }
-          onClick={() => void act([row])}
-        >
-          {row.error ? "再試行" : "開始"}
-        </CosStartButton>
-      )}
+      {!row.chatId && startButton(row)}
       {row.chatId && onOpenSide && (
         <OpenSideChatButton
           label={`${row.proposal.title}をサイドチャットで開く`}
@@ -480,13 +565,7 @@ export function CosActions({
         <div className="flex w-full flex-wrap items-center gap-2 text-xs">
           {waiting(row.id) ? (
             <>
-              <span>
-                {startedByCos(row) ? "開始待ち" : "自動委任"} ·{" "}
-                {waiting(row.id)?.creating
-                  ? "worktree を作成中"
-                  : (waiting(row.id)?.reason ??
-                    (startedByCos(row) ? "まもなく始まります" : "開始待ち"))}
-              </span>
+              {waitingReason(row)}
               {!row.proposal.chat_id && (
                 <span className="text-muted-foreground">
                   {row.proposal.workspace
@@ -538,30 +617,6 @@ export function CosActions({
                       ))}
                   </select>
                 </label>
-              )}
-              {!row.error && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={
-                    running ||
-                    (!!prerequisite(row) && !choice(prerequisite(row)))
-                  }
-                  onClick={() =>
-                    void configure(
-                      {
-                        kind: "add",
-                        requestId: row.id,
-                        after: prerequisite(row) || null,
-                        revision: row.revision,
-                        worktree: usesWorktree(row),
-                      },
-                      [row],
-                    )
-                  }
-                >
-                  この提案を自動委任
-                </Button>
               )}
               {unmet(row) && (
                 <span
@@ -645,42 +700,59 @@ export function CosActions({
           <div className="flex items-center gap-2 font-medium">
             <Sparkles className="size-4" aria-hidden />
             推奨アクション
-            {pending.length > 1 && (
-              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                {ready.length < pending.length && (
-                  <span className="font-normal text-muted-foreground text-xs">
-                    前提が未完了の{pending.length - ready.length}件は含みません
-                  </span>
-                )}
-                <Button
-                  size="sm"
-                  disabled={running || !ready.length}
-                  onClick={() => void act(ready)}
-                >
-                  まとめて開始（{ready.length}件）
-                </Button>
-              </div>
+            {auto && proposals.length > 0 && (
+              <HelpTooltip label="推奨アクション">
+                「開始」はすぐに始めます。「条件がそろったら開始」と「完了後に開始」は自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。
+              </HelpTooltip>
             )}
+            {/* 狭い幅で折り返しても、メニューは右上に残す */}
+            <div className="ml-auto flex items-center gap-2">
+              {pending.length > 1 && (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {ready.length < pending.length && (
+                    <span className="font-normal text-muted-foreground text-xs">
+                      前提が未完了の{pending.length - ready.length}
+                      件は含みません
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    disabled={running || !ready.length}
+                    onClick={() => void act(ready)}
+                  >
+                    まとめて開始（{ready.length}件）
+                  </Button>
+                </div>
+              )}
+              {auto && proposals.length > 0 && (
+                <DropdownMenu
+                  label="推奨アクション全体の操作"
+                  icon={<Ellipsis aria-hidden />}
+                  triggerClassName="size-7"
+                  items={[
+                    {
+                      label: "自動委任を全停止",
+                      icon: <CircleStop aria-hidden />,
+                      disabled: running || !auto.waiting.length,
+                      ...(auto.waiting.length
+                        ? running
+                          ? { title: "ほかの操作が終わるまでお待ちください" }
+                          : {}
+                        : { title: "自動で開始する予定の提案はありません" }),
+                      onSelect: () => void configure({ kind: "stop" }),
+                    },
+                  ]}
+                />
+              )}
+            </div>
           </div>
           {auto && proposals.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {auto.waiting.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={running}
-                  onClick={() => void configure({ kind: "stop" })}
-                >
-                  自動委任を全停止
-                </Button>
-              )}
-              <span className="text-muted-foreground">
-                {cosWaiting
-                  ? "選んだ提案と、CoS が開始を登録した提案を自動で開始します。"
-                  : "選んだ提案のみ自動で開始します。"}
-                停止しても開始済みの作業は続きます。
-              </span>
-            </div>
+            <p className="text-muted-foreground text-xs">
+              {cosWaiting
+                ? "選んだ提案と、CoS が開始を登録した提案を自動で開始します。"
+                : "選んだ提案のみ自動で開始します。"}
+              停止しても開始済みの作業は続きます。
+            </p>
           )}
           {proposals.map(card)}
           <WithdrawnProposals

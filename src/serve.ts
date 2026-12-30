@@ -174,6 +174,7 @@ import {
   createEnvironmentContext,
   createEnvironmentResolver,
 } from "./task/project-instructions.ts";
+import { createQueueResumer, type QueueResumer } from "./task/queue-resume.ts";
 import { resolveRecommendationModel } from "./task/recommendation-model.ts";
 import {
   createCodexRecommendationTools,
@@ -485,6 +486,7 @@ export const serve = async (
         Parameters<typeof createApprovalBroker>[0]
       > = {
         grantedDirectories,
+        grantedApps: new Map(),
         onPendingChange: (chatId, count) => {
           chats.setStatus(chatId, count > 0 ? "awaiting_approval" : "running");
           presence.onApprovalCount(chatId, count);
@@ -733,9 +735,14 @@ export const serve = async (
         onRequested: (taskId) => startAutoStart?.(taskId),
       });
       let submitThread: ReturnType<typeof createThreadSubmit>;
+      let resumeQueues: QueueResumer;
       const taskTools = createTaskToolServers({
         cosDb: db,
-        threads: { chats, submit: (request) => submitThread(request) },
+        threads: {
+          chats,
+          submit: (request) => submitThread(request),
+          resumeQueues: (request) => resumeQueues(request),
+        },
         routines: routineRepository,
         tasks,
         environments,
@@ -1274,13 +1281,15 @@ export const serve = async (
         onTaskUpdated: taskCreation.mark,
         onUnlabeledLink: (link) => void labelLink(link),
       });
+      const hold = createCosMessageHold(db);
       queueDispatcher = createQueueDispatcher({
-        hold: createCosMessageHold(db),
+        hold,
         queue,
         registry,
         chatService,
       });
       const dispatcher = queueDispatcher;
+      resumeQueues = createQueueResumer({ db, queue, dispatcher, hold });
       submitThread = createThreadSubmit({
         chats,
         tasks,
@@ -1448,7 +1457,7 @@ export const serve = async (
           // 同時生成の上限で待っている作業を拾う（#503）
           setInterval(() => {
             try {
-              pollThreadRequests(db, submitThread);
+              pollThreadRequests(db, submitThread, resumeQueues);
             } catch (error) {
               console.warn("スレッド実行依頼を処理できませんでした", error);
             }

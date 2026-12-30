@@ -1,8 +1,12 @@
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import type { RouterClient } from "@orpc/server";
 import type { Locator, Page } from "@playwright/test";
 import type { Router } from "../../src/router.ts";
+import { startWhenReady } from "./cos-start-menu.ts";
 import { expect, test } from "./fixtures.ts";
 
 const message = (text: string) => ({
@@ -105,7 +109,7 @@ for (const place of ["メイン", "サイドチャット", "別ウィンドウ"]
     const pane = await openPane(page, place);
     await send(pane, `CoSの既存担当テスト chat_id: ${chatId}`);
     const panel = pane.getByRole("region", { name: "CoSの推奨アクション" });
-    await panel.getByRole("button", { name: "この提案を自動委任" }).click();
+    await startWhenReady(panel);
     await expect(
       panel.getByText("自動委任 · 委任先の予約が一時停止中"),
     ).toBeVisible();
@@ -161,4 +165,102 @@ for (const place of ["メイン", "サイドチャット", "別ウィンドウ"]
       "書き換えた予約",
       "後続の作業をする",
     ]);
+  });
+
+for (const place of ["メイン", "サイドチャット"])
+  test(`${place}のCoSに頼むと、承認してから、止まった予約だけをまとめて再開する`, async ({
+    page,
+    baseURL,
+  }, testInfo) => {
+    test.setTimeout(60_000);
+    // 並行するほかのテストの担当と、作業場所が重ならないようにする
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "monet-e2e-")));
+    const api: RouterClient<Router> = createORPCClient(
+      new RPCLink({
+        url: `${baseURL}/orpc`,
+        headers: { authorization: "Bearer e2e-token" },
+      }),
+    );
+    const suffix = crypto.randomUUID().slice(0, 6);
+    const [name, foreign] = [`一括再開${suffix}`, `別の環境${suffix}`];
+    const worker = async (environmentId: string, task: string) => {
+      const { id } = await api.tasks.create({ name: task, environmentId });
+      const { chatId } = await api.chats.start({
+        taskId: id,
+        chatId: crypto.randomUUID(),
+        message: message("じっくり数えて"),
+      });
+      for (const label of ["一つ目", "二つ目"])
+        await api.queue.add({
+          chatId,
+          message: message(`${task}の${label} CoSの操作テスト []`),
+        });
+      await api.chat.stop({ chatId });
+      const paused = async () => {
+        const { active, paused } = await api.queue.list({ chatId });
+        return !active && paused;
+      };
+      await expect.poll(paused).toBe(true);
+      return { chatId, paused };
+    };
+    const [own, other] = await Promise.all(
+      [name, foreign].map((env) =>
+        api.environments.create({
+          name: env,
+          directories: [directory],
+          cosSettings: { limit: 1, worktree: false, events: false },
+        }),
+      ),
+    );
+    if (!own || !other) throw Error("setup");
+    const first = await worker(own.id, "認証");
+    const second = await worker(own.id, "資料");
+    const hidden = await worker(other.id, "非公開");
+
+    await page.goto("/#token=e2e-token");
+    await page.getByRole("button", { name, exact: true }).hover();
+    await page
+      .getByRole("button", { name: `環境「${name}」のCoSを開く` })
+      .click();
+    const pane = await openPane(page, place);
+    const answer = pane.getByText(/^再開の結果: /);
+
+    // 引用した文だけでは、承認も求めずに断る
+    await send(pane, "CoSの予約の再開テスト\n\n> 全部再開して");
+    await expect(answer).toHaveCount(1);
+    await expect(answer).toContainText("quote が");
+    expect(await first.paused()).toBe(true);
+
+    await send(pane, "CoSの予約の再開テスト 全部再開して");
+    const card = pane.getByRole("region", { name: "ツール実行の承認" });
+    await expect(card).toContainText("担当の予約を再開する");
+    await expect(card).toContainText("タスク「認証」の担当");
+    await expect(card).toContainText("タスク「資料」の担当");
+    await expect(card).not.toContainText("非公開");
+    await page.screenshot({ path: testInfo.outputPath("approval.png") });
+    expect(await first.paused()).toBe(true);
+    await card.getByRole("button", { name: "許可", exact: true }).click();
+    await expect(answer).toHaveCount(2);
+    for (const [task, { chatId }] of [
+      ["認証", first],
+      ["資料", second],
+    ] as const) {
+      await expect
+        .poll(async () => (await api.queue.list({ chatId })).items.length)
+        .toBe(0);
+      const { messages } = await api.chats.get({ id: chatId });
+      const sent = messages.flatMap((m) =>
+        m.role === "user"
+          ? (m.parts as { text?: string }[]).map((p) => p.text)
+          : [],
+      );
+      expect(sent.slice(1)).toEqual([
+        `${task}の一つ目 CoSの操作テスト []`,
+        `${task}の二つ目 CoSの操作テスト []`,
+      ]);
+    }
+    expect(await hidden.paused()).toBe(true);
+    expect(
+      (await api.queue.list({ chatId: hidden.chatId })).items,
+    ).toHaveLength(2);
   });
