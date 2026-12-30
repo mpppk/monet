@@ -287,7 +287,7 @@ const describeTask = (
         else summary.push("進捗メモの変更");
         if (later)
           summary.push(
-            "進捗メモはそのあとさらに変わった（今の全文は cos_tasks）",
+            "進捗メモはそのあとさらに変わった（今の全文は cos_tasks に task_id を指定して読む）",
           );
       } else
         summary.push(
