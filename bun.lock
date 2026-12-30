@@ -9,7 +9,7 @@
         "@ai-sdk/provider-utils": "^5.0.99",
         "@ai-sdk/react": "^4.0.217",
         "@anthropic-ai/claude-agent-sdk": "^0.3.358",
-        "@microsoft/copilot-sdk": "2.0.4",
+        "@microsoft/copilot-sdk": "2.0.16",
         "@milkdown/kit": "^7.25.0",
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@modelcontextprotocol/server": "^2.4.0",
@@ -258,23 +258,23 @@
 
     "@mermaid-js/parser": ["@mermaid-js/parser@1.2.1", "", { "dependencies": { "@chevrotain/types": "~11.1.2" } }, "sha512-n12NohV3mrUyUL2o93IgG/ifeW9FTyeJn3zDxkhwa8MJ9Fxg3HQMlA3RiGmD/3UnJvheztkjjQAjA2T4LmUcpw=="],
 
-    "@microsoft/copilot-sdk": ["@microsoft/copilot-sdk@2.0.4", "", { "dependencies": { "koffi": "3.3.8", "lossless-json": "4.3.3", "vscode-jsonrpc": "10.0.0", "zod": "4.6.7" }, "optionalDependencies": { "@microsoft/copilot-sdk-darwin-arm64": "2.0.4", "@microsoft/copilot-sdk-darwin-x64": "2.0.4", "@microsoft/copilot-sdk-linux-arm64": "2.0.4", "@microsoft/copilot-sdk-linux-x64": "2.0.4", "@microsoft/copilot-sdk-linuxmusl-arm64": "2.0.4", "@microsoft/copilot-sdk-linuxmusl-x64": "2.0.4", "@microsoft/copilot-sdk-win32-arm64": "2.0.4", "@microsoft/copilot-sdk-win32-x64": "2.0.4" } }, "sha512-eDnL2Dxutjsvno13t8i89ShZu3M/hCuyCpzE5j09vJp1rwSkcusMdLUuJhKOyVgJXZwDqoFKrwMmKLtbuUtsxg=="],
+    "@microsoft/copilot-sdk": ["@microsoft/copilot-sdk@2.0.16", "", { "dependencies": { "koffi": "3.3.8", "lossless-json": "4.3.3", "vscode-jsonrpc": "10.0.0", "zod": "4.6.7" }, "optionalDependencies": { "@microsoft/copilot-sdk-darwin-arm64": "2.0.16", "@microsoft/copilot-sdk-darwin-x64": "2.0.16", "@microsoft/copilot-sdk-linux-arm64": "2.0.16", "@microsoft/copilot-sdk-linux-x64": "2.0.16", "@microsoft/copilot-sdk-linuxmusl-arm64": "2.0.16", "@microsoft/copilot-sdk-linuxmusl-x64": "2.0.16", "@microsoft/copilot-sdk-win32-arm64": "2.0.16", "@microsoft/copilot-sdk-win32-x64": "2.0.16" } }, "sha512-VykrSWFI4f9QJ+u8zR5MD5s4KRxMSz9VQvV9Hs6kBZu1GP+wFXbWEOC5h3qgp8pK6NGFlPHMGUYzeA7oTonxeQ=="],
 
-    "@microsoft/copilot-sdk-darwin-arm64": ["@microsoft/copilot-sdk-darwin-arm64@2.0.4", "", { "os": "darwin", "cpu": "arm64" }, "sha512-8JL/Tb9MI0p6hCr0EhQNQ/MTKeESVMOslnFwD3x7wDJ0GqrvZ+Yj2Yx5T1afkaqN8BrNibhZPteYxq2xX22sAA=="],
+    "@microsoft/copilot-sdk-darwin-arm64": ["@microsoft/copilot-sdk-darwin-arm64@2.0.16", "", { "os": "darwin", "cpu": "arm64" }, "sha512-u4HI+WyZCZh80S/hYpiTzsBZ0yzkjFEz2vhLcCJIYHVZDcJ8QkMmEFlCFnBT5byGc0VctrPBr9wzc3pGBpv4nQ=="],
 
-    "@microsoft/copilot-sdk-darwin-x64": ["@microsoft/copilot-sdk-darwin-x64@2.0.4", "", { "os": "darwin", "cpu": "x64" }, "sha512-08qHEc6kkHepyjmZalU8Zdo8FQ5QE2dPLTIk6kroEpWSdySlcpQmgw1s/69lqyExQ/lr1pl5hdmj2kvio5gtxg=="],
+    "@microsoft/copilot-sdk-darwin-x64": ["@microsoft/copilot-sdk-darwin-x64@2.0.16", "", { "os": "darwin", "cpu": "x64" }, "sha512-yStb+HwFXHv8p9zAQVKC0wd4syI/7MeKbwxqYUeDffP1wTIN95Q7STb7nJoD3YMsqwPKH+tvEpSIr1H2PrDssQ=="],
 
-    "@microsoft/copilot-sdk-linux-arm64": ["@microsoft/copilot-sdk-linux-arm64@2.0.4", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-ZpI/UudVEVHqzogozcL4/NjcR+Ow9G/H/j32hnIzVd6oRqMHcvM3uKbBEcE0KgsR7Ds30WRSyQXOz/V3A4rs5g=="],
+    "@microsoft/copilot-sdk-linux-arm64": ["@microsoft/copilot-sdk-linux-arm64@2.0.16", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-PziGp6fVYlRs9Ab76Ct8zP41QsIdu6IQK+0CVMKEahCSVMG5zwnGgDIFv5RkvzTiWfkk2w3UjGQ6OZBZ9lufgw=="],
 
-    "@microsoft/copilot-sdk-linux-x64": ["@microsoft/copilot-sdk-linux-x64@2.0.4", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-/7ZiNXdaYa5NU+KNZdUp7rcwbY3P0tPFJv3U5iJVTln7u7DmphlOddr03a3PnJu34Gg3xTp9cMeP41D9YdUFxw=="],
+    "@microsoft/copilot-sdk-linux-x64": ["@microsoft/copilot-sdk-linux-x64@2.0.16", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-GOMrPzcwbcKgehRsRuCJXEU1YnMLvYC2RWq9ZYOFnXg2kur0cAkv2uH8a6jRvnOy9Ot3qXiima+gkloNUDARXw=="],
 
-    "@microsoft/copilot-sdk-linuxmusl-arm64": ["@microsoft/copilot-sdk-linuxmusl-arm64@2.0.4", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-mAloh2pCZ2Q2wXVe0oPwSi8o8JAlhu4dkpvt7y+Xh+pvQv6ssOgI47J/DaUuMeN9rnj92NN0AlYZ5/8ZXCXwfQ=="],
+    "@microsoft/copilot-sdk-linuxmusl-arm64": ["@microsoft/copilot-sdk-linuxmusl-arm64@2.0.16", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-07KjdJHM4VDEQrVIz5IkYaMdVT2N2UUe/xNv8kRaIGKRDxFNDcVlhSL8uXbiCNhJSCgmQ1HRaxKe00N3ZHql7w=="],
 
-    "@microsoft/copilot-sdk-linuxmusl-x64": ["@microsoft/copilot-sdk-linuxmusl-x64@2.0.4", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-ARoVsgPaDCc3rDHl1T1c5mrPh9oDo9k0hN3stKP5cayqTRt+0IytTbZT3q9KRfAKwjbu6McHZAEmlIZPMi33+g=="],
+    "@microsoft/copilot-sdk-linuxmusl-x64": ["@microsoft/copilot-sdk-linuxmusl-x64@2.0.16", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-6eEo/cs9Rlgj3mam9BMoC8QfjPaezFAnRdJCz7J6+Y6hthzhxJ8uGCuIPDLMjrAw4PPFSNaTGwFJ0IG3Yeq6+g=="],
 
-    "@microsoft/copilot-sdk-win32-arm64": ["@microsoft/copilot-sdk-win32-arm64@2.0.4", "", { "os": "win32", "cpu": "arm64" }, "sha512-LLUH295Dei06NKgEgdeBaT0HRj4jzRO8NgRubINAypGbNrcIAHpCV9OwLBlBDwD7QnEAzBo/RGGQdC9mOO4CUA=="],
+    "@microsoft/copilot-sdk-win32-arm64": ["@microsoft/copilot-sdk-win32-arm64@2.0.16", "", { "os": "win32", "cpu": "arm64" }, "sha512-eS8Zv77URHDB0FncokuCX55U6VKfYxI+QtSS6GDN4Gn53vk43wwGMKlsbaFRRNv3jr7porKR6wM5K8kaHoEiXg=="],
 
-    "@microsoft/copilot-sdk-win32-x64": ["@microsoft/copilot-sdk-win32-x64@2.0.4", "", { "os": "win32", "cpu": "x64" }, "sha512-DWAMVGvWznWgEZDyVt3bn/qAnJb/a9W/GCKe6RZgn81+qOGp6OtjJfM2sUOETs7yfEJ53ab/Q+q795mHW3t0Rw=="],
+    "@microsoft/copilot-sdk-win32-x64": ["@microsoft/copilot-sdk-win32-x64@2.0.16", "", { "os": "win32", "cpu": "x64" }, "sha512-ulFSaRYoaG9iyr80msxvPCkKej4k70KT1eIhuwKYMxiX9RDHI4RaK/M4Wb+JGJVAXOiSZItGe01/+1qYnMevsw=="],
 
     "@milkdown/components": ["@milkdown/components@7.25.0", "", { "dependencies": { "@floating-ui/dom": "^1.5.1", "@milkdown/core": "7.25.0", "@milkdown/ctx": "7.25.0", "@milkdown/exception": "7.25.0", "@milkdown/plugin-diff": "7.25.0", "@milkdown/plugin-tooltip": "7.25.0", "@milkdown/preset-commonmark": "7.25.0", "@milkdown/preset-gfm": "7.25.0", "@milkdown/prose": "7.25.0", "@milkdown/transformer": "7.25.0", "@milkdown/utils": "7.25.0", "@types/lodash-es": "^4.17.12", "clsx": "^2.0.0", "dompurify": "^3.2.5", "lodash-es": "^4.17.21", "nanoid": "^6.0.0", "unist-util-visit": "^5.0.0", "vue": "^3.5.20" }, "peerDependencies": { "@codemirror/language": "^6", "@codemirror/state": "^6", "@codemirror/view": "^6" } }, "sha512-YKPXdIXb13sDhUFIahNFrnTUxmL43u4wfurlNCoPY0Z4AuH50O+/eYJ7DyAfugv/vra7Gs+KDW/JKrBh3fAw9w=="],
 
