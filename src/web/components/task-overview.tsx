@@ -33,6 +33,7 @@ import {
 import { type EditSession, EditSessionContext } from "../lib/edit-session.ts";
 import type { ChatGroup, ThreadSendTarget } from "../lib/groups.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { pathForTask } from "../lib/route.ts";
 import { useSideQuoteNavigation } from "../lib/side-quote-navigation.ts";
 import { formatDateTime } from "../lib/task-status.ts";
 import { unreadBranchOf } from "../lib/unread.ts";
@@ -40,6 +41,7 @@ import {
   type SetSideChatMarks,
   useSideChatMarks,
 } from "../lib/use-report-side-chats.ts";
+import { useScrollPosition } from "../lib/use-scroll-position.ts";
 import {
   openedWikiChatId,
   wikiChatIdentity,
@@ -353,9 +355,15 @@ export const TaskOverview = ({
     ...otherThreads.slice(0, Math.max(0, 5 - unreadThreads.length)),
   ];
 
+  const viewport = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useScrollPosition({ memoryKey: pathForTask(task.id), viewport, content });
   const overview = (
-    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
+    <div ref={viewport} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div
+        ref={content}
+        className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6"
+      >
         {task.archivedAt !== null && (
           <ArchivedNotice archivedAt={task.archivedAt} onRestore={onRestore} />
         )}

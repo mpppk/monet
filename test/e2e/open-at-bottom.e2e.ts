@@ -512,7 +512,8 @@ test("ノートについての会話も一番下で開き、ノートから戻�
   await settle(page);
   expect((await position(main(page))).top).toBeCloseTo(before.top, 0);
 
-  // ノートの表示中に読み直すと、会話は隠れたまま作られる。初めて見えたときに一番下を表示する
+  // ノートの表示中に読み直すと、会話は隠れたまま作られる。初めて見えたときに位置を合わせる。
+  // 戻ったときは離れたときの位置、新しく開いたときは一番下を表示する
   await openNote();
   await page.reload();
   await heading.waitFor();
@@ -522,6 +523,19 @@ test("ノートについての会話も一番下で開き、ノートから戻�
   await expect(main(page)).toBeHidden();
   await settle(page);
   await page.goBack();
+  await expect(main(page)).toBeVisible();
+  await expect
+    .poll(async () => (await position(main(page))).top)
+    .toBeCloseTo(before.top, 0);
+
+  await openNote();
+  await page.reload();
+  await heading.waitFor();
+  await expect(
+    page.locator('[aria-label="メインのチャット"] [data-message-id]').last(),
+  ).toBeAttached();
+  await expect(main(page)).toBeHidden();
+  await page.getByRole("button", { name: "回答に戻る" }).click();
   await expect(main(page)).toBeVisible();
   await expectBottom(main(page));
   await expectFollowing(page, main(page));

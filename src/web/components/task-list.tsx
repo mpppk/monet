@@ -1,8 +1,9 @@
 import { AlertCircle, Archive, ArchiveRestore, Loader2 } from "lucide-react";
-import { useContext, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import type { TaskStatus } from "../../db/schema.ts";
 import type { EnvironmentDto, TaskDto } from "../../router.ts";
 import { TASK_PRIORITY_LABELS } from "../../task/priority.ts";
+import { ARCHIVED_TASK_LIST_PATH, TASK_LIST_PATH } from "../lib/route.ts";
 import { TagsContext } from "../lib/tags.ts";
 import {
   formatDateTime,
@@ -11,6 +12,7 @@ import {
   TASK_STATUS_ORDER,
 } from "../lib/task-status.ts";
 import { NO_TAG } from "../lib/thread-filter.ts";
+import { useScrollPosition } from "../lib/use-scroll-position.ts";
 import { cn } from "../lib/utils.ts";
 import { TagChips } from "./tags.tsx";
 import { ChecklistProgressBadge } from "./task-checklist.tsx";
@@ -120,9 +122,15 @@ export const TaskList = ({
       });
   };
 
+  const viewport = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useScrollPosition({ memoryKey: TASK_LIST_PATH, viewport, content });
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6">
+    <div ref={viewport} className="flex-1 overflow-y-auto">
+      <div
+        ref={content}
+        className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6"
+      >
         <TaskListHeader
           view="active"
           archivedCount={
@@ -366,9 +374,15 @@ export const ArchivedTaskList = ({
       .finally(() => setRestoring(undefined));
   };
 
+  const viewport = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useScrollPosition({ memoryKey: ARCHIVED_TASK_LIST_PATH, viewport, content });
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6">
+    <div ref={viewport} className="flex-1 overflow-y-auto">
+      <div
+        ref={content}
+        className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6"
+      >
         <TaskListHeader
           view="archived"
           archivedCount={archived.length}

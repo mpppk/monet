@@ -31,12 +31,14 @@ import {
 import type { ChatGroup } from "../lib/groups.ts";
 import type { NoteGraphColumn } from "../lib/note-path-graph.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { pathForWiki } from "../lib/route.ts";
 import { MIN_SIDE_PANEL_WIDTH } from "../lib/side-panel-width.ts";
 import { useSideQuoteNavigation } from "../lib/side-quote-navigation.ts";
 import {
   type SetSideChatMarks,
   useSideChatMarks,
 } from "../lib/use-report-side-chats.ts";
+import { useScrollPosition } from "../lib/use-scroll-position.ts";
 import { cn } from "../lib/utils.ts";
 import {
   openedWikiChatId,
@@ -688,6 +690,17 @@ export const WikiView = ({
       ? fallback
       : undefined;
   const page = wikiPage ?? taskNote?.page;
+  const viewport = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  // 編集画面は閲覧と高さが違い、戻ると閲覧で開くので覚えない
+  useScrollPosition({
+    memoryKey:
+      mode === "view"
+        ? pathForWiki(taskId, pageId, environmentWiki)
+        : undefined,
+    viewport,
+    content,
+  });
   useEffect(() => {
     if (
       chatRequest === undefined &&
@@ -1442,36 +1455,44 @@ export const WikiView = ({
           >
             {/* 閲覧と編集で同じ最大幅の内側にスクロールバーの幅を確保する。 */}
             <div
+              ref={viewport}
               className={`mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 ${mode === "view" ? "h-full overflow-y-auto [scrollbar-gutter:stable]" : mode === "edit" ? "h-full" : ""}`}
             >
               <div
-                ref={setWindowHeader}
-                className="flex items-center justify-end gap-1 empty:hidden"
-              />
-              {page !== undefined &&
-                mode !== "new" &&
-                loadError === undefined && (
-                  <NoteRelationGraph
-                    launchGraphId={
-                      new URLSearchParams(window.location.search).get(
-                        "graph",
-                      ) ?? undefined
-                    }
-                    key={page.id}
-                    api={api}
-                    noteId={page.id}
-                    title={page.title}
-                    taskId={taskId}
-                    environmentWiki={environmentWiki}
-                    selectionRequest={
-                      graphSelection?.pageId === page.id
-                        ? graphSelection
-                        : undefined
-                    }
-                    onUpdated={() => void refresh()}
-                  />
-                )}
-              {body}
+                ref={content}
+                className={
+                  mode === "edit" ? "contents" : "flex shrink-0 flex-col gap-4"
+                }
+              >
+                <div
+                  ref={setWindowHeader}
+                  className="flex items-center justify-end gap-1 empty:hidden"
+                />
+                {page !== undefined &&
+                  mode !== "new" &&
+                  loadError === undefined && (
+                    <NoteRelationGraph
+                      launchGraphId={
+                        new URLSearchParams(window.location.search).get(
+                          "graph",
+                        ) ?? undefined
+                      }
+                      key={page.id}
+                      api={api}
+                      noteId={page.id}
+                      title={page.title}
+                      taskId={taskId}
+                      environmentWiki={environmentWiki}
+                      selectionRequest={
+                        graphSelection?.pageId === page.id
+                          ? graphSelection
+                          : undefined
+                      }
+                      onUpdated={() => void refresh()}
+                    />
+                  )}
+                {body}
+              </div>
             </div>
             {header}
           </div>
