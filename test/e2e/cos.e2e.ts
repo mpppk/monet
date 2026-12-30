@@ -289,10 +289,10 @@ test("推奨アクションの記録から担当を開き、次の送信で一�
   const note = main.locator("[data-thread-note]");
   await expect(note.getByRole("listitem")).toHaveCount(2);
   await expect(note.getByRole("listitem")).toHaveText([
-    "「CI調査」を見送りCI調査",
-    /^「認証調査」を開始/,
+    "「CI調査」を見送り",
+    "「認証調査」を開始",
   ]);
-  await expect(note.getByRole("button")).toHaveCount(0);
+  await expect(note.getByRole("button", { name: /会話を開く/ })).toHaveCount(0);
   const cosUrl = page.url();
   await note.getByRole("link", { name: "認証調査", exact: true }).click();
   await expect(page).not.toHaveURL(cosUrl);
@@ -366,7 +366,16 @@ test("サイドチャットと別ウィンドウでも、開始済みアクシ�
         area.getByRole("link", { name: "認証調査", exact: true }),
       ).toHaveAttribute("href", /^\/c\/[0-9a-f-]{36}$/);
     await expect(delegated.locator("details")).toHaveCount(0);
-    return note.getByRole("link", { name: "認証調査", exact: true });
+    // 記録は見出しを出さず、ベルで始まる 1 行にする。タスク名はその画面のツールチップで確かめる
+    await expect(note.getByText("推奨アクションの記録")).toHaveCount(0);
+    await expect(note.locator("li svg.lucide-bell")).toHaveCount(2);
+    const link = note.getByRole("link", { name: "認証調査", exact: true });
+    await link.hover();
+    await expect(pane.page().getByRole("tooltip")).toContainText(
+      /「認証調査」を開始タスク: /,
+    );
+    await pane.page().mouse.move(0, 0);
+    return link;
   };
   await expectActions(side);
   // 生成中は文字ではなく、左ペインと同じアイコンにする。ほかの状態は文字のまま

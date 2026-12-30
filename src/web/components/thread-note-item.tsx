@@ -14,16 +14,25 @@ import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
 import { TaskStatusChange } from "./task-status-change.tsx";
 import { Button } from "./ui/button.tsx";
+import { Tooltip } from "./ui/tooltip.tsx";
 import { WorkerLink } from "./worker-link.tsx";
+
+/** 記録の印。カードの見出しと、見出しを出さない推奨アクションの記録の行頭で共用する。 */
+const NoteIcon = () => (
+  <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+);
 
 /** 会話の中で、利用者の発言や AI の回答と区別して出すカードの枠と見出し。 */
 const NoteCard = ({
   heading,
+  compact = false,
   detail,
   children,
   ...data
 }: {
   heading: string;
+  /** 見出しを画面に出さず、読み上げの名前だけに使う。 */
+  compact?: boolean;
   detail?: ReactNode;
   children: ReactNode;
   "data-thread-note"?: boolean;
@@ -33,15 +42,20 @@ const NoteCard = ({
   <section
     {...data}
     aria-label={heading}
-    className="flex flex-col gap-2 rounded-lg border border-dashed bg-muted/30 p-3 text-sm"
+    className={cn(
+      "flex flex-col gap-2 rounded-lg border border-dashed bg-muted/30 text-sm",
+      compact ? "px-3 py-2" : "p-3",
+    )}
   >
-    <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="flex items-center gap-1.5 font-medium">
-        <Bell className="size-4 text-muted-foreground" aria-hidden />
-        {heading}
-      </span>
-      {detail}
-    </header>
+    {!compact && (
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="flex items-center gap-1.5 font-medium">
+          <NoteIcon />
+          {heading}
+        </span>
+        {detail}
+      </header>
+    )}
     {children}
   </section>
 );
@@ -113,13 +127,79 @@ const ReplyEntry = ({
   );
 };
 
+/**
+ * 推奨アクションの記録 1 件分。1 行に収め、長い名前は「を開始」などを残して省略する。
+ * 全文とタスク名は、マウスを重ねるかフォーカスすると出す。
+ */
+const ActionEntry = ({
+  action,
+  chatId,
+}: {
+  action: NonNullable<ReturnType<typeof cosActionOf>>;
+  /** 担当の会話。開けなければ undefined。 */
+  chatId: string | undefined;
+}) => {
+  const phrase = COS_ACTION_PHRASES[action.kind];
+  const task =
+    action.taskName === undefined ? undefined : `タスク: ${action.taskName}`;
+  return (
+    <li className="py-0.5">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <NoteIcon />
+        <Tooltip
+          asChild
+          describeTrigger={false}
+          interactive={false}
+          triggerContent={
+            <span className="flex min-w-0 whitespace-nowrap">
+              <span className="shrink-0">「</span>
+              {chatId !== undefined ? (
+                <WorkerLink
+                  chatId={chatId}
+                  description={task}
+                  className="min-w-0 truncate"
+                >
+                  {action.title}
+                </WorkerLink>
+              ) : (
+                // 開く会話が無くても、キーボードで全文を確かめられるようにする
+                <button
+                  type="button"
+                  aria-description={task}
+                  className="min-w-0 cursor-default truncate rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  {action.title}
+                </button>
+              )}
+              <span className="shrink-0">」{phrase}</span>
+            </span>
+          }
+        >
+          「{action.title}」{phrase}
+          {task !== undefined && (
+            <span className="block text-muted-foreground text-xs">{task}</span>
+          )}
+        </Tooltip>
+      </div>
+      {action.reason !== undefined && (
+        <span className="block pl-5.5 text-muted-foreground text-xs [overflow-wrap:anywhere]">
+          理由: {action.reason}
+        </span>
+      )}
+    </li>
+  );
+};
+
 const NoteEntry = ({
   entry,
+  icon,
   action,
   reply,
   onOpenChat,
 }: {
   entry: ThreadNoteEntry;
+  /** 見出しの代わりに、行頭へ記録の印を出す。 */
+  icon: boolean;
   /** 推奨アクションの記録として短く出せるときの値。 */
   action: ReturnType<typeof cosActionOf>;
   /** 確認事項への回答の記録として出せるときの値。 */
@@ -137,29 +217,15 @@ const NoteEntry = ({
     );
   if (action !== undefined)
     return (
-      <li className="py-0.5 [overflow-wrap:anywhere]">
-        「
-        {chatId !== undefined && onOpenChat !== undefined ? (
-          <WorkerLink chatId={chatId}>{action.title}</WorkerLink>
-        ) : (
-          action.title
-        )}
-        」{COS_ACTION_PHRASES[action.kind]}
-        {action.taskName !== undefined && (
-          <span className="block text-muted-foreground text-xs">
-            {action.taskName}
-          </span>
-        )}
-        {action.reason !== undefined && (
-          <span className="block text-muted-foreground text-xs">
-            理由: {action.reason}
-          </span>
-        )}
-      </li>
+      <ActionEntry
+        action={action}
+        chatId={onOpenChat === undefined ? undefined : chatId}
+      />
     );
   const status = cosStatusOf(entry);
   return (
     <li className="flex min-h-8 items-center gap-2">
+      {icon && <NoteIcon />}
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         {status === undefined ? (
           text
@@ -222,6 +288,7 @@ export const ThreadNoteItem = ({
   return (
     <NoteCard
       heading={heading}
+      compact={actions}
       data-thread-note
       data-thread-note-kind={data.kind}
       detail={
@@ -252,6 +319,7 @@ export const ThreadNoteItem = ({
             <NoteEntry
               key={entry.key}
               entry={entry}
+              icon={actions}
               action={actions ? cosActionOf(entry) : undefined}
               reply={replies ? cosReplyOf(entry) : undefined}
               onOpenChat={onOpenChat}
