@@ -2,7 +2,7 @@ import { Loader2 } from "lucide-react";
 import type { ChatDto } from "../../router.ts";
 import { cn } from "../lib/utils.ts";
 
-/** 回答を生成している印。左ペインのスレッドや、開始済みアクションで使う。 */
+/** 回答を生成している印。左ペインのスレッドなどで使う。 */
 export const RunningIcon = () => (
   <span role="img" aria-label="生成中" title="生成中" className="shrink-0">
     <Loader2

@@ -227,6 +227,23 @@ test("担当への直接の指示と再起動で最新の結果を読み、進�
   add(0, "user", "調査");
   add(1, "assistant", "処理中", true);
   expect(report()?.state).toBe("中断");
+  // 中断のあとにタスクの状態の変更などの記録が足されても、回答が終わったことにしない
+  for (const [index, type] of [
+    "data-thread-note",
+    "data-branch-summary",
+    "data-merge-receipt",
+  ].entries()) {
+    db.insert(messages)
+      .values({
+        chatId: target.id,
+        id: type,
+        seq: 10 + index,
+        role: "assistant",
+        parts: [{ type, data: {} }],
+      })
+      .run();
+    expect(report()).toMatchObject({ state: "中断", answerId: "1" });
+  }
   add(2, "user", "追加指示");
   add(4, "assistant", "詳細\n\n結論はAです。次はBです。補足です。");
   add(3, "assistant", "前の回答");

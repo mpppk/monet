@@ -370,9 +370,16 @@ test("開始済みの行は状態ごとに印の形が変わり、動きを減�
       (await svg.getAttribute("class"))?.match(/lucide-\S+/)?.[0] ?? "",
     );
     await expect(svg).toHaveCSS("animation-name", "none");
-    await expect(row).toContainText(`状態: ${state}`);
+    await expect(row).toContainText(`担当の状態: ${state}`);
+    await expect(row).toContainText("タスクの状態: 進行中");
+    await expect(mark.first()).toHaveAttribute(
+      "title",
+      `担当の状態: ${state}、タスクの状態: 進行中`,
+    );
   }
   expect(shapes.size).toBe(7);
+  // 回答が終わっただけの行に、完了と読めるチェックを出さない
+  expect([...shapes].filter((name) => name.includes("check"))).toEqual([]);
   await expect(main.getByText("要再開", { exact: true })).toHaveCount(0);
   Object.assign(report, { state: "中断", queued: true, paused: true });
   await expect(main.getByText("要再開", { exact: true })).toBeVisible({
@@ -388,7 +395,7 @@ test("開始済みの行は状態ごとに印の形が変わり、動きを減�
     timeout: 8000,
   });
   // 開いたままの詳細も更新される
-  await expect(detail).toContainText("状態: 中断・予約あり");
+  await expect(detail).toContainText("担当の状態: 中断・予約あり");
   await page.keyboard.press("Escape");
 
   // 待機中の印も止まる
@@ -397,6 +404,181 @@ test("開始済みの行は状態ごとに印の形が変わり、動きを減�
     main.getByRole("button", { name: /」は開始待ち$/ }).locator("svg"),
   ).toHaveCSS("animation-name", "none");
   await page.unrouteAll({ behavior: "wait" });
+});
+
+/** 担当に、しばらく続く回答を始めさせる。 */
+const askSlowly = (page: Page, chatId: string | undefined) =>
+  call(page, "queue/add", {
+    chatId,
+    message: {
+      id: crypto.randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "じっくり数えて" }],
+    },
+  });
+const taskOf = async (page: Page, chatId: string | undefined) =>
+  (await call<{ chat: { taskId: string } }>(page, "chats/get", { id: chatId }))
+    .chat.taskId;
+
+/** 同じ担当の実際の状態が変わるのに合わせて、行の印が変わるか。 */
+const expectTransitions = async (
+  page: Page,
+  pane: Locator,
+  shot: (name: string) => string,
+) => {
+  await starts(pane).click();
+  await expect(started(pane)).toHaveCount(1);
+  const row = rowOf(pane, "CI調査");
+  const mark = (name: string) => row.getByRole("img", { name, exact: true });
+  const capture = (name: string) =>
+    listOf(pane).screenshot({ path: shot(`${name}.png`) });
+  await expect(mark("回答終了")).toBeVisible({ timeout: 15_000 });
+  await expect(row).toContainText("（タスクは完了していません）");
+  await capture("answered");
+  const chatId = (await started(pane).getAttribute("href"))?.split("/c/")[1];
+  await askSlowly(page, chatId);
+  await expect(mark("生成中").first()).toBeVisible({ timeout: 10_000 });
+  await expect(row.locator("svg.animate-spin")).not.toHaveCSS(
+    "animation-name",
+    "none",
+  );
+  await capture("running");
+  await call(page, "chat/stop", { chatId });
+  await expect(mark("中断")).toBeVisible({ timeout: 10_000 });
+  await expect(row.locator("svg.animate-spin")).toHaveCount(0);
+  await expect(row).toContainText("タスクの状態: 進行中");
+  await capture("interrupted");
+  // 中断したままタスクを完了にすると、チェックを出してから一覧から外れる
+  const taskId = await taskOf(page, chatId);
+  await call(page, "tasks/updateProgress", { id: taskId, status: "done" });
+  await expect(mark("タスク完了")).toBeVisible({ timeout: 10_000 });
+  await expect(row).toContainText("担当の状態: 中断");
+  await expect(row).toContainText("タスクの状態: 完了");
+  await expect(listOf(pane).locator("[data-cos-finished]")).toHaveText(
+    "「CI調査」のタスクが完了しました。",
+  );
+  await expectAligned(pane, 2);
+  await capture("done");
+  await expect(started(pane)).toHaveCount(0, { timeout: 10_000 });
+  // 戻せば、中断のまま出る
+  await call(page, "tasks/updateProgress", {
+    id: taskId,
+    status: "in_progress",
+  });
+  await expect(mark("中断")).toBeVisible({ timeout: 10_000 });
+};
+
+test("メインのCoSで、担当の実行・中断とタスクの完了に合わせて印が変わる", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const { main } = await openProposals(page);
+  await expectTransitions(page, main, (name) => testInfo.outputPath(name));
+});
+
+test("前提待ちの印でもタスクの状態が分かり、待ったままタスクが完了したらチェックを優先する", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { main } = await openProposals(page);
+  await starts(main).click();
+  await expect(started(main)).toHaveCount(1);
+  const row = rowOf(main, "CI調査");
+  const mark = (name: string) => row.getByRole("img", { name, exact: true });
+  await expect(mark("回答終了")).toBeVisible({ timeout: 15_000 });
+  const id = await row.getAttribute("data-cos-action");
+  await page.route("**/orpc/cos/automatic", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.json)
+      body.json.resumes = [
+        {
+          id,
+          waitId: "wait",
+          after: ["other"],
+          prerequisites: [],
+          reason: null,
+          failed: false,
+          note: null,
+        },
+      ];
+    await route.fulfill({ response, json: body });
+  });
+  await reread(page);
+  const label = "前提の完了待ち（完了後に自動で再開）";
+  await expect(mark(label)).toHaveAttribute(
+    "title",
+    `担当の状態: ${label}、タスクの状態: 進行中`,
+    { timeout: 8000 },
+  );
+  const href = await started(main).getAttribute("href");
+  await call(page, "tasks/updateProgress", {
+    id: await taskOf(page, href?.split("/c/")[1]),
+    status: "done",
+  });
+  await reread(page);
+  await expect(mark("タスク完了")).toBeVisible();
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("続けて完了しても行ごとに外れ、開き直すと完了した依頼は出ない", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { main } = await openProposals(page);
+  await starts(main).click();
+  await expect(started(main)).toHaveCount(1);
+  await choose(rowOf(main, "認証調査"), "完了を待たずに今すぐ開始");
+  await expect(started(main)).toHaveCount(2);
+  const finish = async (title: string) => {
+    const row = rowOf(main, title);
+    const href = await row.locator("> a").getAttribute("href");
+    const id = await taskOf(page, href?.split("/c/")[1]);
+    await call(page, "tasks/updateProgress", { id, status: "done" });
+    await reread(page);
+    const mark = row.getByRole("img", { name: "タスク完了", exact: true });
+    await expect(mark).toBeVisible();
+    return mark;
+  };
+  const first = await finish("CI調査");
+  await page.waitForTimeout(2500);
+  const second = await finish("認証調査");
+  await expect(first).toHaveCount(0);
+  await expect(second).toBeVisible();
+  await expect(rowsOf(main)).toHaveCount(0, { timeout: 10_000 });
+  const listed = page.waitForResponse("**/orpc/cos/list");
+  await page.reload();
+  await listed;
+  await expect(
+    main.getByRole("button", { name: "回答をコピー" }).first(),
+  ).toBeVisible();
+  await expect(rowsOf(main)).toHaveCount(0);
+});
+
+test("サイドチャットと別ウィンドウのCoSでも、担当の実行・中断とタスクの完了に合わせて印が変わる", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1500, height: 900 });
+  const { main } = await openProposals(page);
+  const side = await openSideProposals(page, main);
+  await expectTransitions(page, side, (name) =>
+    testInfo.outputPath(`side-${name}`),
+  );
+  const { popup, pane } = await popOutSide(page);
+  const row = rowOf(pane, "CI調査");
+  const mark = (name: string) => row.getByRole("img", { name, exact: true });
+  await expect(mark("中断")).toBeVisible({ timeout: 10_000 });
+  const chatId = (await started(pane).getAttribute("href"))?.split("/c/")[1];
+  await askSlowly(page, chatId);
+  await expect(mark("生成中").first()).toBeVisible({ timeout: 10_000 });
+  await call(page, "chat/stop", { chatId });
+  await expect(mark("中断")).toBeVisible({ timeout: 10_000 });
+  const taskId = await taskOf(page, chatId);
+  await call(page, "tasks/updateProgress", { id: taskId, status: "done" });
+  await expect(mark("タスク完了")).toBeVisible({ timeout: 10_000 });
+  await popup.screenshot({ path: testInfo.outputPath("popup-done.png") });
+  await expect(started(pane)).toHaveCount(0, { timeout: 10_000 });
 });
 
 test("担当の予約を止めると、開始済みの行に「要再開」を出し、担当の会話で再開すると消える", async ({

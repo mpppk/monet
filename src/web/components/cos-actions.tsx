@@ -22,10 +22,10 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { cn } from "../lib/utils.ts";
 import { useColumnDocument } from "./column-window.tsx";
 import {
+  actionState,
   CosActionRow,
   type CosLead,
   type CosPanelView,
-  workerState,
 } from "./cos-action-row.tsx";
 import { CosPausedQueue } from "./cos-paused-queue.tsx";
 import { CosPrerequisites } from "./cos-prerequisite-reason.tsx";
@@ -44,6 +44,9 @@ type Rows = Awaited<ReturnType<ApiClient["cos"]["list"]>>;
 /** 書き換えで依頼先の種類や解除した登録の選択が変わったら、前に選び直した値は使わない。 */
 const choiceKey = ({ id, proposal }: Rows[number]) =>
   `${id}:${!!proposal.chat_id}:${proposal.selectedWorktree}`;
+
+/** 完了したタスクの行を、一覧から外す前に見せておく時間。 */
+const FINISHED_MS = 5000;
 
 export function CosActions({
   api,
@@ -78,6 +81,9 @@ export function CosActions({
   // 送信して開始済みになった依頼。自動委任や別の画面から送ったものも含む。
   const [moved, setMoved] = useState<string[]>([]);
   const unsent = useRef(new Set<string>());
+  // 表示中にタスクが完了した依頼。チェックの印を少しの間だけ見せてから、一覧から外す。
+  const [finished, setFinished] = useState<string[]>([]);
+  const unfinished = useRef(new Set<string>());
   const sectionRef = useRef<HTMLElement>(null);
   // この画面で開始している間は true。送信済みになった依頼を受け取ったら、その行まで動かす。
   const follow = useRef(false);
@@ -160,12 +166,28 @@ export function CosActions({
       unsent.current = new Set(
         data.filter((row) => !row.chatId).map((row) => row.id),
       );
+      const done = data.filter(
+        (row) => row.taskStatus === "done" && unfinished.current.has(row.id),
+      );
+      if (done.length) {
+        const ids = done.map((row) => row.id);
+        setFinished((current) => [...current, ...ids]);
+        // 続けて完了しても、先に完了した行を長く残さない
+        (owner.defaultView ?? window).setTimeout(
+          () =>
+            setFinished((current) => current.filter((id) => !ids.includes(id))),
+          FINISHED_MS,
+        );
+      }
+      unfinished.current = new Set(
+        splitCosRows(data).delegated.map((row) => row.id),
+      );
       onDelegations?.(graphDelegations(data));
     } catch {
       if (key === version.current)
         setError("推奨アクションを読み込めませんでした。");
     }
-  }, [api, chatId, onDelegations]);
+  }, [api, chatId, onDelegations, owner]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: 生成が終わったらすぐに提案を取得する
   useEffect(() => {
     void refresh();
@@ -408,6 +430,9 @@ export function CosActions({
   };
   const ready = pending.filter((row) => !unmet(row));
   const { proposals, delegated, latest, active, counts } = splitCosRows(rows);
+  const finishedRows = rows.filter(
+    (row) => row.taskStatus === "done" && finished.includes(row.id),
+  );
   const movedRows = delegated.filter((row) => moved.includes(row.id));
   // 取り消したあとも根拠は残るので、登録中のときだけ CoS が開始したものとして示す
   const startedByCos = (row: Rows[number]) =>
@@ -515,15 +540,19 @@ export function CosActions({
     const wait = resuming(row);
     // 承認待ち・入力待ち・エラーなどは、前提待ちより先に担当の状態を示す
     // 同じ担当に新しい依頼があるときは、担当の状態はそちらに示す
+    // タスクが完了していれば、前提待ちが残っていても完了を示す
     const shown =
-      !latest.includes(row) ||
-      (row.report?.state === "回答終了" && !row.report.paused);
+      row.taskStatus !== "done" &&
+      (!latest.includes(row) ||
+        (row.report?.state === "回答終了" && !row.report.paused));
+    const tipOf = (worker: string) =>
+      `担当の状態: ${worker}、タスクの状態: ${actionState(row.taskStatus, null).task}`;
     if (wait?.failed && shown) {
       const label = "前提の完了後に再開できませんでした";
       return {
         icon: <TriangleAlert className="text-destructive" aria-hidden />,
         label,
-        tip: label,
+        tip: tipOf(label),
       };
     }
     if (wait && !wait.failed && shown) {
@@ -536,14 +565,19 @@ export function CosActions({
           />
         ),
         label,
-        tip: label,
+        tip: tipOf(label),
       };
     }
     if (row.chatId) {
-      const { label, icon } = workerState(
+      const { label, icon, worker } = actionState(
+        row.taskStatus,
         latest.includes(row) ? row.report : null,
       );
-      return { icon, label, tip: label };
+      return {
+        icon,
+        label,
+        tip: tipOf(worker),
+      };
     }
     const item = waiting(row.id);
     if (item) {
@@ -856,22 +890,31 @@ export function CosActions({
     const start = startedByCos(row);
     const report = latest.includes(row) ? row.report : null;
     const registered = waiting(row.id);
+    const state = row.chatId ? actionState(row.taskStatus, report) : null;
     const wait = resuming(row);
     return (
       <>
         {wait && resumeWait(wait, interactive)}
-        {!row.chatId && registered ? (
+        {state ? (
+          <>
+            <span className="font-medium">
+              {`担当の状態: ${state.worker}`}
+              {report?.state === "回答終了" &&
+                row.taskStatus !== "done" &&
+                "（タスクは完了していません）"}
+            </span>
+            <span className="font-medium">{`タスクの状態: ${state.task}`}</span>
+          </>
+        ) : registered ? (
           waitingReason(row, interactive)
         ) : (
           <span className="font-medium">
             {`状態: ${
-              row.chatId
-                ? workerState(report).label
-                : row.error
-                  ? "開始に失敗"
-                  : startsAfter(row)
-                    ? "前提の完了待ち（未登録）"
-                    : "未開始"
+              row.error
+                ? "開始に失敗"
+                : startsAfter(row)
+                  ? "前提の完了待ち（未登録）"
+                  : "未開始"
             }`}
           </span>
         )}
@@ -968,7 +1011,12 @@ export function CosActions({
     );
   };
   // 判断を待つ提案を上に置き、開始済みの依頼を同じ一覧の下に続ける
-  const listed = [...proposals, ...delegated];
+  const listed = [
+    ...proposals,
+    ...rows.filter(
+      (row) => delegated.includes(row) || finishedRows.includes(row),
+    ),
+  ];
   return (
     <div className="flex max-h-[35vh] flex-col gap-2 text-sm empty:hidden">
       {headerSlot &&
@@ -990,7 +1038,7 @@ export function CosActions({
             <span className="whitespace-nowrap">推奨アクション</span>
             {listed.length > 0 && (
               <HelpTooltip label="推奨アクション">
-                再生のアイコンを押すと、すぐに始めます。前提タスクが未完了なら時計のアイコンになり、完了後に始まるように登録します。各行の「…」の「条件がそろったら開始」も自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。前提タスクは複数選べ、全部の完了を待ちます。開始した担当が別のタスクの完了を待つときは「前提の完了待ち」になり、そろうと同じ担当で続きを一度だけ自動で再開します（「…」から取り消せます）。前提タスクと作業場所は、名前を押すと選べます。開始したものは下に並び、名前を押すと担当の会話を開きます。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。タスクを完了にすると一覧から外れます。
+                再生のアイコンを押すと、すぐに始めます。前提タスクが未完了なら時計のアイコンになり、完了後に始まるように登録します。各行の「…」の「条件がそろったら開始」も自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。前提タスクは複数選べ、全部の完了を待ちます。開始した担当が別のタスクの完了を待つときは「前提の完了待ち」になり、そろうと同じ担当で続きを一度だけ自動で再開します（「…」から取り消せます）。前提タスクと作業場所は、名前を押すと選べます。開始したものは下に並び、名前を押すと担当の会話を開きます。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。開始したものの印は担当の状態で、動いている間だけ回ります。回答が終わっただけでは吹き出しのままで、タスクを完了にするとチェックを短く出してから一覧から外れます。
               </HelpTooltip>
             )}
             <div
@@ -1073,6 +1121,14 @@ export function CosActions({
                   ? `「${movedRows[0]?.proposal.title}」`
                   : `${movedRows.length}件のアクション`
               }を開始しました。`}
+          </div>
+          {/* 開始の知らせと一緒に読み直されないよう、完了した行だけを知らせる */}
+          <div aria-live="polite" data-cos-finished className="sr-only">
+            {finishedRows.map((row) => (
+              <p key={row.id}>
+                「{row.proposal.title}」のタスクが完了しました。
+              </p>
+            ))}
           </div>
           <div className="flex min-h-0 flex-col gap-2 overflow-auto">
             {listed.length > 0 && (
