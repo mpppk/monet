@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["**", "!**/*.md"]
+    "includes": ["**", "!**/*.md", "!!chrome/defuddle.full.js"]
   },
   "formatter": {
     "enabled": true,
