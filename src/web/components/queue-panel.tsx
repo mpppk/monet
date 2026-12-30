@@ -219,6 +219,25 @@ export const QueueFailureNote = ({
   </p>
 );
 
+/**
+ * 作業場所の worktree が指定ブランチと一致しないことと、その対処。予約が無いときも示す。
+ * 予約を送れなかった理由を示しているときは、同じ内容なので出さない。
+ */
+export const WorktreeWarning = ({ state }: { state: QueueState }) =>
+  state.worktreeWarning !== null &&
+  state.failure === null && (
+    <p
+      role="alert"
+      className="mx-auto mb-2 flex w-full max-w-3xl items-start gap-1.5 rounded-md border border-destructive/40 p-2 text-destructive text-xs"
+    >
+      <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        作業場所が指定ブランチのままか確かめられないため、直るまで次のメッセージと予約を送れません（monet
+        はブランチも変更も動かしません）。{state.worktreeWarning}
+      </span>
+    </p>
+  );
+
 /** 予約したメッセージ（#102）。今の回答が終わったあとに、上から順に送る。 */
 export const QueuePanel = ({
   state,

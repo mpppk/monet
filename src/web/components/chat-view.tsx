@@ -206,7 +206,11 @@ import { ModelPicker } from "./model-picker.tsx";
 import { NoteApprovals } from "./note-approvals.tsx";
 import { PromptCacheTimer } from "./prompt-cache-timer.tsx";
 import { QuestionCard } from "./question-card.tsx";
-import { QueuePanel, type QueueState } from "./queue-panel.tsx";
+import {
+  QueuePanel,
+  type QueueState,
+  WorktreeWarning,
+} from "./queue-panel.tsx";
 import { RateLimitBadge } from "./rate-limit-badge.tsx";
 import { Reasoning } from "./reasoning.tsx";
 import { ReplyInbox } from "./reply-inbox.tsx";
@@ -4961,6 +4965,7 @@ export const ChatView = ({
           </div>
         </div>
         <div ref={composerArea} className="px-4 pt-2 pb-3">
+          {queueState !== undefined && <WorktreeWarning state={queueState} />}
           {queueState !== undefined && (
             <QueuePanel
               state={queueState}

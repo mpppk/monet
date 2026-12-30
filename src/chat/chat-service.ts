@@ -57,7 +57,9 @@ import type { RecordTaskChange, TaskChange } from "../task/changes.ts";
 import {
   WorktreeError,
   worktreeBranch,
+  worktreeInstructions,
   worktreeProblem,
+  worktreeReminder,
 } from "../task/git-worktree.ts";
 import { TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
 import type { AnswerCompleted } from "../wiki/auto-terms.ts";
@@ -438,6 +440,9 @@ const isInitMessage = (
   (value as { subtype?: unknown }).subtype === "init" &&
   typeof (value as { session_id?: unknown }).session_id === "string";
 
+/** 指定ブランチと一致しない worktree が、直ったかを確かめ直す間隔。 */
+const WORKTREE_RECHECK_MS = 2000;
+
 /**
  * 送信・再接続・停止をまとめる。生成は ChatRunner で HTTP 接続と切り離して進め、
  * 終わったら（成功・中断・エラーとも）回答を DB に保存する。
@@ -691,6 +696,39 @@ export const createChatService = (deps: {
         ].filter((dir) => dir !== chat.cwd),
   });
 
+  /** 管理対象の worktree を最後に確かめた結果（作業ディレクトリ → 理由と対処）。同じ場所の会話で共有する。 */
+  const checkedWorktrees = new Map<
+    string,
+    { problem: string | undefined; at: number }
+  >();
+  /** worktree が指定ブランチのままかを確かめる。読むだけで、ブランチや変更には触れない。管理対象外なら何もしない。 */
+  const checkWorktree = (cwd: string) => {
+    const branch = worktreeBranch(cwd);
+    if (branch === undefined) return undefined;
+    const problem = worktreeProblem(cwd, branch);
+    checkedWorktrees.set(cwd, { problem, at: Date.now() });
+    return problem;
+  };
+  /**
+   * 会話に示す、worktree が指定ブランチと一致しない理由と対処。画面から繰り返し呼ばれるので、一致していた
+   * 場所は次に生成が終わるまで確かめ直さず、一致しない場所だけ、直ったかを間隔を空けて確かめる。
+   */
+  const worktreeWarning = (chat: Pick<ChatRow, "id" | "cwd">) => {
+    if (
+      worktreeBranch(chat.cwd) === undefined ||
+      registry.get(chat.id) !== undefined
+    )
+      return undefined;
+    const last = checkedWorktrees.get(chat.cwd);
+    if (last === undefined)
+      // 起動してからまだ確かめていない。片付けた worktree の古い会話では、送るまで知らせない
+      return isDirectory(chat.cwd) ? checkWorktree(chat.cwd) : undefined;
+    return last.problem !== undefined &&
+      Date.now() - last.at >= WORKTREE_RECHECK_MS
+      ? checkWorktree(chat.cwd)
+      : last.problem;
+  };
+
   const toolServers = (
     params: {
       taskId: string | null;
@@ -756,7 +794,9 @@ export const createChatService = (deps: {
       agent === "claude-code" ? deps.hooksFor?.({ chatId, taskId }) : undefined;
     const model = deps.languageModel(chat.model, {
       agent,
-      appendSystemPrompt,
+      appendSystemPrompt: [appendSystemPrompt, worktreeInstructions(chat.cwd)]
+        .filter((text) => text !== undefined)
+        .join("\n"),
       canUseTool: noteApprovals.createCanUseTool(chatId, () => {}, workspace),
       ...(mcpServers ? { mcpServers } : {}),
       ...(stdioMcpServers ? { stdioMcpServers } : {}),
@@ -775,9 +815,9 @@ export const createChatService = (deps: {
 
   /** ページにひも付く会話は、ページを参照できない場合に生成を始めない。 */
   const contextFor = (chat: ChatRow, parts: ChatUIMessage["parts"]) => {
-    const branch = worktreeBranch(chat.cwd);
-    const problem = branch && worktreeProblem(chat.cwd, branch);
-    if (problem) return Result.fail(new WorktreeError({ reason: problem }));
+    const problem = checkWorktree(chat.cwd);
+    if (problem !== undefined)
+      return Result.fail(new WorktreeError({ reason: problem }));
     const { taskId, wikiPageId } = chat;
     const question = textOf(parts);
     // 質問に引用したノート・参照に指定したノートは、ID で特定して参照資料に必ず入れる（#556, #557）
@@ -1298,6 +1338,8 @@ export const createChatService = (deps: {
                   : undefined,
                 taskContext,
                 params.context?.text,
+                // 質問に近いほど守られやすいので、最後に添える
+                worktreeReminder(params.cwd),
               ]
                 .filter((text) => text !== undefined && text.trim() !== "")
                 .join("\n\n");
@@ -1339,6 +1381,7 @@ export const createChatService = (deps: {
           }
           let waitingForRetry = false;
           const retryId = crypto.randomUUID();
+          const worktree = worktreeInstructions(params.cwd);
           const result = streamText({
             model: deps.languageModel(fastModel ?? params.model, {
               agent,
@@ -1353,6 +1396,8 @@ export const createChatService = (deps: {
               appendSystemPrompt: [
                 CITATION_INSTRUCTIONS,
                 TASK_LINK_INSTRUCTIONS,
+                // 新規・予約・分岐・再生成のどれでも、管理対象の worktree なら毎回渡す
+                ...(worktree === undefined ? [] : [worktree]),
                 ...(slashCommand && resume.handoff !== undefined
                   ? [resume.handoff.text]
                   : []),
@@ -2539,7 +2584,12 @@ export const createChatService = (deps: {
             ? "aborted"
             : "success";
       // Runner の後始末が終わってから次の予約を送れるよう、少し遅らせる
-      setTimeout(() => deps.onRunnerFinish?.(runner.chatId, outcome), 0);
+      setTimeout(() => {
+        // 予約が無くても、止めた・失敗したときも、次を送る前に指定ブランチのままかを確かめて会話に示す
+        const chat = chats.getChatRow(runner.chatId);
+        if (Result.isSuccess(chat)) checkWorktree(chat.value.cwd);
+        deps.onRunnerFinish?.(runner.chatId, outcome);
+      }, 0);
     });
   };
 
@@ -2680,6 +2730,7 @@ export const createChatService = (deps: {
   return {
     /** コマンド補完も実際の送信と同じ作業環境を使う（#1103）。 */
     commandWorkspace: workspaceOf,
+    worktreeWarning,
     retrySideSummary,
     recoverCodexAnchors,
     noteModel,

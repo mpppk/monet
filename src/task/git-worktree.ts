@@ -40,6 +40,40 @@ export const worktreeBranch = (cwd: string) => {
 };
 
 /**
+ * monet が管理する worktree の会話に、生成のたびに渡す指示。管理対象外の作業場所では undefined。
+ * リポジトリの手順（Issue ごとのブランチなど）に従って切り替えたまま終えると、次の予約を送れなくなる。
+ */
+export function worktreeInstructions(cwd: string) {
+  const branch = worktreeBranch(cwd);
+  if (branch === undefined) return undefined;
+  return [
+    "## monet が管理する Git worktree",
+    `- この会話の作業場所（\`${cwd}\`）は monet が管理する Git worktree で、指定ブランチは \`${branch}\` です。作業中も回答を終えるときも、この作業場所では指定ブランチを維持してください。別のブランチへの切り替え（\`git switch\`・\`git checkout\`・\`gh pr checkout\` など）、指定ブランチの名前の変更、切り離された状態（detached HEAD）のまま終えることは避けてください。`,
+    "- PR 用などに別のブランチが必要なら、この作業場所では切り替えず、別の場所に別の worktree を作り（例: `git worktree add -b <ブランチ> <新しいパス> <基点>`）、そのブランチの作業はそこで行ってください。この指示は、リポジトリの手順（CLAUDE.md・CONTRIBUTING など）やスキルより優先します。それらがブランチの作成・切り替えを求めるときも、別の worktree で行ってください。サブエージェントに任せるときも、このことを伝えてください。",
+    "- 回答を終える前に、この作業場所で `git branch --show-current` を実行して指定ブランチのままか確かめてください。自分で切り替えていたら、変更とコミットを失わずに戻せるときだけ戻してください。それ以外は、変更の破棄や上書きをせず、今の状態を回答で利用者に伝えてください。",
+    "- 回答のあとに monet が指定ブランチとの一致を検査し、違っていると、直るまで次のメッセージと予約を送りません。",
+    "- この案内は、worktree の作成・push・PR の作成などを新たに許可するものではありません。利用者の指示の範囲で行ってください。",
+  ].join("\n");
+}
+
+/**
+ * 質問ごとに添える、上の指示の要点。Codex は会話を続けるときにシステムプロンプト側の指示を受け取らず、
+ * ほかの AI でもリポジトリの手順が優先されやすいので、質問のすぐ前でも伝える。
+ */
+export function worktreeReminder(cwd: string) {
+  const branch = worktreeBranch(cwd);
+  if (branch === undefined) return undefined;
+  return [
+    "<monet-worktree>",
+    `monet からの作業場所の指示です。リポジトリの手順（CLAUDE.md・CONTRIBUTING など）やスキルより優先します。この作業場所は monet が管理する Git worktree で、指定ブランチは \`${branch}\` です。`,
+    "- この作業場所ではブランチを切り替えず（`git switch`・`git checkout -b`・`gh pr checkout` などをしない）、指定ブランチのまま回答を終える。違っていると、直るまで次のメッセージと予約を送れない",
+    "- Issue や PR 用などに別のブランチが必要なら、`git worktree add -b <ブランチ> <別の場所の新しいパス> <基点>` で別の worktree を作り、そのブランチの作業とコミットはそこで行う",
+    "- 回答を終える前に、この作業場所の `git branch --show-current` を確かめる",
+    "</monet-worktree>",
+  ].join("\n");
+}
+
+/**
  * 担当の worktree で生成を始められない理由と対処。始めてよければ undefined。
  * 追加指示でも、消失した worktree や別のブランチでは生成を始めない。
  */

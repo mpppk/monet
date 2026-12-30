@@ -103,6 +103,46 @@ const expectFailure = async (region: Locator, worker: Worker) => {
     "予約の二つ目",
   ]);
 };
+/**
+ * 予約が無くても、ブランチを切り替えたまま回答を終えると原因と対処を示し、直すと消えて送れる。
+ */
+const expectWarning = async (
+  region: Locator,
+  worker: Worker,
+  {
+    stopped,
+    next = "直したあとの依頼",
+    shot,
+  }: { stopped: boolean; next?: string; shot?: () => Promise<unknown> },
+) => {
+  const warning = region
+    .getByRole("alert")
+    .filter({ hasText: "次のメッセージと予約を送れません" });
+  await send(region, "ゆっくり数えて");
+  const stop = region.getByRole("button", { name: "停止" });
+  await expect(stop).toBeVisible();
+  // 送る前の保護ではなく、終わったあとの検査を確かめるため、答え始めてから切り替える
+  await expect(region.locator("[data-answer-text]").last()).toContainText("2");
+  worker.git("switch", "-C", "claude/no-queue");
+  // 作業中の切り替えは、終わるまで知らせない
+  await expect(warning).toHaveCount(0);
+  if (stopped) await stop.click();
+  await expect(warning).toContainText("ブランチが「claude/no-queue」", {
+    timeout: 20_000,
+  });
+  await expect(warning).toContainText(`「git switch ${worker.branch}」`);
+  await expect(queueOf(region)).toHaveCount(0);
+  // 質問は送られていて、下書きに戻っていない
+  await expect(region.getByText("質問を送信できませんでした")).toHaveCount(0);
+  await shot?.();
+  worker.git("switch", worker.branch);
+  await expect(warning).toHaveCount(0, { timeout: 10_000 });
+  await send(region, next);
+  await expect(
+    region.locator("[data-answer-text]").filter({ hasText: next }),
+  ).toHaveCount(1, { timeout: 10_000 });
+  await expect(stop).toHaveCount(0);
+};
 /** 示した対処のとおりに直して再開すると、順に一度ずつ送る。 */
 const expectRecovered = async (region: Locator, worker: Worker) => {
   worker.git("switch", worker.branch);
@@ -133,6 +173,20 @@ test("メインのチャットで、予約を送れない理由と対処を示�
   await expectRecovered(main(page), worker);
 });
 
+test("予約が無くても、ブランチを切り替えたまま終えた担当の会話に原因と対処を示す", async ({
+  page,
+  worker,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const { id } = await rpc(page, "chats/create", { taskId: worker.taskId });
+  await page.goto(`/c/${id}#token=e2e-token`);
+  await expectWarning(main(page), worker, {
+    stopped: false,
+    shot: () =>
+      page.screenshot({ path: testInfo.outputPath("no-queue-main.png") }),
+  });
+});
+
 test("サイドチャットと別ウィンドウでも同じように示す", async ({
   page,
   worker,
@@ -157,6 +211,11 @@ test("サイドチャットと別ウィンドウでも同じように示す", as
   const toolbar = main(page).getByRole("toolbar", { name: "選択範囲の操作" });
   await toolbar.getByRole("button", { name: "質問", exact: true }).click();
   await toolbar.getByRole("menuitem", { name: "サイドチャットで質問" }).click();
+  await expectWarning(side(page), worker, {
+    stopped: true,
+    shot: () =>
+      page.screenshot({ path: testInfo.outputPath("no-queue-side.png") }),
+  });
   await expectFailure(side(page), worker);
   await page.screenshot({ path: testInfo.outputPath("side.png") });
 
@@ -175,6 +234,10 @@ test("サイドチャットと別ウィンドウでも同じように示す", as
     "予約を送れなかったため",
   );
   await expectRecovered(side(popup), worker);
+  await expectWarning(side(popup), worker, {
+    stopped: true,
+    next: "別ウィンドウで直したあとの依頼",
+  });
   await returnPopupToOpener(popup);
 });
 
@@ -206,6 +269,7 @@ for (const from of ["ノート単体の画面", "チャット内のノートペ�
     }
     await scope.getByRole("button", { name: "このノートについて質問" }).click();
     await page.getByRole("menuitem", { name: "新しいチャットで質問" }).click();
+    await expectWarning(side(page), worker, { stopped: true });
     await expectFailure(side(page), worker);
     await expectRecovered(side(page), worker);
   });

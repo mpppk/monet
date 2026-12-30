@@ -5374,6 +5374,8 @@ export const router = {
             paused && items.some((item) => item.id === failure?.itemId)
               ? (failure ?? null)
               : null,
+          /** 作業場所の worktree が指定ブランチと一致しない理由と対処。予約が無くても示す。 */
+          worktreeWarning: context.chatService.worktreeWarning(chat) ?? null,
           canSteer: context.chatService.canSteer(chat.id),
           /** サーバで生成中か（予約が送られて始まった生成を画面に映すため）。 */
           active:
