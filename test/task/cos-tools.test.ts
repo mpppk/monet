@@ -640,6 +640,23 @@ test("Codex などに渡す monet mcp でも、同じツールと同じ制限を
     expect((await update(user, task.id)).isError).not.toBe(true);
     expect(unwrap(tasks.getTask(task.id)).status).toBe("done");
 
+    // 読み取りは、どの質問からの回答でも使え、絞り込みとまとめた取得も同じ環境に限る
+    const read = async (args: Record<string, unknown>) => {
+      const { content } = await routine.callTool({
+        name: "cos_tasks",
+        arguments: args,
+      });
+      return JSON.parse((content as { text: string }[])[0]?.text ?? "");
+    };
+    expect((await read({ status: ["done"] })).tasks).toMatchObject([
+      { task_id: task.id, status: "done" },
+    ]);
+    expect((await read({ status: ["unfinished"] })).tasks).toEqual([]);
+    expect(await read({ task_ids: [task.id, other.id] })).toMatchObject({
+      tasks: [{ task_id: task.id, name: "認証" }],
+      not_found: [other.id],
+    });
+
     // 予約の再開は、質問の id を付けて本体に頼む。利用者の質問でなければ頼まない
     const worker = unwrap(chats.createChat({ taskId: task.id, cwd: "/tmp" }));
     const requests: unknown[] = [];

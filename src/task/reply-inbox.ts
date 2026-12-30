@@ -110,6 +110,90 @@ const normalizeState = (raw: State): State => {
   return state;
 };
 
+/** 確認事項がまだ有効か。gone は答え終えたか元の回答が無いもの、queued は返信が予約で待っているもの。 */
+const questionState = (
+  db: Db,
+  { chatId, messageId }: Pick<ReplyInboxItem, "chatId" | "messageId">,
+): "open" | "queued" | "gone" => {
+  const source = db
+    .select({ seq: messages.seq })
+    .from(messages)
+    .where(and(eq(messages.id, messageId), eq(messages.chatId, chatId)))
+    .get();
+  if (!source) return "gone";
+  // 確認事項ダイアログからの部分回答（clarification:%）では未回答の質問を消さない。
+  // 利用者が通常のチャット入力で返信したときだけ古い確認事項を取り除く。
+  const manualUserAfter = db
+    .select({ seq: messages.seq })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.chatId, chatId),
+        eq(messages.role, "user"),
+        notLike(messages.id, "clarification:%"),
+        gt(messages.seq, source.seq),
+      ),
+    )
+    .get();
+  if (manualUserAfter) return "gone";
+  return db
+    .select({ id: queuedMessages.id })
+    .from(queuedMessages)
+    .where(
+      and(
+        eq(queuedMessages.chatId, chatId),
+        notLike(queuedMessages.id, "clarification:%"),
+      ),
+    )
+    .get()
+    ? "queued"
+    : "open";
+};
+
+export type OpenReplies = {
+  /** 利用者がまだ答えていない質問の数。 */
+  questions: number;
+  /** 実行中の承認待ちが、利用者への質問だけのとき true。 */
+  asking: boolean;
+};
+
+/**
+ * 利用者の返事を待っている会話。整理も登録もせず、DB を読むだけにする。
+ * 承認のブローカーを持たない別プロセス（monet mcp）でも使えるように、承認が続いているかは会話の状態で見る。
+ */
+export const openReplies = (db: Db, env: string): Map<string, OpenReplies> => {
+  const stored = db
+    .select({ value: appState.value })
+    .from(appState)
+    .where(eq(appState.key, prefix + env))
+    .get()?.value as State | undefined;
+  const result = new Map<string, OpenReplies>();
+  for (const [chatId, items] of Map.groupBy(
+    stored?.items ?? [],
+    (item) => item.chatId,
+  )) {
+    const awaiting =
+      db
+        .select({ status: chats.status })
+        .from(chats)
+        .where(eq(chats.id, chatId))
+        .get()?.status === "awaiting_approval";
+    const pending = awaiting ? items.filter((item) => item.approvalId) : [];
+    const questions = items
+      .filter(
+        (item) =>
+          item.questions.length > 0 &&
+          (pending.includes(item) || questionState(db, item) === "open"),
+      )
+      .reduce((sum, item) => sum + item.questions.length, 0);
+    const asking =
+      pending.length > 0 &&
+      pending.every((item) => item.tool === ASK_USER_QUESTION_TOOL);
+    if (questions || asking) result.set(chatId, { questions, asking });
+  }
+  return result;
+};
+
 export const createReplyInbox = (
   db: Db,
   approvals: Pick<ApprovalBroker, "pendingFor">,
@@ -256,42 +340,9 @@ export const createReplyInbox = (
           }
         }
         if (!i.approvalId) {
-          const source = tx
-            .select({ seq: messages.seq })
-            .from(messages)
-            .where(
-              and(eq(messages.id, i.messageId), eq(messages.chatId, i.chatId)),
-            )
-            .get();
-          if (!source) return false;
-          // 確認事項ダイアログからの部分回答（clarification:%）では未回答の質問を消さない。
-          // 利用者が通常のチャット入力で返信したときだけ古い確認事項を取り除く。
-          const manualUserAfter = tx
-            .select({ seq: messages.seq })
-            .from(messages)
-            .where(
-              and(
-                eq(messages.chatId, i.chatId),
-                eq(messages.role, "user"),
-                notLike(messages.id, "clarification:%"),
-                gt(messages.seq, source.seq),
-              ),
-            )
-            .get();
-          if (manualUserAfter) return false;
-          if (
-            tx
-              .select({ id: queuedMessages.id })
-              .from(queuedMessages)
-              .where(
-                and(
-                  eq(queuedMessages.chatId, i.chatId),
-                  notLike(queuedMessages.id, "clarification:%"),
-                ),
-              )
-              .get()
-          )
-            return true;
+          const state = questionState(tx, i);
+          if (state === "gone") return false;
+          if (state === "queued") return true;
         }
         if (includeSnoozed || i.until <= Date.now())
           rows.push({ ...i, title: target.title });
