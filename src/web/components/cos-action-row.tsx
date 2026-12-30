@@ -5,6 +5,7 @@ import {
   Ellipsis,
   Hand,
   ListOrdered,
+  Loader2,
   MessageCircleQuestionMark,
   MessageSquareText,
   Send,
@@ -16,7 +17,6 @@ import type { CosRow } from "../lib/cos-delegations.ts";
 import { pathForChat } from "../lib/route.ts";
 import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
-import { RunningIcon } from "./chat-status-badge.tsx";
 import { useColumnDocument } from "./column-window.tsx";
 import { OpenSideChatButton } from "./open-side-chat-button.tsx";
 import { Button } from "./ui/button.tsx";
@@ -69,7 +69,12 @@ const workerState = (
     };
   switch (report.state) {
     case "生成中":
-      return { label, icon: <RunningIcon /> };
+      return {
+        label,
+        icon: (
+          <Loader2 className="animate-spin text-muted-foreground" aria-hidden />
+        ),
+      };
     case "エラー":
       return {
         label,

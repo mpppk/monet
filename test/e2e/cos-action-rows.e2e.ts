@@ -454,13 +454,13 @@ const expectTransitions = async (
   await expect(mark("タスク完了")).toBeVisible({ timeout: 10_000 });
   await expect(row).toContainText("担当の状態: 中断");
   await expect(row).toContainText("タスクの状態: 完了");
-  await expect(listOf(pane).getByRole("status")).toContainText(
+  await expect(listOf(pane).locator("[data-cos-finished]")).toHaveText(
     "「CI調査」のタスクが完了しました。",
   );
   await expectAligned(pane, 2);
   await capture("done");
   await expect(started(pane)).toHaveCount(0, { timeout: 10_000 });
-  // 開き直しても、完了した依頼は出さない。戻せば、中断のまま出る
+  // 戻せば、中断のまま出る
   await call(page, "tasks/updateProgress", {
     id: taskId,
     status: "in_progress",
@@ -474,6 +474,40 @@ test("メインのCoSで、担当の実行・中断とタスクの完了に合�
   test.setTimeout(90_000);
   const { main } = await openProposals(page);
   await expectTransitions(page, main, (name) => testInfo.outputPath(name));
+});
+
+test("続けて完了しても行ごとに外れ、開き直すと完了した依頼は出ない", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { main } = await openProposals(page);
+  await starts(main).click();
+  await expect(started(main)).toHaveCount(1);
+  await choose(rowOf(main, "認証調査"), "完了を待たずに今すぐ開始");
+  await expect(started(main)).toHaveCount(2);
+  const finish = async (title: string) => {
+    const row = rowOf(main, title);
+    const href = await row.locator("> a").getAttribute("href");
+    const id = await taskOf(page, href?.split("/c/")[1]);
+    await call(page, "tasks/updateProgress", { id, status: "done" });
+    await reread(page);
+    const mark = row.getByRole("img", { name: "タスク完了", exact: true });
+    await expect(mark).toBeVisible();
+    return mark;
+  };
+  const first = await finish("CI調査");
+  await page.waitForTimeout(2500);
+  const second = await finish("認証調査");
+  await expect(first).toHaveCount(0);
+  await expect(second).toBeVisible();
+  await expect(rowsOf(main)).toHaveCount(0, { timeout: 10_000 });
+  const listed = page.waitForResponse("**/orpc/cos/list");
+  await page.reload();
+  await listed;
+  await expect(
+    main.getByRole("button", { name: "回答をコピー" }).first(),
+  ).toBeVisible();
+  await expect(rowsOf(main)).toHaveCount(0);
 });
 
 test("サイドチャットと別ウィンドウのCoSでも、担当の実行・中断とタスクの完了に合わせて印が変わる", async ({

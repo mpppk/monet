@@ -164,8 +164,16 @@ export function CosActions({
       const done = data.filter(
         (row) => row.taskStatus === "done" && unfinished.current.has(row.id),
       );
-      if (done.length)
-        setFinished((current) => [...current, ...done.map((row) => row.id)]);
+      if (done.length) {
+        const ids = done.map((row) => row.id);
+        setFinished((current) => [...current, ...ids]);
+        // 続けて完了しても、先に完了した行を長く残さない
+        (owner.defaultView ?? window).setTimeout(
+          () =>
+            setFinished((current) => current.filter((id) => !ids.includes(id))),
+          FINISHED_MS,
+        );
+      }
       unfinished.current = new Set(
         splitCosRows(data).delegated.map((row) => row.id),
       );
@@ -174,7 +182,7 @@ export function CosActions({
       if (key === version.current)
         setError("推奨アクションを読み込めませんでした。");
     }
-  }, [api, chatId, onDelegations]);
+  }, [api, chatId, onDelegations, owner]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: 生成が終わったらすぐに提案を取得する
   useEffect(() => {
     void refresh();
@@ -214,12 +222,6 @@ export function CosActions({
   useEffect(() => {
     if (busy) setMoved([]);
   }, [busy]);
-  useEffect(() => {
-    if (!finished.length) return;
-    const view = owner.defaultView ?? window;
-    const timer = view.setTimeout(() => setFinished([]), FINISHED_MS);
-    return () => view.clearTimeout(timer);
-  }, [finished, owner]);
   // この画面で開始したときだけ、開始済みになった行が見える位置まで動かす。自動委任では読んでいる位置を保つ。
   useEffect(() => {
     const section = sectionRef.current;
@@ -991,9 +993,14 @@ export function CosActions({
                   ? `「${movedRows[0]?.proposal.title}」`
                   : `${movedRows.length}件のアクション`
               }を開始しました。`}
-            {finishedRows
-              .map((row) => `「${row.proposal.title}」のタスクが完了しました。`)
-              .join("")}
+          </div>
+          {/* 開始の知らせと一緒に読み直されないよう、完了した行だけを知らせる */}
+          <div aria-live="polite" data-cos-finished className="sr-only">
+            {finishedRows.map((row) => (
+              <p key={row.id}>
+                「{row.proposal.title}」のタスクが完了しました。
+              </p>
+            ))}
           </div>
           <div className="flex min-h-0 flex-col gap-2 overflow-auto">
             {listed.length > 0 && (
