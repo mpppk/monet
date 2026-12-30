@@ -34,6 +34,12 @@ export const openDetail = async (row: Locator) => {
   await expect(dialog).toBeVisible();
   return dialog;
 };
+/** 詳細の欄で選んである前提タスク。 */
+export const chosenAfter = (row: Locator) =>
+  row.getByRole("list", { name: "選んだ前提タスク" }).getByRole("listitem");
+/** 詳細の欄で、前提タスクを外す。 */
+export const removeAfter = (row: Locator, name: string) =>
+  row.getByRole("button", { name: `前提タスク「${name}」を外す` }).click();
 export const closeDetail = async (row: Locator) => {
   await row.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
   await expect(row.getByRole("dialog")).toHaveCount(0);

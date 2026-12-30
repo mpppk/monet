@@ -1614,6 +1614,28 @@ export const createScriptedQuery = (
           );
         }
         yield* textMessage([`操作しました。${results.join("\n")}`], 0);
+      } else if (text.includes("前提待ちにしていた依頼")) {
+        yield* textMessage(["前提がそろったので、続きを終えました。"], 0);
+      } else if (text.includes("前提待ちテスト")) {
+        // 本文の「待つ: 」に続く task_id を、承認を求めてから前提待ちに登録する
+        const args = {
+          task_ids: /待つ: (\S+)/.exec(text)?.[1]?.split(",") ?? [],
+          note: "公開の手順から続ける",
+        };
+        const decision = await options?.canUseTool?.(
+          "mcp__task__wait_for_prerequisites",
+          args,
+          {
+            signal: signal ?? new AbortController().signal,
+            suggestions: [],
+            toolUseID: `toolu_${crypto.randomUUID()}`,
+          } as never,
+        );
+        const result =
+          decision?.behavior === "allow"
+            ? yield* toolCall("task", "wait_for_prerequisites", args)
+            : "";
+        yield* textMessage([`待ちます。${result ?? ""}`], 0);
       } else if (text.includes("CoSの提案の変更テスト")) {
         // 未開始の提案を探し、「」内の文面に書き換える。「まとめる」なら、もう片方を取り下げる（#1230）
         const listed = await callTool("task", "cos_tasks", {});
