@@ -1246,6 +1246,13 @@ for (const place of ["メイン", "サイドチャット"] as const)
         main.getByRole("region", { name: "確認事項への回答" }),
       ).toHaveCount(0);
 
+    // 次のやり取りで折りたたまれても、開けば担当へのリンクを使える
+    await expect(note).toHaveCount(0);
+    await pane
+      .getByRole("button", { name: /^自動通知（\d+件）$/ })
+      .last()
+      .click();
+    await expect(note).toHaveCount(1);
     const href = (await link.getAttribute("href")) ?? "";
     await link.click();
     await expect(page).toHaveURL(new RegExp(`${href}$`));
