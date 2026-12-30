@@ -2,7 +2,8 @@
  * 利用者の対応が要りそうな出来事で、環境の CoS の AI を起動する（#1244）。
  *
  * - 起動する: CoS から委任・送信した依頼の回答の終了・エラー・質問や承認待ち、利用者以外の操作による「要確認」
- * - 記録だけ: 利用者が担当と直接やり取りした回答の終了、利用者による停止、上限を超えた分
+ * - 記録だけ: 利用者が担当と直接やり取りした回答の終了、利用者による停止、自動の報告がオフの間と上限を超えた分
+ * - どちらも、起きたときにタスクイベントとして会話に 1 回だけ記録する。起動するものは、その記録を知らせに移して出す
  * - 予約には入れない。CoS が生成中でなく、予約も無いときにだけ、独立した質問として送る。利用者の質問と
  *   同じ回答に混ざらず、利用者の予約が先に送られる
  * - 決めた時刻に、前回の報告のあとに変化があった環境の CoS だけを、1 日 1 回、1 つずつ起動する（#1261。材料は
@@ -22,7 +23,11 @@ import {
   withSender,
 } from "../chat/message-sender.ts";
 import type { RunnerRegistry } from "../chat/runner-registry.ts";
-import { threadNoteOf } from "../chat/thread-note.ts";
+import {
+  TASK_EVENT_TITLE,
+  type ThreadNoteEntry,
+  threadNoteOf,
+} from "../chat/thread-note.ts";
 import type { Db } from "../db/index.ts";
 import {
   type ChatRow,
@@ -56,7 +61,7 @@ import {
   readCosEventOwner,
 } from "./cos-event-store.ts";
 import { oneLine } from "./one-line.ts";
-import { appendThreadNote, COS_NOTE_TITLE } from "./thread-notes.ts";
+import { amendThreadNoteEntry, appendThreadNote } from "./thread-notes.ts";
 import { TASK_MCP_SERVER_NAME } from "./tool-names.ts";
 
 const MINUTE = 60_000;
@@ -249,38 +254,59 @@ export const createCosEvents = (deps: {
     return `${name}${chat ? `の担当「${oneLine(chat.title || "新しいスレッド", 60)}」` : ""}: ${label}`;
   };
 
-  /** AI を起動せずに、CoS の会話に記録する。 */
+  /**
+   * 出来事を CoS の会話に記録し、書いた 1 件を返す。AI は起動しない。起動するかは呼び出し側が決め、
+   * 起動するときは、返した 1 件をイベントに持たせて、同じ出来事を 2 回出さない（task-events.ts）。
+   */
   const record = (
     env: string,
     event: Pick<CosEvent, "taskId" | "chatId">,
     label: string,
     unread: boolean,
     tx: Db = db,
-  ) => {
+    key = `worker:${event.chatId ?? event.taskId}:${crypto.randomUUID()}`,
+  ): ThreadNoteEntry | undefined => {
     const cos = activeCosOf(tx, env);
-    if (cos === undefined) return;
+    if (cos === undefined) return undefined;
+    const entry: ThreadNoteEntry = {
+      key,
+      text: lineOf(event, tx, label),
+      taskId: event.taskId,
+      ...(event.chatId === undefined ? {} : { chatId: event.chatId }),
+    };
+    return append(tx, cos.id, entry, unread) ? entry : undefined;
+  };
+  const append = (
+    tx: Db,
+    cosId: string,
+    entry: ThreadNoteEntry,
+    unread: boolean,
+  ): boolean => {
     const written = appendThreadNote(
       tx,
-      cos.id,
+      cosId,
       {
         kind: "note",
-        title: COS_NOTE_TITLE,
-        entries: [
-          {
-            key: `worker:${event.chatId ?? event.taskId}`,
-            text: lineOf(event, tx, label),
-            taskId: event.taskId,
-            ...(event.chatId === undefined ? {} : { chatId: event.chatId }),
-          },
-        ],
+        title: TASK_EVENT_TITLE,
+        entries: [entry],
         createdAt: new Date(now()).toISOString(),
       },
       { unread },
     );
     if (Result.isFailure(written)) onError(written.error);
+    return Result.isSuccess(written) && written.value.written;
   };
+  /**
+   * 報告しない出来事の key。利用者とのやり取りは担当ごと、質問・承認の待ちは依頼への回答ごとに、
+   * 続けて起きたら最新の 1 件にまとめる。CoS の依頼の結果はまとめずに残す。
+   */
+  const directKey = (chatId: string) => `worker:${chatId}`;
+  const waitKey = (chatId: string, questionId: string, kind: string) =>
+    `worker:${chatId}:${questionId}:${kind}`;
+  const isWait = ({ kind }: Pick<CosEvent, "kind">) =>
+    kind === "question" || kind === "approval";
 
-  /** 送らないことにしたイベントを記録する。「要確認」は、状態の変更として記録済み。 */
+  /** 起動しないことにした出来事の記録に、理由を書き足す。記録が無いか、もう知らせていれば 1 件足す。 */
   const recordSkipped = (
     env: string,
     events: readonly CosEvent[],
@@ -288,9 +314,83 @@ export const createCosEvents = (deps: {
     unread: boolean,
     tx: Db,
   ) => {
-    for (const event of events)
-      if (event.kind !== "review")
-        record(env, event, `${LABELS[event.kind]}（${reason}）`, unread, tx);
+    const cos = activeCosOf(tx, env);
+    if (cos === undefined) return;
+    for (const [index, event] of events.entries()) {
+      // 同じ担当の同時に待っている承認は、1 件の記録を共有する
+      if (
+        event.entry !== undefined &&
+        events.findIndex((other) => other.entry?.key === event.entry?.key) !==
+          index
+      )
+        continue;
+      const { key, text, ...rest } = event.entry ?? newEntryOf(event, tx);
+      const next: ThreadNoteEntry = {
+        ...rest,
+        key:
+          isWait(event) && event.chatId && event.questionId
+            ? waitKey(event.chatId, event.questionId, event.kind)
+            : key,
+        text:
+          event.kind === "review"
+            ? `${text} / ${reason}`
+            : `${text}（${reason}）`,
+      };
+      const amended = amendThreadNoteEntry(tx, cos.id, key, next, { unread });
+      if (Result.isFailure(amended)) onError(amended.error);
+      else if (!amended.value) append(tx, cos.id, next, unread);
+    }
+  };
+  const newEntryOf = (event: CosEvent, tx: Db): ThreadNoteEntry => ({
+    key: `worker:${event.chatId ?? event.taskId}:${crypto.randomUUID()}`,
+    text: lineOf(event, tx, LABELS[event.kind]),
+    taskId: event.taskId,
+    ...(event.chatId === undefined ? {} : { chatId: event.chatId }),
+  });
+
+  const RESOLVED = "その後に対応が進みました";
+  /** 送る前に別の出来事に代わった担当の状況を、済んだものとして記録する。残っている待ちと共有する記録は変えない。 */
+  const recordResolved = (
+    env: string,
+    state: CosEventState,
+    events: readonly CosEvent[],
+    tx: Db,
+  ) =>
+    recordSkipped(
+      env,
+      events.filter(
+        ({ kind, entry }) =>
+          // 「要確認」は、状態の変更としてそのまま残す
+          kind !== "review" &&
+          !(
+            entry !== undefined &&
+            state.pending.some((other) => other.entry?.key === entry.key)
+          ),
+      ),
+      RESOLVED,
+      false,
+      tx,
+    );
+
+  /** 出来事を記録し、CoS の AI に知らせる順番に入れる。 */
+  const enqueue = (
+    env: string,
+    state: CosEventState,
+    event: Omit<CosEvent, "at" | "retries" | "entry">,
+    tx: Db,
+  ) => {
+    const shared = isWait(event)
+      ? state.pending.find(
+          (other) =>
+            other.kind === event.kind &&
+            other.chatId === event.chatId &&
+            other.questionId === event.questionId,
+        )?.entry
+      : undefined;
+    const next: CosEvent = { ...event, at: now(), retries: 0, entry: shared };
+    recordResolved(env, state, putCosEvent(state, next), tx);
+    // 知らせるまでは未読にしない。報告が終わったときか、知らせないと決めたときに未読にする
+    next.entry ??= record(env, event, LABELS[event.kind], false, tx);
   };
 
   const guard = <T>(run: () => T): T | undefined => {
@@ -342,23 +442,26 @@ export const createCosEvents = (deps: {
     changeCosEvents(db, env, (state, tx) => {
       delete state.watching[chatId];
       // 承認や質問は、この回答の終わりで無くなった
-      state.pending = state.pending.filter(
-        (event) => event.kind === "review" || event.chatId !== chatId,
-      );
+      const ended = (event: CosEvent) =>
+        event.kind !== "review" && event.chatId === chatId;
+      const dropped = state.pending.filter(ended);
+      state.pending = state.pending.filter((event) => !ended(event));
+      recordResolved(env, state, dropped, tx);
       const event = { taskId: task.id, chatId };
       if (outcome === "aborted")
-        record(env, event, "利用者が回答を止めました", false, tx);
-      else if (!requested) record(env, event, LABELS[kind], false, tx);
+        record(
+          env,
+          event,
+          "利用者が回答を止めました",
+          false,
+          tx,
+          requested ? undefined : directKey(chatId),
+        );
+      else if (!requested)
+        record(env, event, LABELS[kind], false, tx, directKey(chatId));
       else if (!readAuto(tx, env).events)
         record(env, event, LABELS[kind], true, tx);
-      else
-        putCosEvent(state, {
-          ...event,
-          kind,
-          questionId: question.id,
-          at: now(),
-          retries: 0,
-        });
+      else enqueue(env, state, { ...event, kind, questionId: question.id }, tx);
     });
   };
 
@@ -431,19 +534,21 @@ export const createCosEvents = (deps: {
     return busy ? "later" : "ready";
   };
 
-  const messageOf = (events: readonly CosEvent[], tx: Db) =>
-    withSender(
+  const messageOf = (events: readonly CosEvent[], tx: Db) => {
+    const entries = events
+      .map((event) => event.entry ?? newEntryOf(event, tx))
+      // 同じ担当が複数の承認を待っていても 1 件にする
+      .filter(
+        ({ key }, index, all) =>
+          all.findIndex((other) => other.key === key) === index,
+      );
+    return withSender(
       [
         {
           type: "text" as const,
           text: [
             "担当とタスクの状況が変わりました。",
-            // 同じ担当が複数の承認を待っていても 1 行にする
-            ...new Set(
-              events.map(
-                (event) => `- ${lineOf(event, tx, LABELS[event.kind])}`,
-              ),
-            ),
+            ...entries.map(({ text }) => `- ${text}`),
           ].join("\n"),
         },
       ],
@@ -460,8 +565,10 @@ export const createCosEvents = (deps: {
             taskId,
             ...(chatId === undefined ? {} : { chatId }),
           })),
+        entries,
       },
     );
+  };
 
   /** 今送るイベントを取り出す。すぐに続きが来そうで、まだ送らないときは "wait"。 */
   const takeEvents = (
@@ -484,18 +591,9 @@ export const createCosEvents = (deps: {
       ({ chatId }) => chatId !== undefined && workerOf(chatId, tx)?.env === env,
     );
     const ready = pick("ready");
-    recordSkipped(
-      env,
-      // 同じ担当のほかの待ちをこれから知らせるなら、済んだ待ちは記録しない
-      stale.filter(
-        ({ chatId }) => !ready.some((event) => event.chatId === chatId),
-      ),
-      "その後に対応が進みました",
-      false,
-      tx,
-    );
     const later = pick("later");
     state.pending = [...ready, ...later];
+    recordResolved(env, state, stale, tx);
     if (ready.length === 0) return undefined;
     const at = now();
     const times = ready.map((event) => event.at);
@@ -771,14 +869,12 @@ export const createCosEvents = (deps: {
       const worker = workerOf(chatId, tx);
       const outcome = outcomeOf(questionId);
       if (worker?.env === env && outcome.sent)
-        putCosEvent(state, {
-          kind: outcome.kind,
-          taskId: worker.task.id,
-          chatId,
-          questionId,
-          at: now(),
-          retries: 0,
-        });
+        enqueue(
+          env,
+          state,
+          { kind: outcome.kind, taskId: worker.task.id, chatId, questionId },
+          tx,
+        );
     }
   };
   /** 途切れた報告と、見守っていた担当の結果を、送り直せるように戻す。 */
@@ -889,6 +985,8 @@ export const createCosEvents = (deps: {
             { taskId: task.id, chatId },
             LABELS[kindOf(latest.toolName)],
             true,
+            db,
+            waitKey(chatId, question.id, kindOf(latest.toolName)),
           );
         return;
       }
@@ -908,16 +1006,21 @@ export const createCosEvents = (deps: {
           const kind = kindOf(toolName);
           const event = { taskId: task.id, chatId };
           if (!readAuto(tx, env).events)
-            record(env, event, LABELS[kind], true, tx);
+            record(
+              env,
+              event,
+              LABELS[kind],
+              true,
+              tx,
+              waitKey(chatId, watched.questionId, kind),
+            );
           else
-            putCosEvent(state, {
-              ...event,
-              kind,
-              questionId: watched.questionId,
-              approvalId,
-              at: now(),
-              retries: 0,
-            });
+            enqueue(
+              env,
+              state,
+              { ...event, kind, questionId: watched.questionId, approvalId },
+              tx,
+            );
         }
       });
     });

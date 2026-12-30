@@ -12,7 +12,7 @@ import {
   type AnswerSaveFailure,
   saveAnswer,
 } from "../../src/chat/save-answer.ts";
-import { threadNoteOf } from "../../src/chat/thread-note.ts";
+import { TASK_EVENT_TITLE, threadNoteOf } from "../../src/chat/thread-note.ts";
 import { DatabaseError } from "../../src/db/chat-repository.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
 import {
@@ -24,10 +24,7 @@ import type { QueryFunction } from "../../src/provider/index.ts";
 import { createCosAuto } from "../../src/task/cos-auto.ts";
 import { createCosDelegations } from "../../src/task/cos-delegations.ts";
 import { createCosTools } from "../../src/task/cos-tools.ts";
-import {
-  appendThreadNote,
-  COS_NOTE_TITLE,
-} from "../../src/task/thread-notes.ts";
+import { appendThreadNote } from "../../src/task/thread-notes.ts";
 import { createTestContext } from "../helpers/context.ts";
 import { loadFixture } from "../provider/fake-query.ts";
 
@@ -222,7 +219,7 @@ const setup = (
       unwrap(
         appendThreadNote(db, id, {
           kind: "note",
-          title: COS_NOTE_TITLE,
+          title: TASK_EVENT_TITLE,
           entries: [{ key: "k", text: "別の担当の状態の変更" }],
           createdAt: new Date().toISOString(),
         }),

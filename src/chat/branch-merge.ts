@@ -20,6 +20,7 @@ import {
 import { geminiTurns } from "./gemini-context.ts";
 import { geminiQuestionOf, geminiQuestionText } from "./gemini-question.ts";
 import { noteRefsOf, questionTextOf, quotesOf } from "./quote.ts";
+import { shownTaskEvents } from "./task-events.ts";
 import { threadNoteOf, threadNoteSummary } from "./thread-note.ts";
 
 /**
@@ -171,6 +172,8 @@ export const buildBranchTranscriptDetails = (
   messages: readonly MessageRow[],
   options?: { includeGemini: boolean },
 ): { text: string; sideReceiptKeys: string[] } => {
+  // 自動の報告の知らせに書いてある出来事を、記録と重ねて渡さない
+  const { notes } = shownTaskEvents(messages);
   const entries = messages.flatMap(
     (message): { text: string; sideReceiptKey?: string | undefined }[] => {
       const parts = message.parts as { type: string; data?: unknown }[];
@@ -196,8 +199,9 @@ export const buildBranchTranscriptDetails = (
         const gemini = geminiQuestionOf(message);
         if (gemini) return [{ text: geminiQuestionText(gemini) }];
       }
-      const note = threadNoteOf(parts);
-      if (note !== undefined) {
+      if (threadNoteOf(parts) !== undefined) {
+        const note = notes.get(message);
+        if (note === undefined) return [];
         return [
           {
             text: `<turn role="thread-note">\n${truncate(threadNoteSummary(note), MAX_MESSAGE_LENGTH)}\n</turn>`,

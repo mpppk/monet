@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import {
   COS_ACTION_NOTE_TITLE,
   COS_REPLY_NOTE_TITLE,
+  TASK_EVENT_TITLE,
   type ThreadNoteData,
   type ThreadNoteEntry,
   type ThreadNoteReply,
@@ -46,15 +47,41 @@ const NoteCard = ({
   </section>
 );
 
-/** 自動の報告を始めるために monet が送ったメッセージ（送信元が event）。利用者の発言ではない（#1274）。 */
-export const TaskEventItem = ({ children }: { children: ReactNode }) => (
-  <NoteCard heading="タスクイベント" data-task-event>
+/**
+ * 自動の報告を始めるために monet が送ったメッセージ（送信元が event）。利用者の発言ではない（#1274）。
+ * 知らせた出来事を持つなら、AI を起動しない記録と同じ一覧で出す。持たない以前のものは本文を出す。
+ */
+export const TaskEventItem = ({
+  shown,
+  onOpenChat,
+  children,
+}: {
+  shown?: { entries: ThreadNoteEntry[]; repeated: number } | undefined;
+  onOpenChat?: ((chatId: string) => void) | undefined;
+  /** 本文。 */
+  children: ReactNode;
+}) => (
+  <NoteCard heading={TASK_EVENT_TITLE} data-task-event>
     {/* 質問と同じく、短ければ回答を読む間も上端に残す（sticky-question.ts が測る） */}
     <div
       data-user-message-body
-      className="whitespace-pre-wrap [overflow-wrap:anywhere]"
+      className={cn(
+        "[overflow-wrap:anywhere]",
+        shown === undefined && "whitespace-pre-wrap",
+      )}
     >
-      {children}
+      {shown === undefined ? (
+        children
+      ) : (
+        <>
+          <EntryList entries={shown.entries} onOpenChat={onOpenChat} />
+          {shown.repeated > 0 && (
+            <p className="text-muted-foreground">
+              途切れた自動の報告をやり直します（{shown.repeated} 件）。
+            </p>
+          )}
+        </>
+      )}
     </div>
   </NoteCard>
 );
@@ -189,6 +216,32 @@ const NoteEntry = ({
   );
 };
 
+const EntryList = ({
+  entries,
+  title,
+  onOpenChat,
+}: {
+  entries: readonly ThreadNoteEntry[];
+  /** 記録の見出し。出し方の違う記録を見分ける。 */
+  title?: string | undefined;
+  onOpenChat: ((chatId: string) => void) | undefined;
+}) =>
+  entries.length > 0 && (
+    <ul data-thread-note-entries className="flex flex-col gap-1">
+      {entries.map((entry) => (
+        <NoteEntry
+          key={entry.key}
+          entry={entry}
+          action={
+            title === COS_ACTION_NOTE_TITLE ? cosActionOf(entry) : undefined
+          }
+          reply={title === COS_REPLY_NOTE_TITLE ? cosReplyOf(entry) : undefined}
+          onOpenChat={onOpenChat}
+        />
+      ))}
+    </ul>
+  );
+
 /**
  * スレッド末尾へ自動で追記された記録カード（#851）。
  * 定時更新ルーティンなど別スレッドからのタスク状態変更を、AI を起動せずに表示する。
@@ -247,17 +300,11 @@ export const ThreadNoteItem = ({
           </div>
         )}
       {data.entries !== undefined && (
-        <ul data-thread-note-entries className="flex flex-col gap-1">
-          {data.entries.map((entry) => (
-            <NoteEntry
-              key={entry.key}
-              entry={entry}
-              action={actions ? cosActionOf(entry) : undefined}
-              reply={replies ? cosReplyOf(entry) : undefined}
-              onOpenChat={onOpenChat}
-            />
-          ))}
-        </ul>
+        <EntryList
+          entries={data.entries}
+          title={data.title}
+          onOpenChat={onOpenChat}
+        />
       )}
       {data.body !== undefined && data.body.trim() !== "" && (
         <div data-thread-note-body>

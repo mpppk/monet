@@ -1,8 +1,8 @@
 /**
  * タスクの状態が変わったとき、会話の末尾へ自動で記録（`data-thread-note`）を書き込む。
  *
- * - 環境の CoS の会話へ、状態の変更を一覧にして書く（#1243）。CoS 自身の変更は書かない
- * - 利用者以外の操作で「要確認」になったら、CoS の AI を起動するイベントも残す（#1244。cos-events.ts が送る）
+ * - 環境の CoS の会話へ、状態の変更をタスクイベントとして書く（#1243）。CoS 自身の変更は書かない
+ * - そのうち利用者以外の操作で「要確認」になったものは、CoS の AI を起動する対象にする（#1244。cos-events.ts が送る）
  * - 定時更新などの別スレッドからの変更は、変更前の状態または進捗メモを更新していた依頼元スレッドへも書く（#851）。
  *   依頼元が CoS なら、上の記録だけにする
  * - AI は起動せず、assistant メッセージ（`sdkUuid: null`）を末尾に追記して未読（`unreadToken`）にする
@@ -14,8 +14,10 @@ import { and, desc, eq, gt, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { cosChatId } from "../chat/cos.ts";
 import {
   statusChangeText,
+  TASK_EVENT_TITLE,
   THREAD_NOTE_PART,
   type ThreadNoteData,
+  type ThreadNoteEntry,
   threadNoteOf,
 } from "../chat/thread-note.ts";
 import { DatabaseError } from "../db/chat-repository.ts";
@@ -64,7 +66,8 @@ const sourceLabelOf = (db: Db, chat: ChatRow): string => {
 
 /**
  * 会話の末尾に `data-thread-note` を 1 件追記し、未読（`unreadToken`）にする。
- * 会話の末尾が、まだ AI に渡していない同じ見出しの一覧（`entries`）なら、新しく足さずにまとめる（#1214）。
+ * まだ AI に渡していない同じ見出しの一覧（`entries`）が末尾にあれば、新しく足さずにまとめる（#1214）。
+ * 末尾との間にほかの見出しの記録だけがあるときも同じ。
  * `batch` があれば、間に別の記録が入っていても、同じ操作の一覧にまとめる（#1278）。
  * 利用者自身の操作の記録など、知らせる必要がなければ `unread: false` で未読にしない。
  * AI は起動しない。対象が存在しない・アーカイブ済み・タスク管理スレッドなら何もせず `written: false` を返す。
@@ -115,7 +118,7 @@ export const appendThreadNote = (
                 .orderBy(desc(messages.seq))
                 .get()
             : undefined;
-          if (data.batch !== undefined && tail !== undefined) {
+          if (tail !== undefined) {
             const lastUser = tx
               .select({ seq: messages.seq })
               .from(messages)
@@ -125,24 +128,35 @@ export const appendThreadNote = (
               .orderBy(desc(messages.seq))
               .get();
             // 質問より前の記録は AI に渡したあとなので、足さない
+            const undelivered = tx
+              .select()
+              .from(messages)
+              .where(
+                and(
+                  eq(messages.chatId, target.id),
+                  gt(messages.seq, lastUser?.seq ?? -1),
+                ),
+              )
+              .orderBy(desc(messages.seq))
+              .all();
+            // 開始と回答の終了のように、違う見出しの記録が交互に起きても細切れにしない。回答はまたがない
+            const answer = undelivered.findIndex(
+              ({ parts }) => threadNoteOf(parts) === undefined,
+            );
+            const recent =
+              answer === -1 ? undelivered : undelivered.slice(0, answer);
             tail =
-              tx
-                .select()
-                .from(messages)
-                .where(
-                  and(
-                    eq(messages.chatId, target.id),
-                    gt(messages.seq, lastUser?.seq ?? -1),
-                  ),
-                )
-                .orderBy(desc(messages.seq))
-                .all()
-                .find(({ parts }) => {
-                  const note = threadNoteOf(parts);
-                  return (
-                    note?.batch === data.batch && note?.title === data.title
-                  );
-                }) ?? tail;
+              data.batch === undefined
+                ? recent.find(({ parts }) => {
+                    const note = threadNoteOf(parts);
+                    return note?.title === data.title && note?.entries;
+                  })
+                : (undelivered.find(({ parts }) => {
+                    const note = threadNoteOf(parts);
+                    return (
+                      note?.batch === data.batch && note?.title === data.title
+                    );
+                  }) ?? recent[0]);
           }
           const previous =
             tail?.role === "assistant" && tail.seq >= target.inheritedCount
@@ -203,6 +217,61 @@ export const appendThreadNote = (
   });
 };
 
+/**
+ * 会話の記録にある key の出来事を、next に書き換える。同じ記録に next と同じ key の古い出来事があれば置き換える。
+ * 記録に無いときと、自動の報告の知らせに書いて会話に送ったあとは、何もせず false を返す。
+ */
+export const amendThreadNoteEntry = (
+  db: Db,
+  chatId: string,
+  key: string,
+  next: ThreadNoteEntry,
+  options: { unread: boolean; now?: () => Date },
+): Result.Result<boolean, DatabaseError> =>
+  Result.try({
+    try: () =>
+      db.transaction(
+        (tx) => {
+          const rows = tx
+            .select()
+            .from(messages)
+            .where(
+              and(
+                eq(messages.chatId, chatId),
+                sql`instr(${messages.parts}, ${key}) > 0`,
+              ),
+            )
+            .orderBy(desc(messages.seq))
+            .all();
+          if (rows.some(({ role }) => role === "user")) return false;
+          for (const { id, parts } of rows) {
+            const note = threadNoteOf(parts);
+            if (!note?.entries?.some((entry) => entry.key === key)) continue;
+            const entries = note.entries
+              .filter((entry) => entry.key === key || entry.key !== next.key)
+              .map((entry) => (entry.key === key ? next : entry));
+            tx.update(messages)
+              .set({
+                parts: [{ type: THREAD_NOTE_PART, data: { ...note, entries } }],
+              })
+              .where(eq(messages.id, id))
+              .run();
+            tx.update(chats)
+              .set({
+                ...(options.unread ? { unreadToken: crypto.randomUUID() } : {}),
+                updatedAt: options.now?.() ?? new Date(),
+              })
+              .where(eq(chats.id, chatId))
+              .run();
+            return true;
+          }
+          return false;
+        },
+        { behavior: "immediate" },
+      ),
+    catch: (cause) => new DatabaseError({ cause }),
+  });
+
 /** 変更前の `fieldEdits` から、状態変更を依頼した元の会話（status を優先、無ければ progress_note）を選ぶ。 */
 const requesterEditOf = (
   before: TaskRow,
@@ -236,12 +305,9 @@ const SOURCE_LABELS: Record<TaskUpdateSource, string> = {
   auto: "自動",
 };
 
-/** CoS の会話に、状態の変更と担当の状況を 1 件にまとめて書く記録の見出し。 */
-export const COS_NOTE_TITLE = "タスクと担当の記録";
-
 /**
  * 環境の CoS の会話に、タスクの状態の変更を記録する（#1243）。AI は起動しない。
- * CoS を開いたことがない環境には書かない（会話を作らない）。
+ * CoS を開いたことがない環境には書かない（会話を作らない）。書いた出来事を返す。
  */
 const recordInCos = (
   db: Db,
@@ -250,12 +316,12 @@ const recordInCos = (
   origin: TaskUpdateOrigin,
   originChat: ChatRow | undefined,
   options: { now: () => Date; newId: () => string },
-): Result.Result<void, DatabaseError> => {
-  if (after.environmentId === null) return Result.succeed();
+): Result.Result<ThreadNoteEntry | undefined, DatabaseError> => {
+  if (after.environmentId === null) return Result.succeed(undefined);
   const cosId = cosChatId(after.environmentId);
   // CoS 自身（分岐した会話を含む）の変更は、その会話のやり取りに残っている
   if (originChat !== undefined && threadIdOf(originChat) === cosId)
-    return Result.succeed();
+    return Result.succeed(undefined);
   const by = [
     originChat === undefined
       ? SOURCE_LABELS[origin.source]
@@ -268,32 +334,31 @@ const recordInCos = (
     beforeStatus: before.status,
     afterStatus: after.status,
   };
+  const entry: ThreadNoteEntry = {
+    // 同じタスクが続けて変わっても、途中の変更と理由を残す
+    key: `${after.id}:${options.newId()}`,
+    text: [
+      `${statusChangeText(statusChange)}（${by}）`,
+      ...(reason === "" ? [] : [`理由: ${reason}`]),
+    ].join(" / "),
+    taskId: after.id,
+    ...(originChat === undefined ? {} : { chatId: originChat.id }),
+    statusChange,
+  };
   return Result.pipe(
     appendThreadNote(
       db,
       cosId,
       {
         kind: "note",
-        title: COS_NOTE_TITLE,
-        entries: [
-          {
-            // 同じタスクが続けて変わっても、途中の変更と理由を残す
-            key: `${after.id}:${options.newId()}`,
-            text: [
-              `${statusChangeText(statusChange)}（${by}）`,
-              ...(reason === "" ? [] : [`理由: ${reason}`]),
-            ].join(" / "),
-            taskId: after.id,
-            ...(originChat === undefined ? {} : { chatId: originChat.id }),
-            statusChange,
-          },
-        ],
+        title: TASK_EVENT_TITLE,
+        entries: [entry],
         createdAt: (after.progressUpdatedAt ?? options.now()).toISOString(),
       },
       // 利用者が画面で変えたものは、未読として知らせない
       { ...options, unread: !isUserUpdate(origin) },
     ),
-    Result.map(() => undefined),
+    Result.map(({ written }) => (written ? entry : undefined)),
   );
 };
 
@@ -345,6 +410,7 @@ export const createTaskThreadNoteWriterForDb = (
           taskId: after.id,
           chatId: originChat?.id,
           external: origin.source === "mcp",
+          entry: Result.isSuccess(recorded) ? recorded.value : undefined,
           at: now().getTime(),
         });
 
