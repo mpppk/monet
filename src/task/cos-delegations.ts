@@ -215,9 +215,9 @@ export const proposeSchema = proposalSchema
   })
   .strict();
 export const COS_TASKS_DESCRIPTION =
-  "この環境のタスクの一覧。各タスクの status は仕事の状態、workers は担当の会話ごとの状況で、state の「回答終了」は仕事の完了を意味しない。last_answer は最後の回答の短い要約、open_questions は確認できた未回答の質問の数（無くても質問が無いとは限らない）、queued は予約の件数。progress は抜粋なので、書き換える前に task_id で全文を読む。details_omitted は workers と progress を省いた印。status（複数可。unfinished は完了以外）で tasks だけを絞り込める。この会話の未開始の提案（proposals）と担当の予約（queues。paused は一時停止中）も返す。一覧で足りなければ、task_ids に必要なタスクだけをまとめて指定して詳細を読む（20 件まで。remaining_task_ids があれば続けて指定）。task_id は 1 件の進捗・関連リンク・担当の状態と回答、proposal_id は未開始の提案の全文、chat_id は担当の最後の質問と回答の全文（続きは next_offset を offset に指定）、archived: true はアーカイブ済みのタスクの一覧。";
+  "この環境のタスクの一覧。各タスクの status は仕事の状態、workers は担当の会話ごとの状況（omitted_workers は省いた会話の数）で、state の「回答終了」は仕事の完了を意味しない。last_answer は最後の回答の短い要約、open_questions は確認できた未回答の質問の数（無くても質問が無いとは限らない）、queued は予約の件数。progress は抜粋なので、書き換える前に task_id で全文を読む。details_omitted は workers と progress を省いた印。status（複数可。unfinished は完了以外）で tasks だけを絞り込める。この会話の未開始の提案（proposals）と担当の予約（queues。paused は一時停止中）も返す。一覧で足りなければ、task_ids に必要なタスクだけをまとめて指定して詳細を読む（20 件まで。remaining_task_ids があれば続けて指定）。task_id は 1 件の進捗・関連リンク・担当の状態と回答、proposal_id は未開始の提案の全文、chat_id は担当の最後の質問と回答の全文（続きは next_offset を offset に指定）、archived: true はアーカイブ済みのタスクの一覧。";
 const PROPOSE_WORK =
-  "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。既存担当に送る場合のみ chat_id を指定。先に終わっている必要がある作業があるときだけ、前提の既存タスクをすべて after_task_ids、理由を after_reason に指定（全部の完了を待つ。「全タスク完了後」なら、cos_tasks で確かめた対象を 1 件ずつ列挙し、依頼先自身は除く）。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（after_task_ids は一覧ごと置き換え。chat_id・after_task_ids・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。";
+  "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。独立した新しい作業では、タスクに担当の会話があっても chat_id を省く（開始時に、そのタスクに新しいスレッドを 1 つ作る。ほかの会話の内容は伝わらないので、必要な背景を background と sources に書く）。前に頼んだ作業の続き・修正では、その作業をした元の会話の chat_id を指定する。先に終わっている必要がある作業があるときだけ、前提の既存タスクをすべて after_task_ids、理由を after_reason に指定（全部の完了を待つ。「全タスク完了後」なら、cos_tasks で確かめた対象を 1 件ずつ列挙し、依頼先自身は除く）。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（after_task_ids は一覧ごと置き換え。chat_id・after_task_ids・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。";
 export const PROPOSE_WORK_DESCRIPTION = `${PROPOSE_WORK}利用者の開始操作まで実行しない。`;
 /** はっきり依頼した作業を確認なしで開始する環境での説明（#1254）。 */
 export const PROPOSE_WORK_START_DESCRIPTION = `${PROPOSE_WORK}利用者が実行をはっきり頼んだ作業だけ、根拠にした今回の利用者の発言を start_quote にそのまま抜き出すと、確認なしで開始を登録する（登録済みの提案は proposal_id と start_quote だけでよい）。start_quote が無ければ、利用者の開始操作まで実行しない。`;
@@ -600,6 +600,7 @@ const createOverview = (db: Db, env: string) => {
     .select({
       id: chats.id,
       taskId: chats.taskId,
+      title: chats.title,
       status: chats.status,
       queuePaused: chats.queuePaused,
     })
@@ -634,6 +635,8 @@ const createOverview = (db: Db, env: string) => {
           const replies = waiting.get(chat.id);
           return {
             chat_id: chat.id,
+            // 続きを頼む会話を取り違えないよう、どの作業の会話かを示す
+            ...(chat.title ? { title: chat.title } : {}),
             state: workerState(chat.status, replies, last),
             ...(replies?.questions
               ? { open_questions: replies.questions }
@@ -869,7 +872,7 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
     if (row.sourceId !== sourceId)
       return "別の会話が登録した提案のため、この会話からは扱えません。";
     if (row.chatId)
-      return "すでに送信済みのため変更できません。変更は、担当への追加の依頼として chat_id を指定して新しく提案してください。";
+      return `すでに送信済みのため変更できません。この依頼の続き・修正は、送信先の chat_id（${row.chatId}）を指定して新しく提案してください。`;
     if (row.proposal.withdrawn)
       return "すでに取り下げた提案です。元に戻せるのは利用者だけです。";
     if (row.dismissed)

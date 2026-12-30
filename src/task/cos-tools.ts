@@ -351,7 +351,7 @@ export const createCosTools = (
       : [
           define(
             "send_to_thread",
-            "既存の担当の会話に、返答や短い連絡をそのまま送る。生成中・承認待ちなら予約になる。担当の承認や質問に、利用者が示していない答えを送らない。新しい作業は propose_work で提案する。",
+            "既存の担当の会話に、返答や短い連絡をそのまま送る。生成中・承認待ちなら予約になる。担当の承認や質問への返答は、尋ねている元の会話に、利用者が答えた内容だけを送る。作業の依頼（続き・修正を含む）は propose_work で提案する。",
             sendSchema,
             { ...WRITE, openWorldHint: true },
             async ({ chat_id, prompt }) => {
