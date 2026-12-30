@@ -21,6 +21,7 @@ import {
 import { noteModelFor } from "../lib/note-model.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { pathForWiki } from "../lib/route.ts";
+import { useScrollPosition } from "../lib/use-scroll-position.ts";
 import { useWikiPages } from "../lib/use-wiki-pages.ts";
 import { cn } from "../lib/utils.ts";
 import {
@@ -762,6 +763,8 @@ export const WikiPane = ({
 }) => {
   const [state, setState] = useState<State>({ status: "loading" });
   const panel = useRef<HTMLElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const loadedPage = state.status === "ready" ? state.page : undefined;
   const pageEnvironmentWiki = noteEnvironmentWiki(loadedPage, environmentWiki);
   const ownerChatId = noteOwnerChatId(loadedPage, chatId, chatById);
@@ -997,6 +1000,11 @@ export const WikiPane = ({
       </div>
     </header>
   );
+  useScrollPosition({
+    memoryKey: editing ? undefined : `side:note:${pageId}`,
+    viewport,
+    content,
+  });
   return (
     <aside
       ref={panel}
@@ -1057,8 +1065,11 @@ export const WikiPane = ({
       ) : (
         <>
           {header()}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-none [scrollbar-gutter:stable]">
-            <div className="flex flex-col gap-3 p-4">
+          <div
+            ref={viewport}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-y-none [scrollbar-gutter:stable]"
+          >
+            <div ref={content} className="flex flex-col gap-3 p-4">
               {state.status === "loading" && (
                 <p role="status" className="text-muted-foreground text-sm">
                   読み込み中…

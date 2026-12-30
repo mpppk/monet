@@ -174,7 +174,7 @@ import { TaskLinksContext } from "../lib/task-links.ts";
 import { collectEditedRelationGraphLinks } from "../lib/tool-display.ts";
 import { useUnreadAnswers } from "../lib/unread-answers.ts";
 import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
-import { useOpenAtBottom } from "../lib/use-open-at-bottom.ts";
+import { useScrollPosition } from "../lib/use-scroll-position.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
 import { cn } from "../lib/utils.ts";
 import {
@@ -2763,12 +2763,30 @@ export const ChatView = ({
       return shown > 0 || (busy && turn === latestTurn) ? [question.id] : [];
     });
 
+  /** 利用者が開いた、自動通知のまとまり。 */
+  const [openNotices, setOpenNotices] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
   const focusMessageId = focusMessage?.messageId;
   const focusIndex = messages.findIndex((m) => m.id === focusMessageId);
   const focusVisible = focusIndex >= 0 && focusIndex < visibleCount;
   // 会話を開いたら一番下を表示する。検索結果などから発言を開いたときは、その発言を優先する（#1259）
   const lastMessage = messages.at(-1);
-  const keepPosition = useOpenAtBottom({
+  // 戻る・進むで開いたときは、離れたときの位置と、開いていた回答を戻す
+  const chatPath = pathForChat(chat.id);
+  const keepPosition = useScrollPosition({
+    memoryKey: side ? `side:${chatPath}` : chatPath,
+    openAtBottom: true,
+    details: () => ({
+      open: toggleableIds.filter(isOpen),
+      closed: toggleableIds.filter((id) => !isOpen(id)).slice(-1),
+      notices: [...openNotices],
+    }),
+    onRestore: ({ open, closed, notices }) => {
+      setMany(open, true);
+      setMany(closed, false);
+      setOpenNotices(new Set(notices));
+    },
     root,
     viewport: transcript,
     content: transcriptContent,
@@ -2814,10 +2832,6 @@ export const ChatView = ({
 
   /** 折りたたむ自動通知。表示する順が決まってから入れる。 */
   const noticeFoldsRef = useRef<ReadonlyMap<string, NoticeFold>>(new Map());
-  /** 利用者が開いた、自動通知のまとまり。 */
-  const [openNotices, setOpenNotices] = useState<ReadonlySet<string>>(
-    new Set(),
-  );
   const setNoticesOpen = useCallback((key: string, open: boolean) => {
     setOpenNotices((current) => {
       const next = new Set(current);
