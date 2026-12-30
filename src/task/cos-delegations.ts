@@ -1553,6 +1553,8 @@ function workerReport(
   return {
     state,
     queued,
+    /** 予約が一時停止していて、利用者が再開するまで送られない。 */
+    paused: queued && chat.queuePaused && chat.status === "idle",
     answer,
     answerId: latest?.role === "assistant" ? latest.id : null,
     summary: excerpt.length > 160 ? `${excerpt.slice(0, 159)}…` : excerpt,

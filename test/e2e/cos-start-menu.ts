@@ -1,13 +1,52 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-/** 推奨アクションの「開始」の右隣の ⌄。 */
-export const startMenus = (scope: Locator) =>
-  scope.getByRole("button", { name: /の開始方法$/ });
+/** 一覧の行。始める前の提案と、開始済みの依頼の両方。 */
+export const rowOf = (scope: Locator, title: string) =>
+  scope.locator("[data-cos-action]").filter({ hasText: title }).first();
 
-/** 前提が未完了でない最初の提案を、⌄ のメニューから自動委任に登録する。 */
+/** 「開始」（すぐに始める）の再生アイコン。 */
+export const starts = (scope: Locator) =>
+  scope.getByRole("button", { name: /」を開始$/ });
+/** 「前提の完了後に開始」のアイコン。 */
+export const startsAfter = (scope: Locator) =>
+  scope.getByRole("button", { name: /」を前提の完了後に開始$/ });
+/** 始められる（まだ登録も送信もしていない）提案のアイコン。 */
+export const startable = (scope: Locator) =>
+  scope.getByRole("button", { name: /」を(前提の完了後に)?開始$/ });
+
+/** 開始済みの依頼の名前（担当の会話へのリンク）。 */
+export const started = (scope: Locator) =>
+  scope.locator("[data-cos-action] > a");
+/** 見出しに出す、担当の状態ごとの件数。 */
+export const counts = (scope: Locator) => scope.locator("[data-cos-counts]");
+
+export const rowMenu = (row: Locator) =>
+  row.getByRole("button", { name: /」のメニュー$/ });
+/** 行の「…」から項目を選ぶ。 */
+export const choose = async (row: Locator, name: string) => {
+  await rowMenu(row).click();
+  await row.getByRole("menuitem", { name, exact: true }).click();
+};
+/** 行の詳細を固定して開く。開いていればそのまま返す。 */
+export const openDetail = async (row: Locator) => {
+  const dialog = row.getByRole("dialog", { name: /」の詳細$/ });
+  if (!(await dialog.isVisible())) await choose(row, "詳細");
+  await expect(dialog).toBeVisible();
+  return dialog;
+};
+export const closeDetail = async (row: Locator) => {
+  await row.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
+  await expect(row.getByRole("dialog")).toHaveCount(0);
+};
+
+/** 前提が未完了でない最初の提案を、「…」のメニューから自動委任に登録する。 */
 export const startWhenReady = async (scope: Locator) => {
-  await startMenus(scope).first().click();
-  await scope.getByRole("menuitem", { name: "条件がそろったら開始" }).click();
+  const row = startable(scope).first().locator("xpath=ancestor::li[1]");
+  const id = await row.getAttribute("data-cos-action");
+  await choose(
+    scope.page().locator(`[data-cos-action="${id}"]`).first(),
+    "条件がそろったら開始",
+  );
 };
 
 export const call = async <T>(page: Page, path: string, json: object) => {
@@ -30,11 +69,10 @@ export const openProposals = async (page: Page) => {
     name: "設計",
     environmentId: env.id,
   });
-  await page.goto("/#token=e2e-token");
-  await page.getByRole("button", { name, exact: true }).hover();
-  await page
-    .getByRole("button", { name: `環境「${name}」のCoSを開く` })
-    .click();
+  const cos = await call<{ id: string }>(page, "environments/openCos", {
+    id: env.id,
+  });
+  await page.goto(`/c/${cos.id}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
   const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
   await box.fill("CoSの委任テスト 前提付き");

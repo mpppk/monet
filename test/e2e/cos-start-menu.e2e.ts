@@ -1,27 +1,34 @@
 import {
   call,
+  choose,
+  closeDetail,
+  counts,
+  openDetail,
   openProposals,
   openSideProposals,
   popOutSide,
-  startMenus,
+  rowMenu,
+  rowOf,
+  startable,
+  started,
+  starts,
+  startsAfter,
 } from "./cos-start-menu.ts";
 import { expect, type Locator, type Page, test } from "./fixtures.ts";
 
 const partsOf = (pane: Locator, title: string) => {
-  const card = pane
-    .getByRole("region", { name: "CoSの推奨アクション" })
-    .locator("[data-cos-action]")
-    .filter({ hasText: title })
-    .first();
+  const card = rowOf(
+    pane.getByRole("region", { name: "CoSの推奨アクション" }),
+    title,
+  );
   return {
     card,
-    start: card.getByRole("button", { name: "開始", exact: true }),
-    afterDone: card.getByRole("button", { name: "完了後に開始" }),
-    more: startMenus(card),
+    start: starts(card),
+    afterDone: startsAfter(card),
+    more: rowMenu(card),
     whenReady: card.getByRole("menuitem", { name: "条件がそろったら開始" }),
     now: card.getByRole("menuitem", { name: "完了を待たずに今すぐ開始" }),
-    waiting: card.getByText("自動委任 · 設計 の完了待ち"),
-    cancel: card.getByRole("button", { name: "自動委任を解除" }),
+    waiting: card.getByRole("button", { name: /」は開始待ち$/ }),
     after: card.getByRole("combobox", { name: "前提タスク" }),
   };
 };
@@ -41,10 +48,7 @@ const polls = async (page: Page) => {
     await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
 };
 
-const startedIn = (pane: Locator) =>
-  pane
-    .getByRole("region", { name: "開始済みアクション" })
-    .getByRole("button", { name: /^開始済みアクション / });
+const startedIn = (pane: Locator) => counts(pane);
 
 test("通常は「開始」ですぐに始め、⌄ のメニューから条件がそろったら始まるように登録する", async ({
   page,
@@ -59,8 +63,9 @@ test("通常は「開始」ですぐに始め、⌄ のメニューから条件�
   // キーボードでメニューを開ける。閉じただけでは登録も開始もしない
   await ci.start.focus();
   await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
   await expect(ci.more).toBeFocused();
-  await expect(ci.more).toHaveAccessibleName("「CI調査」の開始方法");
+  await expect(ci.more).toHaveAccessibleName("「CI調査」のメニュー");
   await page.keyboard.press("ArrowDown");
   await expect(ci.whenReady).toBeFocused();
   await expect(ci.whenReady).toBeInViewport({ ratio: 1 });
@@ -79,12 +84,13 @@ test("通常は「開始」ですぐに始め、⌄ のメニューから条件�
   // 前提を「なし」にすると「開始」に戻る。続けて押しても 1 回だけ、登録せずに始める
   const auth = partsOf(main, "認証調査");
   await expect(auth.afterDone).toBeVisible();
+  await openDetail(auth.card);
   await auth.after.selectOption("");
+  await closeDetail(auth.card);
   await expect(auth.afterDone).toHaveCount(0);
   await auth.start.dblclick();
-  await expect(
-    main.getByRole("region", { name: "CoSの推奨アクション" }),
-  ).toHaveCount(0, { timeout: 15000 });
+  await expect(startable(main)).toHaveCount(0, { timeout: 15000 });
+  await expect(started(main)).toHaveCount(2);
   expect(sent).toEqual({ act: 1, configure: 1 });
 });
 
@@ -97,7 +103,7 @@ const expectAfterDone = async (page: Page, pane: Locator, designId: string) => {
   await expect(auth.afterDone).toBeEnabled({ timeout: 15000 });
   await expect(auth.start).toHaveCount(0);
   await expect(auth.afterDone).toHaveAccessibleDescription(
-    "前提が未完了 · 設計 の完了待ち",
+    /前提が未完了 · 設計 の完了待ち$/,
   );
   // 表示しているだけでは登録しない
   await polls(page);
@@ -107,21 +113,30 @@ const expectAfterDone = async (page: Page, pane: Locator, designId: string) => {
   // 続けて押しても 1 回だけ登録する
   await auth.afterDone.dblclick();
   await expect(auth.waiting).toBeVisible();
-  await expect(auth.more).toHaveCount(0);
-  await expect(auth.start).toBeDisabled();
+  await expect(auth.start).toHaveCount(0);
+  await expect(auth.waiting).toBeDisabled();
+  await expect(auth.card).toContainText("自動委任 · 設計 の完了待ち");
   expect(sent).toEqual({ act: 0, configure: 1 });
 
-  await auth.cancel.focus();
+  // 「…」のメニューから、キーボードで取り消す
+  await auth.more.focus();
+  await view.keyboard.press("Enter");
+  await expect(
+    auth.card.getByRole("menuitem", { name: "自動委任を解除" }),
+  ).toBeFocused();
+  await expect(auth.whenReady).toHaveCount(0);
   await view.keyboard.press("Enter");
   await expect(auth.waiting).toHaveCount(0);
+  await openDetail(auth.card);
   await expect(auth.after).toHaveValue(designId);
+  await closeDetail(auth.card);
 
   // キーボードだけでも登録できる
   await auth.afterDone.focus();
   await view.keyboard.press("Enter");
   await expect(auth.waiting).toBeVisible();
   expect(sent).toEqual({ act: 0, configure: 3 });
-  await expect(startedIn(pane)).toHaveCount(0);
+  await expect(started(pane)).toHaveCount(0);
 
   await call(page, "tasks/updateProgress", { id: designId, status: "done" });
   await expect(startedIn(pane)).toContainText("1件", { timeout: 15000 });
@@ -145,13 +160,13 @@ test("登録を取り消したら、前提が完了しても始まらず「開�
   const { design, main } = await openProposals(page);
   const auth = partsOf(main, "認証調査");
   await auth.afterDone.click();
-  await auth.cancel.click();
+  await choose(auth.card, "自動委任を解除");
   await expect(auth.afterDone).toBeEnabled();
   await call(page, "tasks/updateProgress", { id: design.id, status: "done" });
   await expect(auth.start).toBeEnabled({ timeout: 8000 });
   await expect(auth.afterDone).toHaveCount(0);
   await polls(page);
-  await expect(startedIn(main)).toHaveCount(0);
+  await expect(started(main)).toHaveCount(0);
 });
 
 test("前提が未完了でも、⌄ のメニューからは待たずに始められる", async ({

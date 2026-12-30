@@ -186,6 +186,24 @@ test("担当への直接の指示と再起動で最新の結果を読み、進�
   expect(
     service.list(id, () => [{ toolName: "AskUserQuestion" }])[0]?.report?.state,
   ).toBe("入力待ち");
+  // 予約が残ったまま一時停止し、担当が動いていないときだけ、利用者の再開が要ると示す
+  const pausedWith = (status: typeof target.status, queued: boolean) => {
+    db.delete(queuedMessages).run();
+    if (queued)
+      db.insert(queuedMessages)
+        .values({ id: "q", chatId: target.id, position: 0, parts: [] })
+        .run();
+    state(status);
+    return report()?.paused;
+  };
+  expect(pausedWith("idle", true)).toBe(false);
+  db.update(chats)
+    .set({ queuePaused: true })
+    .where(eq(chats.id, target.id))
+    .run();
+  expect(pausedWith("idle", true)).toBe(true);
+  expect(pausedWith("running", true)).toBe(false);
+  expect(pausedWith("idle", false)).toBe(false);
   state("error");
   expect(report()?.state).toBe("エラー");
   state("idle");

@@ -188,8 +188,6 @@ test("CoS の回答を保存できなければ、登録した開始を理由付�
   await expect(page.locator("[data-thread-note]")).toContainText(
     "登録した回答を保存できなかったため",
   );
-  await expect(
-    page.getByRole("region", { name: "開始済みアクション" }),
-  ).toHaveCount(0);
+  await expect(panel.locator("[data-cos-action] > a")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("cos.png") });
 });
