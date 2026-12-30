@@ -142,13 +142,20 @@ const popOut = async (page: Page) => {
 /** 印は左端の縦線だけで、アイコンは付けない。 */
 const expectLine = async (row: Locator) => {
   await expect(row).toHaveAttribute("data-side-chat", "true");
-  expect(
-    await row.evaluate((element) => {
-      const line = getComputedStyle(element, "::after");
-      return [line.content, line.width, line.left];
-    }),
-  ).toEqual(['""', "2px", "0px"]);
-  await expect(row.locator(".lucide-panel-right")).toHaveCount(0);
+  const line = await row.evaluate((element) => {
+    const style = getComputedStyle(element, "::after");
+    return {
+      content: style.content,
+      width: style.width,
+      left: style.left,
+      height: Number.parseFloat(style.height),
+      color: style.backgroundColor,
+    };
+  });
+  expect(line).toMatchObject({ content: '""', width: "2px", left: "0px" });
+  expect(line.height).toBeGreaterThan(10);
+  expect(line.color).not.toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
+  await expect(row.locator('[class*="lucide-panel-right"]')).toHaveCount(0);
 };
 
 const expectMarked = async (page: Page, title: string, description: string) => {

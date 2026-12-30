@@ -202,7 +202,7 @@ const RowTooltip = ({
  * 同じ内容を、行のボタンの説明（aria-describedby）とツールチップで伝える。
  */
 const SIDE_CHAT_LINE =
-  "after:pointer-events-none after:absolute after:inset-y-1 after:left-0 after:w-0.5 after:rounded-full after:bg-sidebar-foreground/60 after:content-['']";
+  "after:pointer-events-none after:absolute after:inset-y-1 after:left-0 after:w-0.5 after:rounded-full after:bg-sidebar-foreground/60 forced-colors:after:bg-[Highlight] after:content-['']";
 
 const ChatItem = ({
   chat,
@@ -338,7 +338,7 @@ const ChatItem = ({
             triggerContent={
               <span
                 className={cn(
-                  "flex min-w-0 items-center gap-2",
+                  "flex min-w-0 items-center",
                   note !== undefined && "flex-1",
                 )}
               >
@@ -568,7 +568,7 @@ const TreeRow = ({
         triggerContent={
           <span
             className={cn(
-              "flex min-w-0 items-center gap-1.5",
+              "flex min-w-0 items-center",
               note !== undefined && "flex-1",
             )}
           >
