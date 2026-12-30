@@ -12,6 +12,8 @@ const toolName = (name: string) => `mcp__${TASK_MCP_SERVER_NAME}__${name}`;
 export const TASK_TOOL_NAMES = {
   cosTasks: toolName("cos_tasks"),
   proposeWork: toolName("propose_work"),
+  /** CoS から依頼を受けた担当の、前提待ちの登録。 */
+  waitForPrerequisites: toolName("wait_for_prerequisites"),
   startThread: toolName("start_thread"),
   sendToThread: toolName("send_to_thread"),
   /** 担当の一時停止中の予約の再開（CoS だけ）。 */
@@ -83,6 +85,8 @@ export const taskToolLabel = (name: string): string | undefined => {
       return "環境内のタスクと提案を確認する";
     case TASK_TOOL_NAMES.proposeWork:
       return "CoSの推奨アクションを作る・変更する";
+    case TASK_TOOL_NAMES.waitForPrerequisites:
+      return "前提タスクの完了を待つ";
     case TASK_TOOL_NAMES.startThread:
       return "スレッドを作って質問する";
     case TASK_TOOL_NAMES.sendToThread:

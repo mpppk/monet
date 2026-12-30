@@ -11,6 +11,9 @@ export const COS_ACTION_PHRASES: Record<ThreadNoteAction["kind"], string> = {
   dismissed: "を見送り",
   restored: "の取り下げを元に戻した",
   held: "を確認待ちに戻した",
+  waiting: "は前提の完了を待っています",
+  resumed: "の続きを自動で再開",
+  unwaited: "の前提待ちを終了",
 };
 
 /** #1274 より前の記録の、本文の始まり。 */
@@ -20,6 +23,9 @@ const LABELS: Record<ThreadNoteAction["kind"], RegExp> = {
   dismissed: /^見送り: /,
   restored: /^取り下げを元に戻した: /,
   held: /^CoS が登録した開始を確認待ちに戻した: /,
+  waiting: /^前提待ち: /,
+  resumed: /^前提の完了後に再開(?:（予約）)?: /,
+  unwaited: /^前提待ちを終了: /,
 };
 
 const isKind = (value: unknown): value is ThreadNoteAction["kind"] =>

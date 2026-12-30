@@ -58,6 +58,14 @@ import {
   describeCosResume,
   describeCosSend,
 } from "./cos-tools.ts";
+import {
+  describeWait,
+  isDelegatedTask,
+  WAIT_TOOL_DESCRIPTION,
+  WAIT_TOOL_NAME,
+  waitForPrerequisites,
+  waitSchema,
+} from "./cos-wait.ts";
 import { TASK_MCP_SERVER_NAME, TASK_TOOL_NAMES } from "./tool-names.ts";
 import {
   createTaskToolHandlers,
@@ -407,6 +415,16 @@ export const describeTaskToolApproval =
             ? describeCosSend
             : describeCosResume
         )(deps.cosDb, chatId, input);
+    }
+    if (
+      toolName === TASK_TOOL_NAMES.waitForPrerequisites &&
+      deps.cosDb !== undefined &&
+      chatId !== undefined
+    ) {
+      const chat = deps.chats.getChatRow(chatId);
+      return Result.isSuccess(chat) && chat.value.taskId !== null
+        ? describeWait(deps.cosDb, chat.value.taskId, input)
+        : undefined;
     }
     if (
       toolName === TASK_TOOL_NAMES.startThread ||
@@ -846,6 +864,22 @@ export const createChatTaskMcpServer = (
       ],
     });
   }
+  const { cosDb } = deps;
+  const { chatId, turn } = scope;
+  const waitTools =
+    cosDb !== undefined &&
+    chatId !== undefined &&
+    scope.taskId !== null &&
+    isDelegatedTask(cosDb, scope.taskId)
+      ? [
+          tool(
+            WAIT_TOOL_NAME,
+            WAIT_TOOL_DESCRIPTION,
+            waitSchema.shape,
+            async (args) => waitForPrerequisites(cosDb, chatId, turn, args),
+          ),
+        ]
+      : [];
   return createSdkMcpServer({
     name: TASK_MCP_SERVER_NAME,
     version: "1.0.0",
@@ -904,6 +938,7 @@ export const createChatTaskMcpServer = (
             ),
           ]
         : []),
+      ...waitTools,
       ...threadTools,
       ...routineTools,
     ],

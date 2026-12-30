@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { Result } from "@praha/byethrow";
-import { and, eq, isNotNull, isNull, like, ne, or } from "drizzle-orm";
+import { and, desc, eq, like } from "drizzle-orm";
 import * as z from "zod";
 import type { Db } from "../db/index.ts";
 import type { PreferencesRepository } from "../db/preferences-repository.ts";
@@ -11,8 +11,7 @@ import {
   chats,
   environments,
   cosDelegations as jobs,
-  queuedMessages,
-  taskChecklistItems,
+  messages,
   tasks,
 } from "../db/schema.ts";
 import {
@@ -20,20 +19,33 @@ import {
   autoConfig,
   type CosSettings,
   type cosSettingsInput,
+  prerequisiteIds,
   readAuto,
   saveAuto,
 } from "./cos-auto-entries.ts";
 import {
   cancelStart,
   type createCosDelegations,
+  endWaiting,
   holdStart,
   revisionOf,
   sourceOf,
   startBlocker,
   workersOfTask,
 } from "./cos-delegations.ts";
-import { answerStateOf } from "./cos-start.ts";
+import {
+  cancelledStart,
+  inspectPrerequisites,
+  pendingJobs,
+  type Unmet,
+  unmetText,
+  type WaitingJob,
+  waitingJobs,
+} from "./cos-prerequisites.ts";
+import { answerEndOf, answerStateOf } from "./cos-start.ts";
 import { plannedWorktree } from "./git-worktree.ts";
+import { prerequisitesOf, toIds } from "./prerequisite-ids.ts";
+import { openReplies } from "./reply-inbox.ts";
 
 export const autoChange = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stop") }),
@@ -41,18 +53,22 @@ export const autoChange = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("add"),
     requestId: z.string().uuid(),
-    after: z.string().min(1).nullable(),
+    after: prerequisiteIds,
     worktree: z.boolean().default(false),
     /** 画面で確認した提案の版。 */
     revision: z.number().int().nonnegative().default(0),
   }),
+  /** 送信済みの依頼の、担当の前提待ちをやめる。waitId は画面で見ていた前提待ち。 */
+  z.object({
+    kind: z.literal("unwait"),
+    requestId: z.string().uuid(),
+    waitId: z.string().min(1),
+  }),
 ]);
 /** 既存の担当への依頼を、その担当自身の一時停止中の予約が止めているときの待機理由。 */
 const PAUSED_QUEUE = "委任先の予約が一時停止中";
-/** 始められない理由。前提タスクの完了待ちは、画面から担当を開けるようにタスクの ID も持つ。 */
-type Unmet = string | { taskId: string; name: string };
-const unmetText = (why: Unmet | null) =>
-  why === null || typeof why === "string" ? why : `${why.name} の完了待ち`;
+/** 担当の最後の回答から、利用者への質問を取り出し終えていないときの待機理由。 */
+const CHECKING_QUESTIONS = "担当の回答に質問が無いかを確認しています";
 function directory(path: string) {
   try {
     return realpathSync(path);
@@ -80,6 +96,14 @@ export function createCosAuto(
   cwd: string,
   /** アプリ全体で、新しい会話の生成を始める空きがあるか。reserved は、これから始める数。 */
   hasCapacity: (reserved: number) => boolean,
+  /** 担当の最後の回答に、利用者への質問が無いかを確かめる。確かめ終わるまで、前提待ちの続きを送らない。 */
+  questions: {
+    checked: (chatId: string) => boolean;
+    check: (chatId: string) => void;
+  } = {
+    checked: () => true,
+    check: () => {},
+  },
 ) {
   // worktree を作っている依頼 ID と環境。同時実行数に数え、二重に作らない。
   const creating = new Map<string, string>();
@@ -102,20 +126,6 @@ export function createCosAuto(
     );
     holdCancelled(env);
   }
-  /** CoS が登録した開始を、確認待ちに戻す理由（#1254）。 */
-  function cancelled(row: typeof jobs.$inferSelect, start: string) {
-    if (!row.proposal.start) return null;
-    if (start !== "requested") return "毎回確認する設定に変わったため";
-    const state = answerStateOf(
-      db,
-      row.sourceId,
-      row.proposal.start.questionId,
-    );
-    if (state === "unsaved") return "登録した回答を保存できなかったため";
-    return state === "cancelled"
-      ? "登録した回答が最後まで終わらなかったため"
-      : null;
-  }
   /** 起動したときに呼ぶ。前のサーバが落ちて途中で終わった回答は、もう続かない。 */
   function recover() {
     for (const { key } of db
@@ -124,16 +134,60 @@ export function createCosAuto(
       .where(like(appState.key, `${AUTO_KEY_PREFIX}%`))
       .all())
       holdCancelled(key.slice(AUTO_KEY_PREFIX.length), true);
+    endCancelledWaits(true);
+  }
+  /**
+   * 担当の前提待ちを、続きを自動で送らずに終える理由。続けるなら null。
+   * 利用者が担当を止めた・回答が失敗したあとや、仕事が終わったあとに、勝手に動かさない。
+   */
+  function waitEnd(row: WaitingJob, restarted: boolean) {
+    const { questionId } = row.proposal.waiting;
+    if (
+      db.select().from(tasks).where(eq(tasks.id, row.taskId)).get()?.status ===
+      "done"
+    )
+      return "タスクが完了したため";
+    const latest = db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.chatId, row.chatId), eq(messages.role, "user")))
+      .orderBy(desc(messages.seq))
+      .get();
+    for (const id of new Set([questionId, latest?.id ?? questionId])) {
+      const state = answerEndOf(db, row.chatId, id);
+      // 登録したあとの /compact などは、本文が無くても正常に終わっている
+      if (state === "empty" && id !== questionId) continue;
+      if (state === "unsaved") return "担当の回答を保存できなかったため";
+      if (
+        state === "cancelled" ||
+        state === "empty" ||
+        (restarted && state === "answering")
+      )
+        return "担当の回答が最後まで終わらなかったため";
+    }
+    return null;
+  }
+  function endCancelledWaits(restarted = false) {
+    if (!waitingJobs(db).length) return;
+    db.transaction(
+      (tx) => {
+        for (const row of waitingJobs(tx)) {
+          const reason = waitEnd(row, restarted);
+          if (reason) endWaiting(tx, row, reason, true);
+        }
+      },
+      { behavior: "immediate" },
+    );
   }
   function holdCancelled(env: string, restarted = false) {
     db.transaction(
       (tx) => {
         const { entries, start } = readAuto(tx, env);
         if (!entries.length) return;
-        for (const row of pending(env)) {
+        for (const row of pendingJobs(tx, env)) {
           if (!entries.some((e) => e.id === row.id)) continue;
           const reason =
-            cancelled(row, start) ??
+            cancelledStart(tx, row, start) ??
             (restarted &&
             row.proposal.start &&
             answerStateOf(db, row.sourceId, row.proposal.start.questionId) ===
@@ -146,28 +200,6 @@ export function createCosAuto(
       { behavior: "immediate" },
     );
   }
-  function pending(env: string) {
-    return db
-      .select()
-      .from(jobs)
-      .where(
-        and(
-          eq(jobs.environmentId, env),
-          eq(jobs.dismissed, false),
-          isNull(jobs.chatId),
-        ),
-      )
-      .orderBy(jobs.createdAt)
-      .all()
-      .filter((j) => sourceOf(db, j.sourceId) === env);
-  }
-  function candidates(env: string) {
-    return db
-      .select()
-      .from(tasks)
-      .where(and(eq(tasks.environmentId, env), isNull(tasks.archivedAt)))
-      .all();
-  }
   /** 登録できなければ false か、利用者に見せる理由を返す。 */
   function configure(
     source: string,
@@ -177,8 +209,20 @@ export function createCosAuto(
       (tx) => {
         const env = sourceOf(tx, source);
         if (!env) return false;
+        if (change.kind === "unwait") {
+          const row = waitingJobs(tx, env).find(
+            (j) =>
+              j.id === change.requestId &&
+              j.sourceId === source &&
+              j.proposal.waiting.id === change.waitId,
+          );
+          if (!row)
+            return "前提待ちの状況が変わったため、取り消しませんでした。最新の表示を確認してください。";
+          endWaiting(tx, row, "利用者が取り消したため", false);
+          return true;
+        }
         const value = readAuto(tx, env),
-          rows = pending(env);
+          rows = pendingJobs(tx, env);
         value.entries = value.entries.filter((e) =>
           rows.some((j) => j.id === e.id),
         );
@@ -196,8 +240,11 @@ export function createCosAuto(
               .set({ proposal: cancelStart(tx, row.sourceId, row.proposal) })
               .where(eq(jobs.id, row.id))
               .run();
-        if (change.kind === "stop") value.entries = [];
-        else {
+        if (change.kind === "stop") {
+          value.entries = [];
+          for (const row of waitingJobs(tx, env))
+            endWaiting(tx, row, "自動委任を全停止したため", false);
+        } else {
           if (change.kind === "add") {
             const blocked = startBlocker(
               tx,
@@ -214,13 +261,15 @@ export function createCosAuto(
           if (!row) return false;
           value.entries = value.entries.filter((e) => e.id !== row.id);
           if (change.kind === "add") {
-            const list = candidates(env);
+            const { list, finished } = inspectPrerequisites(tx, env);
+            const after = prerequisiteIds.parse(change.after);
+            const exists = (id: string) => list.some((t) => t.id === id);
             if (
               row.error ||
-              (row.taskId && !list.some((t) => t.id === row.taskId)) ||
-              (change.after &&
-                (change.after === row.taskId ||
-                  !list.some((t) => t.id === change.after)))
+              (row.taskId && !exists(row.taskId)) ||
+              after.some(
+                (id) => id === row.taskId || !(exists(id) || finished(id)),
+              )
             )
               return false;
             const {
@@ -233,7 +282,7 @@ export function createCosAuto(
             const { revision } = proposal;
             value.entries.push({
               id: row.id,
-              after: change.after,
+              after,
               revision: revisionOf(row.proposal),
               // 既存の担当は今の作業場所のまま続け、作成済みの worktree はそのまま使う
               worktree:
@@ -270,37 +319,12 @@ export function createCosAuto(
   function status(source: string) {
     const env = sourceOf(db, source);
     if (!env) return null;
-    const { limit, worktree, start, entries } = readAuto(db, env);
-    const list = candidates(env);
-    const selected = (entries.length ? pending(env) : []).flatMap((row) => {
-      // 登録のあとで内容が変わった提案は、待機中として扱わない
-      const entry = entries.find(
-        (e) => e.id === row.id && e.revision === revisionOf(row.proposal),
-      );
-      return entry && !cancelled(row, start)
-        ? [{ row, after: entry.after, worktree: entry.worktree }]
-        : [];
-    });
+    const { limit, worktree } = readAuto(db, env);
+    const state = inspectPrerequisites(db, env);
+    const { list, known, finished, selected, resuming, active } = state;
     const root =
       db.select().from(environments).where(eq(environments.id, env)).get()
         ?.directories[0] ?? cwd;
-    const busy = db
-      .selectDistinct({
-        id: chats.id,
-        cwd: chats.cwd,
-        env: tasks.environmentId,
-        task: chats.taskId,
-        status: chats.status,
-        queued: isNotNull(queuedMessages.id),
-        paused: chats.queuePaused,
-      })
-      .from(chats)
-      .leftJoin(tasks, eq(tasks.id, chats.taskId))
-      .leftJoin(queuedMessages, eq(queuedMessages.chatId, chats.id))
-      .where(or(ne(chats.status, "idle"), isNotNull(queuedMessages.id)))
-      .all();
-    // 作業場所を使っている会話。止まった予約も、再開すると同じ場所で動くので含める。
-    const active = busy.filter((c) => c.status !== "error" || c.queued);
     // 同時実行の枠を使っている会話。止まった予約だけの会話は、再開するまで動かないので数えない。
     const occupying = active.filter(
       (c) =>
@@ -309,91 +333,12 @@ export function createCosAuto(
         (c.queued && !c.paused),
     );
     const now = Date.now();
-    function blocked(id: string, prerequisite: boolean): Unmet | null {
-      const task = list.find((t) => t.id === id);
-      if (!task) return "タスクが見つかりません";
-      if (task.status === "on_hold") return task.name + " は保留中";
-      if (task.snoozedUntil && task.snoozedUntil.getTime() > now)
-        return task.name + " はスヌーズ中";
-      if (busy.some((c) => c.task === id && c.status === "error"))
-        return task.name + " の担当が失敗しました";
-      if (task.status === "needs_review") return task.name + " は確認待ち";
-      // 委任先が「完了」でも始める。送信か予約を受け付けたときに act が「進行中」に戻す（#1290）
-      if (!prerequisite) return null;
-      if (task.status !== "done" || active.some((c) => c.task === id))
-        return { taskId: id, name: task.name };
-      if (
-        db
-          .select()
-          .from(taskChecklistItems)
-          .where(
-            and(
-              eq(taskChecklistItems.taskId, id),
-              eq(taskChecklistItems.done, false),
-            ),
-          )
-          .get()
-      )
-        return task.name + " のチェック項目が未完了";
-      return null;
-    }
-    // 前提タスク id が満たされていない理由。target は、これから始める委任先のタスク。
-    function unmet(
+    /** 利用枠・同時実行数・作業場所の都合で、今は送れない理由。target は送る先の既存の会話。 */
+    function crowded(
       id: string,
-      target: string | null,
-      seen = new Set<string>(),
-    ): Unmet | null {
-      if (id === target || seen.has(id))
-        return "前提タスクの依存が循環しています";
-      seen.add(id);
-      for (const next of selected) {
-        if (next.row.taskId !== id) continue;
-        if (next.row.error) return "前提の委任に失敗しました";
-        if (next.after) {
-          const error = unmet(next.after, target, seen);
-          if (error) return error;
-        }
-      }
-      seen.delete(id);
-      return blocked(id, true);
-    }
-    function reason({
-      row,
-      after,
-      worktree,
-    }: (typeof selected)[number]): Unmet | null {
-      if (row.error)
-        return "開始失敗。自動委任を解除すると、手動で再試行できます";
-      // 止める・やり直す時間を残すため、登録した回答が終わるまで始めない
-      if (
-        row.proposal.start &&
-        answerStateOf(db, row.sourceId, row.proposal.start.questionId) !==
-          "done"
-      )
-        return "CoS の回答が終わるのを待っています";
-      if (after) {
-        const error = unmet(after, row.taskId);
-        if (error) return error;
-      }
-      if (row.taskId) {
-        const error = blocked(row.taskId, false);
-        if (error) return error;
-      }
-      const target = row.proposal.chat_id
-        ? db
-            .select()
-            .from(chats)
-            .where(eq(chats.id, row.proposal.chat_id))
-            .get()
-        : null;
-      if (
-        row.proposal.chat_id &&
-        (!target ||
-          target.taskId !== row.taskId ||
-          target.archivedAt ||
-          target.branchArchivedAt)
-      )
-        return "委任先を確認してください";
+      target: typeof chats.$inferSelect | undefined,
+      path: string,
+    ): string | null {
       const defaults = preferences.runDefaults();
       const agent =
         target?.agent ??
@@ -411,19 +356,15 @@ export function createCosAuto(
       )
         return "利用枠が不足しています";
       const others = [...creating].filter(
-        ([id, e]) => e === env && id !== row.id,
+        ([other, e]) => e === env && other !== id,
       ).length;
       if (occupying.filter((c) => c.env === env).length + others >= limit)
         return "同時実行の上限に達しています";
       // 新しい会話は、全体の上限に当たると始められない。失敗にせず、空くまで待つ。
       // 既存の担当への依頼は、予約として空きを待つので止めない。
-      const reserved = [...creating.keys()].filter((id) => id !== row.id);
+      const reserved = [...creating.keys()].filter((other) => other !== id);
       if (!target && !hasCapacity(reserved.length))
         return "monet 全体の同時生成の上限に達しています";
-      const path =
-        target?.cwd ??
-        row.proposal.workspace?.path ??
-        (worktree ? plannedWorktree(root, row.id) : root);
       // 委任先の予約が止まっているだけなら、委任先自身を作業場所の重複として扱わず、
       // ほかの会話が止めていないかを先に調べる。
       const paused = active.some(
@@ -436,31 +377,126 @@ export function createCosAuto(
         return "作業場所が重なるため待機中";
       return paused ? PAUSED_QUEUE : null;
     }
+    const chatOf = (id: string, taskId: string | null) => {
+      const chat = db.select().from(chats).where(eq(chats.id, id)).get();
+      return chat?.taskId === taskId &&
+        !chat?.archivedAt &&
+        !chat?.branchArchivedAt
+        ? chat
+        : undefined;
+    };
+    /** 前提を調べる前に分かる、始められない理由。 */
+    function notYet(row: (typeof selected)[number]["row"]): string | null {
+      if (row.error)
+        return "開始失敗。自動委任を解除すると、手動で再試行できます";
+      // 止める・やり直す時間を残すため、登録した回答が終わるまで始めない
+      return row.proposal.start &&
+        answerStateOf(db, row.sourceId, row.proposal.start.questionId) !==
+          "done"
+        ? "CoS の回答が終わるのを待っています"
+        : null;
+    }
+    /** 前提が満たされたあとの、始められない理由。 */
+    function reason({
+      row,
+      worktree,
+    }: (typeof selected)[number]): string | null {
+      const busyTask = row.taskId ? state.blocked(row.taskId, false) : null;
+      if (busyTask) return busyTask.text;
+      const { chat_id, workspace } = row.proposal;
+      const target = chat_id ? chatOf(chat_id, row.taskId) : undefined;
+      if (chat_id && !target) return "委任先を確認してください";
+      return crowded(
+        row.id,
+        target,
+        target?.cwd ??
+          workspace?.path ??
+          (worktree ? plannedWorktree(root, row.id) : root),
+      );
+    }
+    /** 前提がそろったあとでも、待っている担当に続きを送れない理由。 */
+    const replies = resuming.length ? openReplies(db, env) : undefined;
+    function resumeReason(row: WaitingJob): string | null {
+      const { error } = row.proposal.waiting;
+      if (error)
+        return `再開できませんでした。担当の会話を確認してください（${error}）`;
+      const target = chatOf(row.chatId, row.taskId);
+      if (!target) return "担当の会話を確認してください";
+      if (target.status === "running" || target.status === "awaiting_approval")
+        return "担当の回答が終わるのを待っています";
+      // 利用者の判断を待っている間は、前提がそろっても動かさない
+      if (replies?.get(target.id)?.questions)
+        return "担当が利用者の回答を待っています";
+      if (!questions.checked(target.id)) return CHECKING_QUESTIONS;
+      const busyTask = state.blocked(row.taskId, false);
+      if (busyTask) return busyTask.text;
+      if (active.some((c) => c.id === target.id))
+        return "担当の予約が残っています";
+      return crowded(row.id, target, target.cwd);
+    }
+    /** 満たされていない前提。完了を待っているものには、その担当の会話を付ける。 */
+    const withWorkers = (unmet: readonly Unmet[]) =>
+      unmet.map(({ text, task }) => ({
+        text,
+        task: task
+          ? { ...task, chats: workersOfTask(db, env, task.taskId) }
+          : null,
+      }));
     const waiting = selected.map((item) => {
-      const why = reason(item);
+      const early = notYet(item.row);
+      const unmet = early ? [] : state.unmet(item.after, item.row.taskId);
+      const why = early ?? unmetText(unmet, item.after.length) ?? reason(item);
       return {
         id: item.row.id,
         after: item.after,
         worktree: item.worktree,
         creating: creating.has(item.row.id),
-        reason: unmetText(why),
-        /** 完了を待っている前提タスクと、その担当の会話。ほかの理由で待っているときは null。 */
-        prerequisite:
-          why !== null && typeof why !== "string"
-            ? { ...why, chats: workersOfTask(db, env, why.taskId) }
-            : null,
+        reason: why,
+        prerequisites: withWorkers(unmet),
         /** 予約を再開すれば待機が進む担当の会話。ほかの理由で待っているときは null。 */
         pausedChatId:
           why === PAUSED_QUEUE ? (item.row.proposal.chat_id ?? null) : null,
       };
     });
+    /** 送信したあとで、担当が前提の完了を待っている依頼。 */
+    const resumes = resuming.map((row) => {
+      const { id: waitId, after, note } = row.proposal.waiting;
+      const unmet = state.unmet(after, row.taskId);
+      return {
+        id: row.id,
+        waitId,
+        after,
+        note: note ?? null,
+        /** 送れなかったため、もう自動では再開しない。 */
+        failed: row.proposal.waiting.error !== undefined,
+        reason: unmetText(unmet, after.length) ?? resumeReason(row),
+        prerequisites: withWorkers(unmet),
+      };
+    });
     // 手動で開始する提案でも、同じ判定で前提が未完了だと示せるようにする
-    const choices = list.map(({ id, name }) => ({
-      id,
-      name,
-      unmet: unmetText(unmet(id, null)),
-    }));
-    return { worktree, choices, waiting };
+    const named = (rows: typeof known, archived: boolean) =>
+      rows.map(({ id, name }) => ({
+        id,
+        name,
+        archived,
+        unmet: unmetText(state.unmet([id], null), 1),
+      }));
+    // 完了してアーカイブした前提は、選び直しの候補には出さないが、名前を示せるように返す
+    const referenced = new Set(
+      pendingJobs(db, env).flatMap(({ id, proposal }) => [
+        ...prerequisitesOf(proposal),
+        ...toIds(proposal.selectedAfter),
+        ...(selected.find(({ row }) => row.id === id)?.after ?? []),
+      ]),
+    );
+    const choices = [
+      ...named(list, false),
+      ...named(
+        known.filter(({ id }) => referenced.has(id) && finished(id)),
+        true,
+      ),
+    ];
+    return { worktree, choices, waiting, resumes };
   }
   // 同一の依頼IDについて、設定変更・前提の再確認と送信を act の書き込みロックで直列化する。
   // worktree を使う依頼は、作成のあとに条件をもう一度確かめ、保存と送信をまとめて行う。
@@ -478,7 +514,7 @@ export function createCosAuto(
       const revisions = new Map(
         saved.data.entries.map((entry) => [entry.id, entry.revision]),
       );
-      for (const job of pending(key.slice(AUTO_KEY_PREFIX.length))) {
+      for (const job of pendingJobs(db, key.slice(AUTO_KEY_PREFIX.length))) {
         const revision = revisions.get(job.id);
         if (job.error || revision === undefined || creating.has(job.id))
           continue;
@@ -504,7 +540,25 @@ export function createCosAuto(
         }
       }
     }
+    pollWaits();
     return Promise.all(started);
+  }
+  /** 前提がそろった担当に、続きを一度だけ送る。条件は、送信と同じ書き込みロックの中でもう一度確かめる。 */
+  function pollWaits() {
+    endCancelledWaits();
+    for (const { id, sourceId, chatId, proposal } of waitingJobs(db)) {
+      const { waiting } = proposal;
+      if (waiting.error) continue;
+      const found = () =>
+        status(sourceId)?.resumes.find(
+          (r) => r.id === id && r.waitId === waiting.id,
+        );
+      const ready = () => found()?.reason === null;
+      // 再起動などで確かめ終えていなければ、ここから始める
+      if (chatId && found()?.reason === CHECKING_QUESTIONS)
+        questions.check(chatId);
+      if (ready()) service.resume(id, waiting.id, ready);
+    }
   }
   async function startInWorktree(
     sourceId: string,

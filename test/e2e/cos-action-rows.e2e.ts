@@ -29,10 +29,10 @@ type Row = {
 type Waiting = {
   id: string;
   reason: string | null;
-  prerequisite: null;
+  prerequisites: never[];
   creating: boolean;
   pausedChatId: string | null;
-  after: null;
+  after: string[];
   worktree: boolean;
 };
 
@@ -224,9 +224,9 @@ const wait = (
   id,
   reason,
   pausedChatId,
-  prerequisite: null,
+  prerequisites: [],
   creating: false,
-  after: null,
+  after: [],
   worktree: false,
 });
 
@@ -474,6 +474,51 @@ test("メインのCoSで、担当の実行・中断とタスクの完了に合�
   test.setTimeout(90_000);
   const { main } = await openProposals(page);
   await expectTransitions(page, main, (name) => testInfo.outputPath(name));
+});
+
+test("前提待ちの印でもタスクの状態が分かり、待ったままタスクが完了したらチェックを優先する", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { main } = await openProposals(page);
+  await starts(main).click();
+  await expect(started(main)).toHaveCount(1);
+  const row = rowOf(main, "CI調査");
+  const mark = (name: string) => row.getByRole("img", { name, exact: true });
+  await expect(mark("回答終了")).toBeVisible({ timeout: 15_000 });
+  const id = await row.getAttribute("data-cos-action");
+  await page.route("**/orpc/cos/automatic", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.json)
+      body.json.resumes = [
+        {
+          id,
+          waitId: "wait",
+          after: ["other"],
+          prerequisites: [],
+          reason: null,
+          failed: false,
+          note: null,
+        },
+      ];
+    await route.fulfill({ response, json: body });
+  });
+  await reread(page);
+  const label = "前提の完了待ち（完了後に自動で再開）";
+  await expect(mark(label)).toHaveAttribute(
+    "title",
+    `担当の状態: ${label}、タスクの状態: 進行中`,
+    { timeout: 8000 },
+  );
+  const href = await started(main).getAttribute("href");
+  await call(page, "tasks/updateProgress", {
+    id: await taskOf(page, href?.split("/c/")[1]),
+    status: "done",
+  });
+  await reread(page);
+  await expect(mark("タスク完了")).toBeVisible();
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("続けて完了しても行ごとに外れ、開き直すと完了した依頼は出ない", async ({

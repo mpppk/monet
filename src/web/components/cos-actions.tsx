@@ -10,9 +10,11 @@ import {
   RotateCcw,
   Sparkles,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { sameIds, toIds } from "../../task/prerequisite-ids.ts";
 import { notifyChatUpdated } from "../lib/chat-updates.ts";
 import type { Delegation } from "../lib/conversation-graph.ts";
 import { graphDelegations, splitCosRows } from "../lib/cos-delegations.ts";
@@ -26,7 +28,7 @@ import {
   type CosPanelView,
 } from "./cos-action-row.tsx";
 import { CosPausedQueue } from "./cos-paused-queue.tsx";
-import { CosPrerequisiteReason } from "./cos-prerequisite-reason.tsx";
+import { CosPrerequisites } from "./cos-prerequisite-reason.tsx";
 import {
   AutoReleasedNote,
   ProposalChanges,
@@ -71,7 +73,7 @@ export function CosActions({
   const [loaded, setLoaded] = useState(false);
   const [auto, setAuto] =
     useState<Awaited<ReturnType<ApiClient["cos"]["automatic"]>>>(null);
-  const [after, setAfter] = useState<Record<string, string>>({});
+  const [after, setAfter] = useState<Record<string, string[]>>({});
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   // 行から固定して開いている欄
@@ -95,6 +97,9 @@ export function CosActions({
   );
   const loadingBases = useRef(new Set<string>());
   const waiting = (id: string) => auto?.waiting.find((w) => w.id === id);
+  /** 送信したあとで、担当が前提の完了を待っている依頼。 */
+  const resuming = (row: Rows[number]) =>
+    row.chatId ? auto?.resumes.find((r) => r.id === row.id) : undefined;
   /** これから worktree を作って始める提案か。既存の担当は今の作業場所のまま続ける。 */
   const usesWorktree = (row: Rows[number]) =>
     !row.chatId &&
@@ -397,25 +402,31 @@ export function CosActions({
       !row.chatId && !waiting(row.id) && row.questionId === rows[0]?.questionId,
   );
   // 書き換えで解除した自動委任に選んでいた前提があれば、提案の前提より優先する
-  const initialAfter = ({ proposal }: Rows[number]) =>
-    (proposal.selectedAfter === undefined
-      ? proposal.after_task_id
-      : proposal.selectedAfter) ?? "";
+  const initialAfter = ({ proposal, after }: Rows[number]) =>
+    proposal.selectedAfter === undefined
+      ? after
+      : toIds(proposal.selectedAfter);
   // 書き換えで前提の初期値や依頼先が変わったら、前に選び直した値は使わない
   const afterKey = (row: Rows[number]) =>
-    `${row.id}:${row.taskId}:${initialAfter(row)}`;
+    `${row.id}:${row.taskId}:${initialAfter(row).join()}`;
   // 利用者が選び直すまでは、提案に付いた前提タスクを表示する。
   const prerequisite = (row: Rows[number]) => {
     const registered = waiting(row.id);
-    if (registered) return registered.after ?? "";
+    if (registered) return registered.after;
     return after[afterKey(row)] ?? initialAfter(row);
   };
   const choice = (id: string) => auto?.choices.find((t) => t.id === id);
+  const isMissing = (row: Rows[number]) =>
+    prerequisite(row).some((id) => !choice(id));
+  /** 満たされていない前提の理由。無ければ null。 */
   const unmet = (row: Rows[number]) => {
-    const id = prerequisite(row);
-    if (!id) return null;
-    const task = choice(id);
-    return task ? task.unmet : "前提タスクが見つかりません。選び直してください";
+    const ids = prerequisite(row);
+    if (isMissing(row)) return "前提タスクが見つかりません。選び直してください";
+    const reasons = ids.flatMap((id) => choice(id)?.unmet ?? []);
+    if (!reasons.length) return null;
+    return ids.length === 1
+      ? (reasons[0] ?? null)
+      : `${ids.length}件中${reasons.length}件: ${reasons.join("、")}`;
   };
   const ready = pending.filter((row) => !unmet(row));
   const { proposals, delegated, latest, active, counts } = splitCosRows(rows);
@@ -427,6 +438,8 @@ export function CosActions({
   const startedByCos = (row: Rows[number]) =>
     waiting(row.id) ? row.proposal.start : undefined;
   const cosWaiting = proposals.some(startedByCos);
+  /** 全停止で取り消すものがあるか。 */
+  const stoppable = !!auto && auto.waiting.length + auto.resumes.length > 0;
   // 右側に会話を開いたら、上に重なる欄は閉じる
   const openSide =
     onOpenSide &&
@@ -455,13 +468,12 @@ export function CosActions({
   const waitingReason = (row: Rows[number], interactive: boolean) => {
     const item = waiting(row.id);
     const label = startedByCos(row) ? "開始待ち" : "自動委任";
-    if (item?.prerequisite && !item.creating)
+    if (item?.prerequisites.length && !item.creating)
       return (
-        <CosPrerequisiteReason
-          // 待つタスクが変わったら、開いた一覧を閉じる
-          key={item.prerequisite.taskId}
+        <CosPrerequisites
           label={label}
-          prerequisite={item.prerequisite}
+          total={item.after.length}
+          prerequisites={item.prerequisites}
           onOpenSide={interactive ? openSide : undefined}
         />
       );
@@ -475,20 +487,46 @@ export function CosActions({
       </span>
     );
   };
+  /** 送信したあとの前提待ちが、まだ再開していない理由。 */
+  const resumeWait = (
+    item: NonNullable<ReturnType<typeof resuming>>,
+    interactive: boolean,
+  ) => (
+    <>
+      {item.prerequisites.length ? (
+        <CosPrerequisites
+          label="前提待ち"
+          total={item.after.length}
+          prerequisites={item.prerequisites}
+          onOpenSide={interactive ? openSide : undefined}
+        />
+      ) : (
+        <span>前提待ち · {item.reason ?? "まもなく再開します"}</span>
+      )}
+      <span className="text-muted-foreground">
+        {item.failed
+          ? "自動では送り直しません。担当の会話から続けてください。"
+          : "条件がそろうと、同じ担当に続きを一度だけ自動で送ります。"}
+      </span>
+      {item.note && (
+        <span className="whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+          担当のメモ　{item.note}
+        </span>
+      )}
+    </>
+  );
   /** 条件がそろったら始まるように登録する。登録するだけで、始めるのはサーバ。 */
   const register = (row: Rows[number]) =>
     void configure(
       {
         kind: "add",
         requestId: row.id,
-        after: prerequisite(row) || null,
+        after: prerequisite(row),
         revision: row.revision,
         worktree: usesWorktree(row),
       },
       [row],
     );
-  const isMissing = (row: Rows[number]) =>
-    !!prerequisite(row) && !choice(prerequisite(row));
   // 失敗した提案は登録できないので、再試行だけを出す
   const canRegister = (row: Rows[number]) =>
     !!auto && !row.chatId && !waiting(row.id) && !row.error;
@@ -499,15 +537,46 @@ export function CosActions({
     unmet(row) && `${isMissing(row) ? "" : "前提が未完了 · "}${unmet(row)}`;
   const lead = (row: Rows[number]): CosLead => {
     const { title } = row.proposal;
+    const wait = resuming(row);
+    // 承認待ち・入力待ち・エラーなどは、前提待ちより先に担当の状態を示す
+    // 同じ担当に新しい依頼があるときは、担当の状態はそちらに示す
+    // タスクが完了していれば、前提待ちが残っていても完了を示す
+    const shown =
+      row.taskStatus !== "done" &&
+      (!latest.includes(row) ||
+        (row.report?.state === "回答終了" && !row.report.paused));
+    const tipOf = (worker: string) =>
+      `担当の状態: ${worker}、タスクの状態: ${actionState(row.taskStatus, null).task}`;
+    if (wait?.failed && shown) {
+      const label = "前提の完了後に再開できませんでした";
+      return {
+        icon: <TriangleAlert className="text-destructive" aria-hidden />,
+        label,
+        tip: tipOf(label),
+      };
+    }
+    if (wait && !wait.failed && shown) {
+      const label = "前提の完了待ち（完了後に自動で再開）";
+      return {
+        icon: (
+          <Hourglass
+            className="text-muted-foreground motion-safe:animate-pulse"
+            aria-hidden
+          />
+        ),
+        label,
+        tip: tipOf(label),
+      };
+    }
     if (row.chatId) {
-      const { label, icon, worker, task } = actionState(
+      const { label, icon, worker } = actionState(
         row.taskStatus,
         latest.includes(row) ? row.report : null,
       );
       return {
         icon,
         label,
-        tip: `担当の状態: ${worker}、タスクの状態: ${task}`,
+        tip: tipOf(worker),
       };
     }
     const item = waiting(row.id);
@@ -577,6 +646,7 @@ export function CosActions({
   const menuOf = (row: Rows[number]): DropdownMenuItem[] => {
     const show = (view: CosPanelView) => () => setPanel({ id: row.id, view });
     const { chatId: workerId } = row;
+    const wait = resuming(row);
     if (workerId)
       return [
         ...(openSide
@@ -588,6 +658,20 @@ export function CosActions({
             ]
           : []),
         { label: "詳細", onSelect: show("detail") },
+        ...(wait
+          ? [
+              {
+                label: "前提待ちを取り消す",
+                disabled: running,
+                onSelect: () =>
+                  void configure({
+                    kind: "unwait",
+                    requestId: row.id,
+                    waitId: wait.waitId,
+                  }),
+              },
+            ]
+          : []),
       ];
     const missing = isMissing(row);
     return [
@@ -710,41 +794,82 @@ export function CosActions({
       !waiting(row.id) &&
       (!row.error ||
         afterKey(row) in after ||
-        initialAfter(row) ||
-        row.proposal.after_task_id);
+        initialAfter(row).length > 0 ||
+        row.after.length > 0);
+    const select = (ids: string[]) =>
+      setAfter({ ...after, [afterKey(row)]: ids });
+    const nameOf = (id: string) => choice(id)?.name ?? "見つからないタスク";
     return (
       <>
         {shown &&
           (interactive ? (
-            <label>
-              前提タスク{" "}
-              <select
-                className="max-w-52"
-                value={selected}
-                onChange={(e) =>
-                  setAfter({ ...after, [afterKey(row)]: e.target.value })
-                }
-              >
-                <option value="">なし</option>
-                {isMissing(row) && (
-                  <option value={selected}>見つからないタスク</option>
-                )}
-                {auto.choices
-                  .filter((t) => t.id !== row.taskId)
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
+            <div className="flex flex-col gap-1">
+              <label>
+                前提タスク{" "}
+                <select
+                  className="max-w-52"
+                  disabled={running}
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) select([...selected, e.target.value]);
+                  }}
+                >
+                  <option value="">
+                    {selected.length ? "追加…" : "なし（選ぶと追加）"}
+                  </option>
+                  {auto.choices
+                    .filter(
+                      (t) =>
+                        !t.archived &&
+                        t.id !== row.taskId &&
+                        !selected.includes(t.id),
+                    )
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {selected.length > 0 && (
+                <ul
+                  aria-label="選んだ前提タスク"
+                  className="flex flex-col gap-1"
+                >
+                  {selected.map((id) => (
+                    <li key={id} className="flex items-center gap-1">
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        {nameOf(id)}
+                      </span>
+                      {choice(id) && !choice(id)?.unmet && (
+                        <span className="shrink-0 text-muted-foreground">
+                          （完了）
+                        </span>
+                      )}
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-5 shrink-0"
+                        disabled={running}
+                        aria-label={`前提タスク「${nameOf(id)}」を外す`}
+                        onClick={(e) => {
+                          // ボタンが消えても、Esc で閉じられるように欄へフォーカスを移す
+                          e.currentTarget
+                            .closest<HTMLElement>("[role=dialog]")
+                            ?.focus();
+                          select(selected.filter((s) => s !== id));
+                        }}
+                      >
+                        <X aria-hidden />
+                      </Button>
+                    </li>
                   ))}
-              </select>
-            </label>
+                </ul>
+              )}
+            </div>
           ) : (
-            <span>
-              {`前提タスク: ${
-                selected
-                  ? (choice(selected)?.name ?? "見つからないタスク")
-                  : "なし"
-              }`}
+            <span className="[overflow-wrap:anywhere]">
+              {`前提タスク: ${selected.map(nameOf).join("、") || "なし"}`}
             </span>
           ))}
         {!waiting(row.id) && unmet(row) && (
@@ -752,12 +877,11 @@ export function CosActions({
             {unmetText(row)}
           </span>
         )}
-        {row.proposal.after_reason &&
-          selected === row.proposal.after_task_id && (
-            <span className="text-muted-foreground">
-              前提の理由　{row.proposal.after_reason}
-            </span>
-          )}
+        {row.proposal.after_reason && sameIds(selected, row.after) && (
+          <span className="text-muted-foreground">
+            前提の理由　{row.proposal.after_reason}
+          </span>
+        )}
       </>
     );
   };
@@ -767,8 +891,10 @@ export function CosActions({
     const report = latest.includes(row) ? row.report : null;
     const registered = waiting(row.id);
     const state = row.chatId ? actionState(row.taskStatus, report) : null;
+    const wait = resuming(row);
     return (
       <>
+        {wait && resumeWait(wait, interactive)}
         {state ? (
           <>
             <span className="font-medium">
@@ -912,7 +1038,7 @@ export function CosActions({
             <span className="whitespace-nowrap">推奨アクション</span>
             {listed.length > 0 && (
               <HelpTooltip label="推奨アクション">
-                再生のアイコンを押すと、すぐに始めます。前提タスクが未完了なら時計のアイコンになり、完了後に始まるように登録します。各行の「…」の「条件がそろったら開始」も自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。前提タスクと作業場所は、名前を押すと選べます。開始したものは下に並び、名前を押すと担当の会話を開きます。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。開始したものの印は担当の状態で、動いている間だけ回ります。回答が終わっただけでは吹き出しのままで、タスクを完了にするとチェックを短く出してから一覧から外れます。
+                再生のアイコンを押すと、すぐに始めます。前提タスクが未完了なら時計のアイコンになり、完了後に始まるように登録します。各行の「…」の「条件がそろったら開始」も自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。前提タスクは複数選べ、全部の完了を待ちます。開始した担当が別のタスクの完了を待つときは「前提の完了待ち」になり、そろうと同じ担当で続きを一度だけ自動で再開します（「…」から取り消せます）。前提タスクと作業場所は、名前を押すと選べます。開始したものは下に並び、名前を押すと担当の会話を開きます。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。開始したものの印は担当の状態で、動いている間だけ回ります。回答が終わっただけでは吹き出しのままで、タスクを完了にするとチェックを短く出してから一覧から外れます。
               </HelpTooltip>
             )}
             <div
@@ -955,7 +1081,7 @@ export function CosActions({
                   </Button>
                 </div>
               )}
-              {auto && proposals.length > 0 && (
+              {auto && (proposals.length > 0 || auto.resumes.length > 0) && (
                 <DropdownMenu
                   label="推奨アクション全体の操作"
                   icon={<Ellipsis aria-hidden />}
@@ -965,12 +1091,14 @@ export function CosActions({
                     {
                       label: "自動委任を全停止",
                       icon: <CircleStop aria-hidden />,
-                      disabled: running || !auto.waiting.length,
-                      ...(auto.waiting.length
+                      disabled: running || !stoppable,
+                      ...(stoppable
                         ? running
                           ? { title: "ほかの操作が終わるまでお待ちください" }
                           : {}
-                        : { title: "自動で開始する予定の提案はありません" }),
+                        : {
+                            title: "自動で開始・再開する予定の依頼はありません",
+                          }),
                       onSelect: () => void configure({ kind: "stop" }),
                     },
                   ]}
@@ -978,12 +1106,12 @@ export function CosActions({
               )}
             </div>
           </div>
-          {auto && proposals.length > 0 && (
+          {auto && (proposals.length > 0 || auto.resumes.length > 0) && (
             <p className="text-muted-foreground text-xs">
               {cosWaiting
                 ? "選んだ提案と、CoS が開始を登録した提案を自動で開始します。"
                 : "選んだ提案のみ自動で開始します。"}
-              停止しても開始済みの作業は続きます。
+              全停止すると、担当の前提待ちも取り消します。実行中の作業は続きます。
             </p>
           )}
           <div role="status" className="sr-only">
