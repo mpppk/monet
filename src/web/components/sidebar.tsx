@@ -22,7 +22,6 @@ import {
   MessagesSquare,
   Network,
   PackagePlus,
-  PanelRight,
   Pencil,
   Pin,
   PinOff,
@@ -199,18 +198,11 @@ const RowTooltip = ({
 );
 
 /**
- * サイドチャットで開いている印（#1246）。行の名前に混ざらないよう読み上げからは隠し、
- * 同じ説明を行のボタンの説明（aria-describedby）とツールチップで伝える。
+ * サイドチャットで開いている印の、行の左端の縦線（#1246）。
+ * 同じ内容を、行のボタンの説明（aria-describedby）とツールチップで伝える。
  */
-const SideChatMark = () => (
-  <span
-    aria-hidden
-    data-side-chat-mark
-    className="flex shrink-0 items-center text-muted-foreground"
-  >
-    <PanelRight className="size-3.5" />
-  </span>
-);
+const SIDE_CHAT_LINE =
+  "after:pointer-events-none after:absolute after:inset-y-1 after:left-0 after:w-0.5 after:rounded-full after:bg-sidebar-foreground/60 after:content-['']";
 
 const ChatItem = ({
   chat,
@@ -305,8 +297,7 @@ const ChatItem = ({
       className={cn(
         "group relative flex items-center gap-1 rounded-md px-2 py-1.5 text-sm hover:bg-sidebar-accent",
         selected && "bg-sidebar-accent font-medium",
-        side &&
-          "bg-sidebar-accent/60 after:pointer-events-none after:absolute after:inset-y-1 after:left-0 after:w-0.5 after:rounded-full after:bg-sidebar-foreground/40 after:content-['']",
+        side && ["bg-sidebar-accent/60", SIDE_CHAT_LINE],
       )}
       data-side-chat={side || undefined}
     >
@@ -354,7 +345,6 @@ const ChatItem = ({
                 <span ref={labelRef} className="truncate">
                   {label}
                 </span>
-                {side && <SideChatMark />}
               </span>
             }
           >
@@ -588,7 +578,6 @@ const TreeRow = ({
             >
               {label}
             </span>
-            {side && <SideChatMark />}
           </span>
         }
       >
@@ -602,7 +591,9 @@ const TreeRow = ({
       className={cn(
         "group relative flex items-center gap-1 rounded-md py-1 pr-1 text-sm hover:bg-sidebar-accent",
         selected && "bg-sidebar-accent",
+        side && SIDE_CHAT_LINE,
       )}
+      data-side-chat={side || undefined}
       style={{ paddingLeft: `${0.25 + level * 0.75}rem` }}
     >
       {note !== undefined && (

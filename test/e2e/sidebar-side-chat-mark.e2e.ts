@@ -15,7 +15,8 @@ const post = async (
   return (await response.json()).json;
 };
 
-const MARK = "[data-side-chat-mark]";
+/** 印の付いた行（スレッド・タスク）。 */
+const MARK = "[data-side-chat]";
 const THREAD_NOTE = "サイドチャットで開いています。";
 const FILTER_NOTE =
   "フィルタの条件には合いませんが、開いている間だけ表示しています。";
@@ -138,10 +139,21 @@ const popOut = async (page: Page) => {
   return popup;
 };
 
+/** 印は左端の縦線だけで、アイコンは付けない。 */
+const expectLine = async (row: Locator) => {
+  await expect(row).toHaveAttribute("data-side-chat", "true");
+  expect(
+    await row.evaluate((element) => {
+      const line = getComputedStyle(element, "::after");
+      return [line.content, line.width, line.left];
+    }),
+  ).toEqual(['""', "2px", "0px"]);
+  await expect(row.locator(".lucide-panel-right")).toHaveCount(0);
+};
+
 const expectMarked = async (page: Page, title: string, description: string) => {
   const row = threadRow(page, title);
-  await expect(row).toHaveAttribute("data-side-chat", "true");
-  await expect(row.locator(MARK)).toBeVisible();
+  await expectLine(row);
   // 名前には説明を混ぜず、ボタンの説明で伝える。aria-current はメインだけ
   const button = threadButton(page, title);
   await expect(button).toHaveAccessibleDescription(description);
@@ -170,19 +182,19 @@ test("フィルタに合うスレッドは、サイドチャットで開いて�
     await background(taskRow(page, task.id)),
   ];
   expect(new Set(colors).size).toBe(3);
-  await threadRow(page, sideTitle).locator(MARK).hover();
+  await threadButton(page, sideTitle).hover();
   await expect(page.getByRole("tooltip")).toHaveCount(1);
   await expect(page.getByRole("tooltip")).toContainText(THREAD_NOTE);
   await page.mouse.move(700, 5);
 
   // 一覧を閉じている間だけ、タスクの行に同じ印を出す
-  await expect(taskRow(page, task.id).locator(MARK)).toHaveCount(0);
+  await expect(taskRow(page, task.id)).not.toHaveAttribute("data-side-chat");
   const toggle = taskRow(page, task.id).getByRole("button", {
     name: "「印の確認」のスレッド一覧",
   });
   await toggle.click();
   await expect(threadButton(page, sideTitle)).toHaveCount(0);
-  await expect(taskRow(page, task.id).locator(MARK)).toBeVisible();
+  await expectLine(taskRow(page, task.id));
   await expect(
     taskRow(page, task.id).getByRole("button", {
       name: "印の確認",
@@ -192,7 +204,7 @@ test("フィルタに合うスレッドは、サイドチャットで開いて�
     "この中のスレッドをサイドチャットで開いています。",
   );
   await toggle.click();
-  await expect(taskRow(page, task.id).locator(MARK)).toHaveCount(0);
+  await expect(taskRow(page, task.id)).not.toHaveAttribute("data-side-chat");
 
   await closeSide(page);
   await expect(side(page)).toHaveCount(0);
@@ -337,7 +349,7 @@ test("タスクの概要で開いたノートのサイドチャットにも印�
   });
   // タスクの概要だけを開いた直後は、スレッド一覧を閉じている
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(taskRow(page, task.id).locator(MARK)).toBeVisible();
+  await expectLine(taskRow(page, task.id));
   await toggle.click();
   await expectMarked(page, title, THREAD_NOTE);
   await closeSide(page);
