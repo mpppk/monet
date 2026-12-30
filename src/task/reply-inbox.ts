@@ -421,6 +421,59 @@ export const createReplyInbox = (
       : active(origin.bucket, id);
   };
 
+  // 担当を開いていないときも、回答終了時に既存の確認事項抽出を一度だけ実行する。
+  const extractQuestions = async (
+    id: string,
+    repo: ChatRepository,
+    extract: ClarificationQuestionExtractor,
+  ) => {
+    const origin = scope(db, id);
+    if (
+      !origin?.env ||
+      !db
+        .select({ id: cosDelegations.id })
+        .from(cosDelegations)
+        .where(
+          and(
+            eq(cosDelegations.environmentId, origin.env),
+            eq(cosDelegations.chatId, id),
+            eq(cosDelegations.dismissed, false),
+          ),
+        )
+        .get()
+    )
+      return;
+    const result = repo.getChat(id);
+    if (Result.isFailure(result)) return;
+    const { chat, messages: history } = result.value;
+    const message = history.at(-1);
+    if (message?.role !== "assistant") return;
+    const questions = await extract(chat, history, message.id);
+    if (scope(db, id)?.env === origin.env) register(id, message.id, questions);
+  };
+
+  // 最後の回答の質問を確かめ終えた・確かめている会話と、そのときの最後のメッセージ。
+  const checkedAt = new Map<string, string | undefined>();
+  const checking = new Map<string, Promise<void>>();
+  const collect = (
+    id: string,
+    repo: ChatRepository,
+    extract: ClarificationQuestionExtractor,
+  ): Promise<void> => {
+    const messageId = last(db, id)?.id;
+    const key = `${id}:${messageId}`;
+    const running = checking.get(key);
+    if (running) return running;
+    const started = extractQuestions(id, repo, extract)
+      // 取り出せなかったときも、質問が無いときと同じように扱う（取り出す側の失敗と同じ）
+      .finally(() => {
+        checking.delete(key);
+        checkedAt.set(id, messageId);
+      });
+    checking.set(key, started);
+    return started;
+  };
+
   return {
     register,
     sync,
@@ -519,36 +572,9 @@ export const createReplyInbox = (
         return state.items.length !== before;
       });
     },
-    // 担当を開いていないときも、回答終了時に既存の確認事項抽出を一度だけ実行する。
-    collect: async (
-      id: string,
-      repo: ChatRepository,
-      extract: ClarificationQuestionExtractor,
-    ) => {
-      const origin = scope(db, id);
-      if (
-        !origin?.env ||
-        !db
-          .select({ id: cosDelegations.id })
-          .from(cosDelegations)
-          .where(
-            and(
-              eq(cosDelegations.environmentId, origin.env),
-              eq(cosDelegations.chatId, id),
-              eq(cosDelegations.dismissed, false),
-            ),
-          )
-          .get()
-      )
-        return;
-      const result = repo.getChat(id);
-      if (Result.isFailure(result)) return;
-      const { chat, messages: history } = result.value;
-      const message = history.at(-1);
-      if (message?.role !== "assistant") return;
-      const questions = await extract(chat, history, message.id);
-      if (scope(db, id)?.env === origin.env)
-        register(id, message.id, questions);
-    },
+    collect,
+    /** 最後の回答に、利用者への質問が無いかを確かめ終えたか。 */
+    checked: (id: string) =>
+      checkedAt.has(id) && checkedAt.get(id) === last(db, id)?.id,
   };
 };

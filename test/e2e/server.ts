@@ -993,6 +993,13 @@ const cosAuto = createCosAuto(
   rateLimits,
   "/e2e",
   (reserved) => registry.hasCapacity(reserved),
+  {
+    checked: replyInbox.checked,
+    check: (chatId) =>
+      void replyInbox
+        .collect(chatId, chats, clarificationQuestions)
+        .catch(() => console.warn("返事待ちを取得できませんでした")),
+  },
 );
 setInterval(cosAuto.poll, 1000).unref();
 // 担当の状況で CoS を起動する（#1244）。ほかのテストの会話に割り込まないよう、使うテストのサーバだけで動かす

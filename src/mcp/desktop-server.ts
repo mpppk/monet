@@ -1,6 +1,13 @@
 import { branchSummaryOf } from "../chat/branch-summary.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import { createCosTools } from "../task/cos-tools.ts";
+import {
+  isDelegatedTask,
+  WAIT_TOOL_DESCRIPTION,
+  WAIT_TOOL_NAME,
+  waitForPrerequisites,
+  waitSchema,
+} from "../task/cos-wait.ts";
 import type { QueueResumeRequest } from "../task/queue-resume.ts";
 import {
   findThread,
@@ -1500,6 +1507,18 @@ const taskThreadsServerFactory = (
       );
     if (Result.isSuccess(current) && current.value.taskId !== null) {
       const taskId = current.value.taskId;
+      if (isDelegatedTask(db, taskId))
+        server.registerTool(
+          WAIT_TOOL_NAME,
+          { description: WAIT_TOOL_DESCRIPTION, inputSchema: waitSchema },
+          async (input) =>
+            waitForPrerequisites(
+              db,
+              chatId,
+              questionId === undefined ? undefined : { questionId },
+              input,
+            ),
+        );
       const handlers = createTaskToolHandlers(
         { tasks: createTaskRepository(db) },
         taskId,

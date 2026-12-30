@@ -26,6 +26,8 @@ type Entries = Record<string, { path: string; views: Positions }>;
 const STORAGE_KEY = "monet.scroll";
 /** ブラウザが残す履歴の数（WebKit は 100 件）に合わせる。 */
 const MAX_ENTRIES = 100;
+/** 戻った画面の主な領域が出てから、横のペインが読み込まれるのを待つ時間。 */
+const PANE_WAIT_MS = 3_000;
 
 const read = (): Entries => {
   try {
@@ -38,6 +40,21 @@ const read = (): Entries => {
 const views = new Set<ScrollView>();
 /** 今のエントリで、まだ復元が済んでいない位置。 */
 let pending: Positions = {};
+/** pending のエントリのパス。 */
+let pendingPath: string | undefined;
+
+const isRegistered = (key: string) =>
+  [...views].some((view) => view.key === key);
+
+/** 画面が出たあとも現れないペインの位置は捨てる。あとから新しく開いたときに使わない。 */
+const dropUnusedLater = () => {
+  const waiting = pending;
+  setTimeout(() => {
+    if (pending !== waiting) return;
+    for (const key of Object.keys(pending))
+      if (!isRegistered(key)) delete pending[key];
+  }, PANE_WAIT_MS);
+};
 
 const isInMainWindow = (view: ScrollView) =>
   view.element.ownerDocument === document;
@@ -86,7 +103,9 @@ export const startFresh = () => {
 export const restoreScroll = (entry: string, path: string) => {
   const saved = read()[entry];
   pending = saved?.path === path ? { ...saved.views } : {};
+  pendingPath = path;
   for (const view of views) restore(view);
+  if (isRegistered(path)) dropUnusedLater();
 };
 
 /** 復元が済んだ、または利用者が操作した。 */
@@ -98,7 +117,21 @@ export const finishRestore = (key: string, position: ScrollPosition) => {
 export const registerScrollView = (view: ScrollView) => {
   views.add(view);
   restore(view);
+  if (view.key === pendingPath) dropUnusedLater();
   return () => {
     views.delete(view);
+    // 画面を表示したままペインを閉じたら、開き直しても戻さない。画面ごと切り替わる途中なら、
+    // 移った先の主な領域がまだ無いので残す
+    const position = pending[view.key];
+    if (
+      position === undefined ||
+      pendingPath === undefined ||
+      !isRegistered(pendingPath)
+    )
+      return;
+    setTimeout(() => {
+      // StrictMode は、同じ領域をすぐに登録し直す
+      if (!isRegistered(view.key)) finishRestore(view.key, position);
+    });
   };
 };

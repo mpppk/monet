@@ -463,7 +463,7 @@ test("前提タスクが終わるまで理由を示して待ち、終わった�
   await auto.poll();
   expect(sent).toEqual([]);
   expect(waiting()).toMatchObject([
-    { after: before.id, reason: "設計 の完了待ち" },
+    { after: [before.id], reason: "設計 の完了待ち" },
   ]);
   unwrap(tasks.updateProgress(before.id, { status: "done" }));
   await auto.poll();

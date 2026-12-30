@@ -15,9 +15,11 @@ import type { Locator } from "@playwright/test";
 import type { Router } from "../../src/router.ts";
 import {
   choose,
+  chosenAfter,
   closeDetail,
   counts,
   openDetail,
+  removeAfter,
   rowMenu,
   rowOf,
   startable,
@@ -1429,7 +1431,8 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
   const reason = card.getByText(/前提の理由.*設計の結論/);
   await openDetail(card);
   const bulk = panel.getByRole("button", { name: /まとめて開始/ });
-  await expect(select).toHaveValue(design.id, { timeout: 8000 });
+  const chosen = chosenAfter(card);
+  await expect(chosen).toHaveText(/設計/, { timeout: 8000 });
   await expect(reason).toBeVisible();
   await expect(
     card.getByRole("dialog").getByText("前提が未完了 · 設計 の完了待ち"),
@@ -1439,12 +1442,12 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
   await expect(panel.getByText("前提が未完了の1件は含みません")).toBeVisible();
 
   // 選び直した値は、一覧の読み直し（3 秒ごと）でも初期値に戻らない
-  await select.selectOption("");
+  await removeAfter(card, "設計");
   await expect(bulk).toHaveText("まとめて開始（2件）");
   await expect(reason).toHaveCount(0);
   for (let i = 0; i < 2; i++)
     await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
-  await expect(select).toHaveValue("");
+  await expect(chosen).toHaveCount(0);
 
   // 表示中の前提で自動委任に登録し、解除すると手動に戻る
   await select.selectOption(design.id);
@@ -1452,7 +1455,7 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
   await expect(card.getByText("自動委任 · 設計 の完了待ち")).toBeVisible();
   await expect(reason).toBeVisible();
   await choose(card, "自動委任を解除");
-  await expect(select).toHaveValue(design.id);
+  await expect(chosen).toHaveText(/設計/);
 
   await bulk.click();
   // 始めた提案だけが開始済みになり、重複も欠落もしない（#1224）
@@ -1479,7 +1482,7 @@ test("提案に付いた前提タスクを初期値に表示し、未完了な�
   );
   await page.keyboard.press("Escape");
   await openDetail(card);
-  await select.selectOption("");
+  await removeAfter(card, "見つからないタスク");
   await rowMenu(card).click();
   await expect(whenReady).not.toHaveAttribute("aria-disabled", "true");
 });
@@ -1643,9 +1646,7 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
     await openDetail(auth);
     await expect(released).toBeVisible();
     await expect(waiting).toHaveCount(0);
-    await expect(
-      auth.getByRole("combobox", { name: "前提タスク" }),
-    ).toHaveValue(design.id);
+    await expect(chosenAfter(auth)).toHaveText(/設計/);
     // worktree の選択も残り、再読み込みしても確認してから登録し直せる
     await expect(released).toContainText(
       "worktree は、登録時の選択（使う）を初期値にしています",
@@ -1688,7 +1689,7 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
     await page.reload();
     // 自動委任は解除されても、利用者が選んだ前提は別の画面でも残る
     await openDetail(ci);
-    await expect(ciAfter).toHaveValue(design.id);
+    await expect(chosenAfter(ci)).toHaveText(/設計/);
     await closeDetail(ci);
     await withdrawn.click();
     await panel.getByRole("button", { name: "認証調査を元に戻す" }).click();

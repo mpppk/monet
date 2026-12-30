@@ -244,7 +244,7 @@ test("指定した項目だけを書き換え、前提は外せ、カードを�
   ]);
   await rewrite({ after_task_id: null });
   const cleared = service.list(id)[0]?.proposal;
-  expect(cleared).not.toHaveProperty("after_task_id");
+  expect(cleared).not.toHaveProperty("after_task_ids");
   expect(cleared).not.toHaveProperty("after_reason");
   await rewrite({ chat_id: null });
   expect(service.list(id)[0]?.changes).toEqual([
@@ -273,7 +273,7 @@ test("書き換えも新規と同じ検証を通し、断ったら内容を変�
     [{ new_task: "新規" }, "chat_id"],
     [{ after_task_id: other.id }, "この環境に見つかりません"],
     [{ after_task_id: task.id }, "提案先と同じ"],
-    [{ after_reason: "理由だけ" }, "after_task_id と一緒に"],
+    [{ after_reason: "理由だけ" }, "after_task_ids と一緒に"],
     [{ title: "X", withdraw_reason: "不要" }, "だけを指定"],
   ] as const) {
     const result = await call({ proposal_id: jobId, ...patch });
@@ -439,11 +439,11 @@ test("版を持たない以前の提案と自動委任の登録も、これま�
   expect(auto.status(id)?.waiting).toEqual([
     {
       id: legacy,
-      after: null,
+      after: [],
       worktree: false,
       creating: false,
       reason: null,
-      prerequisite: null,
+      prerequisites: [],
       pausedChatId: null,
     },
   ]);
@@ -683,12 +683,12 @@ test("自動委任の解除で、利用者が選んだ前提タスクを失わ�
   add(chosen.id, 0);
   await call({ proposal_id: jobId, title: "変更" });
   await call({ proposal_id: jobId, title: "変更2" });
-  expect(selected()).toBe(chosen.id);
+  expect(selected()).toEqual([chosen.id]);
   expect(add(chosen.id, 2)).toBe(true);
   expect(row(jobId).proposal).not.toHaveProperty("selectedAfter");
   await call({ proposal_id: jobId, withdraw_reason: "不要" });
   service.restore(id, jobId);
-  expect(selected()).toBe(chosen.id);
+  expect(selected()).toEqual([chosen.id]);
   // 前提そのものを書き換えたら、新しい前提を見せる
   await call({ proposal_id: jobId, after_task_id: proposed.id });
   expect(selected()).toBeUndefined();

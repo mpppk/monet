@@ -1,12 +1,14 @@
 import {
   call,
   choose,
+  chosenAfter,
   closeDetail,
   counts,
   openDetail,
   openProposals,
   openSideProposals,
   popOutSide,
+  removeAfter,
   rowMenu,
   rowOf,
   startable,
@@ -85,7 +87,7 @@ test("通常は「開始」ですぐに始め、⌄ のメニューから条件�
   const auth = partsOf(main, "認証調査");
   await expect(auth.afterDone).toBeVisible();
   await openDetail(auth.card);
-  await auth.after.selectOption("");
+  await removeAfter(auth.card, "設計");
   await closeDetail(auth.card);
   await expect(auth.afterDone).toHaveCount(0);
   await auth.start.dblclick();
@@ -128,7 +130,7 @@ const expectAfterDone = async (page: Page, pane: Locator, designId: string) => {
   await view.keyboard.press("Enter");
   await expect(auth.waiting).toHaveCount(0);
   await openDetail(auth.card);
-  await expect(auth.after).toHaveValue(designId);
+  await expect(chosenAfter(auth.card)).toHaveText(/設計/);
   await closeDetail(auth.card);
 
   // キーボードだけでも登録できる

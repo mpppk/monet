@@ -97,10 +97,12 @@ const wheelTo = async (page: Page, inside: Locator, top: number) => {
     return { x: x + width / 2, y: y + height / 2 };
   });
   await page.mouse.move(box.x, box.y);
-  await page.mouse.wheel(0, top - (await position(inside)).top);
-  await expect
-    .poll(async () => Math.abs((await position(inside)).top - top))
-    .toBeLessThan(2);
+  // 読み込みの途中で高さが変わると届かないことがあるので、届くまで動かす
+  await expect(async () => {
+    await page.mouse.wheel(0, top - (await position(inside)).top);
+    await page.waitForTimeout(150);
+    expect(Math.abs((await position(inside)).top - top)).toBeLessThan(2);
+  }).toPass({ timeout: 10_000 });
 };
 const expectTop = async (page: Page, inside: Locator, top: number) => {
   await expect
@@ -368,4 +370,76 @@ test("タスク概要・タスク一覧・ノートと、横に開いたサイ�
   await back(page).click();
   await expectTop(page, message, 640);
   await expectTop(page, inSide, 350);
+});
+
+test("戻って復元した位置を、そのあと新しく開いたノートに使わない", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  page.setDefaultTimeout(10_000);
+  await page.setViewportSize({ width: 1400, height: 420 });
+  const key = crypto.randomUUID().slice(0, 6);
+  const task = await rpc(page, "tasks/create", { name: `復元後${key}` });
+  const create = async (title: string, body: string) =>
+    rpc(page, "wiki/create", { taskId: task.id, title, aliases: [], body });
+  const first = await create(`長い1${key}`, paragraphs("ノート1", 60));
+  const short = await create(`短い${key}`, "短い本文");
+  const third = await create(`長い3${key}`, paragraphs("ノート3", 60));
+  const article = page.getByRole("article");
+  const line1 = article.getByText("ノート1の段落 1", { exact: true });
+  const line3 = article.getByText("ノート3の段落 1", { exact: true });
+
+  await page.goto(`/t/${task.id}/wiki/${first.id}#token=e2e-token`);
+  await line1.waitFor();
+  await wheelTo(page, line1, 700);
+  await openPath(page, "/tasks");
+  await line1.waitFor({ state: "detached" });
+  await back(page).click();
+  await line1.waitFor();
+  await expectTop(page, line1, 700);
+  // 本文に触れずに、短いノートを挟んで長いノートを開く
+  await openPath(page, `/t/${task.id}/wiki/${short.id}`);
+  await article.getByText("短い本文", { exact: true }).waitFor();
+  await openPath(page, `/t/${task.id}/wiki/${third.id}`);
+  await line3.waitFor();
+  await expectTop(page, line3, 0);
+});
+
+test("戻って復元したノートのペインを、閉じて開き直すと先頭から表示する", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  page.setDefaultTimeout(10_000);
+  const key = crypto.randomUUID().slice(0, 6);
+  const task = await rpc(page, "tasks/create", { name: `開き直す${key}` });
+  const title = `用語${key}`;
+  await rpc(page, "wiki/create", {
+    taskId: task.id,
+    title,
+    aliases: [],
+    body: paragraphs("ノート", 60),
+  });
+  const { id } = await rpc(page, "chats/create", { taskId: task.id });
+  await ask(page, id, `${title} を説明して`);
+  await page.goto(`/c/${id}#token=e2e-token`);
+  const pane = page.getByRole("complementary", { name: "ノート", exact: true });
+  const inPane = pane.getByText("ノートの段落 1", { exact: true });
+  const term = main(page)
+    .locator("button[data-wiki-term]")
+    .filter({ hasText: title })
+    .last();
+  await term.click();
+  await inPane.waitFor();
+  await expectTop(page, inPane, 0);
+  await wheelTo(page, inPane, 500);
+  await openPath(page, "/tasks");
+  await inPane.waitFor({ state: "detached" });
+  await back(page).click();
+  await inPane.waitFor();
+  await expectTop(page, inPane, 500);
+  await pane.getByRole("button", { name: "ノートを閉じる" }).click();
+  await inPane.waitFor({ state: "detached" });
+  await term.click();
+  await inPane.waitFor();
+  await expectTop(page, inPane, 0);
 });

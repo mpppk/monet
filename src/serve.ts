@@ -1322,6 +1322,13 @@ export const serve = async (
         rateLimits,
         process.cwd(),
         (reserved) => registry.hasCapacity(reserved),
+        {
+          checked: replyInbox.checked,
+          check: (chatId) =>
+            void replyInbox
+              .collect(chatId, chats, clarificationQuestions)
+              .catch(() => console.warn("返事待ちを取得できませんでした")),
+        },
       );
       const routerContext: RouterContext = {
         replyInbox,

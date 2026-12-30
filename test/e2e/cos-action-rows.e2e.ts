@@ -29,10 +29,10 @@ type Row = {
 type Waiting = {
   id: string;
   reason: string | null;
-  prerequisite: null;
+  prerequisites: never[];
   creating: boolean;
   pausedChatId: string | null;
-  after: null;
+  after: string[];
   worktree: boolean;
 };
 
@@ -224,9 +224,9 @@ const wait = (
   id,
   reason,
   pausedChatId,
-  prerequisite: null,
+  prerequisites: [],
   creating: false,
-  after: null,
+  after: [],
   worktree: false,
 });
 

@@ -106,8 +106,8 @@ export const useScrollPosition = <Details = undefined>({
   const shownAt = useRef<number>(undefined);
   /** 高さの変化と操作の監視をやめる。 */
   const release = useRef<() => void>(undefined);
-  const latest = useRef({ details, onRestore });
-  latest.current = { details, onRestore };
+  const latest = useRef({ details, onRestore, skip });
+  latest.current = { details, onRestore, skip };
 
   const stop = useCallback(() => {
     active.current = false;
@@ -224,6 +224,11 @@ export const useScrollPosition = <Details = undefined>({
 
   useLayoutEffect(() => {
     const element = viewport.current;
+    // 同じ領域で別のノートなどに移った。前の画面の位置は使わない
+    if (target.current !== undefined && target.current.key !== memoryKey) {
+      stop();
+      release.current?.();
+    }
     if (memoryKey === undefined || element === null) return;
     return registerScrollView({
       key: memoryKey,
@@ -233,6 +238,11 @@ export const useScrollPosition = <Details = undefined>({
         details: latest.current.details?.(),
       }),
       restore: (position) => {
+        // 検索結果などから開いた発言を優先する
+        if (latest.current.skip) {
+          finishRestore(memoryKey, position);
+          return;
+        }
         target.current = { key: memoryKey, position };
         active.current = true;
         shownAt.current = undefined;
@@ -241,7 +251,7 @@ export const useScrollPosition = <Details = undefined>({
         hold();
       },
     });
-  }, [memoryKey, viewport, hold]);
+  }, [memoryKey, viewport, hold, stop]);
 
   return stop;
 };
