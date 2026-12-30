@@ -1,11 +1,12 @@
 import {
+  CircleCheckBig,
   CirclePause,
   CircleStop,
   Ellipsis,
   Hand,
   ListOrdered,
   MessageCircleQuestionMark,
-  MessageSquareCheck,
+  MessageSquareText,
   Send,
   TriangleAlert,
   X,
@@ -13,6 +14,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CosRow } from "../lib/cos-delegations.ts";
 import { pathForChat } from "../lib/route.ts";
+import { TASK_STATUS_LABELS } from "../lib/task-status.ts";
 import { cn } from "../lib/utils.ts";
 import { RunningIcon } from "./chat-status-badge.tsx";
 import { useColumnDocument } from "./column-window.tsx";
@@ -46,14 +48,14 @@ export type CosLead = {
 
 const AMBER = "text-amber-700 dark:text-amber-400";
 
-/** 開始済みの依頼の、担当の状態。色だけでなく形でも区別する。 */
-export const workerState = (
+/** 担当の稼働状況。色だけでなく形でも区別する。チェックは、タスクの完了だけに使う。 */
+const workerState = (
   report: CosRow["report"],
 ): { label: string; icon: ReactNode } => {
   // 同じ担当への新しい依頼があるときは、そちらに結果を出す
   if (!report)
     return {
-      label: "開始済み",
+      label: "開始済み（担当の状態は新しい依頼に表示）",
       icon: <Send className="text-muted-foreground" aria-hidden />,
     };
   const label =
@@ -90,9 +92,40 @@ export const workerState = (
     default:
       return {
         label,
-        icon: <MessageSquareCheck className="text-primary" aria-hidden />,
+        icon: report.queued ? (
+          <ListOrdered className="text-muted-foreground" aria-hidden />
+        ) : (
+          <MessageSquareText className="text-muted-foreground" aria-hidden />
+        ),
       };
   }
+};
+
+/**
+ * 開始済みの依頼の印と説明。タスクの状態（仕事が済んだか）と担当の状態（会話が動いているか）を分けて伝える。
+ * 回答が終わってもタスクが完了とは限らないので、完了の印はタスクの状態だけで決める。
+ */
+export const actionState = (
+  taskStatus: CosRow["taskStatus"],
+  report: CosRow["report"],
+): { label: string; icon: ReactNode; worker: string; task: string } => {
+  const worker = workerState(report);
+  const task = taskStatus ? TASK_STATUS_LABELS[taskStatus] : "不明";
+  return {
+    ...(taskStatus === "done"
+      ? {
+          label: "タスク完了",
+          icon: (
+            <CircleCheckBig
+              className="text-emerald-700 dark:text-emerald-400"
+              aria-hidden
+            />
+          ),
+        }
+      : worker),
+    worker: worker.label,
+    task,
+  };
 };
 
 /** 行に固定して開く欄。外側を押すか Esc で閉じ、フォーカスを開く前の位置へ戻す。 */
@@ -243,7 +276,7 @@ export const CosActionRow = ({
         <span
           role="img"
           aria-label={lead.label}
-          title={lead.label}
+          title={typeof lead.tip === "string" ? lead.tip : lead.label}
           className="flex size-7 shrink-0 items-center justify-center [&_svg]:size-4 motion-reduce:[&_svg]:animate-none"
         >
           {lead.icon}

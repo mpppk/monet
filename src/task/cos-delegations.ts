@@ -1504,7 +1504,8 @@ function workerReport(
       metadata: messages.metadata,
     })
     .from(messages)
-    .where(eq(messages.chatId, chat.id))
+    // 中断のあとに足された monet の記録を、終わった回答と取り違えない
+    .where(and(eq(messages.chatId, chat.id), spoken))
     .orderBy(desc(messages.seq))
     .get();
   const queued = !!db
