@@ -1125,6 +1125,28 @@ test("環境のディレクトリで会話が動いていても、worktree を�
 const finished = (registry: RunnerRegistry) =>
   waitFor(() => registry.runningChatIds().length === 0, 10_000);
 
+test("worktree を使う自動委任でも、独立した 2 件は別のスレッドで始まり、続きは元の会話と作業場所に届く", async () => {
+  await inRepository(
+    async ({ auto, propose, add, row, cwdOf, env, worktrees, ...ctx }) => {
+      auto.saveSettings(env, { limit: 3, worktree: true, events: true });
+      for (const title of ["調査", "実装"]) add(await propose(title), true);
+      await auto.poll();
+      await finished(ctx.registry);
+      const first = row("調査").chatId;
+      if (!first) throw Error();
+      expect(new Set([ctx.target.id, first, row("実装").chatId]).size).toBe(3);
+      expect(cwdOf("調査")).not.toBe(cwdOf("実装"));
+      expect(row("調査").taskId).toBe(row("実装").taskId);
+      add(await propose("調査の続き", first), true);
+      await auto.poll();
+      expect(row("調査の続き").chatId).toBe(first);
+      expect(worktrees()).toHaveLength(2);
+      expect(unwrap(ctx.queue.list(ctx.target.id))).toEqual([]);
+      await finished(ctx.registry);
+    },
+  );
+});
+
 test("同時実行数を 5 件・8 件にすると、その数まで始めて次は待ち、空いたら 1 件だけ始める", async () => {
   await inRepository(
     async ({ auto, restart, propose, add, row, env, waiting, ...ctx }) => {
