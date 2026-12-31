@@ -149,6 +149,26 @@ test("会話が1つならその会話を開き、無ければ会話を作らず�
   expect(await count()).toBe(before);
 });
 
+test("個別の作業を指さないリンクは、会話を開かずにタスクの画面を開く", async ({
+  page,
+}) => {
+  const { cos, ask, many, icon } = await setup(page);
+  const links = await ask(
+    [
+      `[改善](task:${many})は未着手です。`,
+      `- アイコン: [会話](task:${many}?chat=${icon})`,
+      `- 通知音: [会話](task:${many})`,
+    ].join("\n\n"),
+  );
+  await links.nth(2).click();
+  await expectSide(page, "通知音の修正");
+  await links.nth(1).click();
+  await expectSide(page, "アイコンの差し替え");
+  expect(pathOf(page)).toBe(`/c/${cos}`);
+  await links.nth(0).click();
+  await expect(page).toHaveURL(new RegExp(`/t/${many}$`));
+});
+
 for (const place of ["サイドチャット", "別ウィンドウ"])
   test(`${place}のCoSの回答でも、タスクへのリンクから話題の会話を開く`, async ({
     page,

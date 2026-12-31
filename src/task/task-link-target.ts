@@ -8,9 +8,11 @@
  * 2. リンクのすぐ近くの文にある、会話・依頼の ID、アクション名・会話の名前、内容の言葉
  * 3. その回答のきっかけになった出来事・送信・依頼が指す会話
  * 4. 項目の親子・見出し・直前の段落と、利用者の質問
- * 5. 回答より前に CoS が最後に依頼した会話。依頼が無ければ、タスクで最初に作った会話
+ *
+ * まだ会話の無い提案も候補に入れ、ほかの会話と取り違えないようにする。提案を指すリンクと、
+ * タスク全体を指すなどで 1 つに決まらないリンクは、会話を開かずにタスクの画面に任せる。
  */
-import { and, asc, desc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, lte } from "drizzle-orm";
 import { senderOf } from "../chat/message-sender.ts";
 import { questionTextOf } from "../chat/quote.ts";
 import type { Db } from "../db/index.ts";
@@ -28,10 +30,12 @@ export type LinkMention = {
   taskId: string;
   messageId?: string | undefined;
   chatId?: string | undefined;
+  bare?: boolean | undefined;
 } & Pick<TaskMention, "near" | "around">;
 
 type Candidate = {
-  id: string;
+  /** 会話の ID。まだ会話の無い提案なら null。 */
+  chatId: string | null;
   /** 会話とその依頼の ID。 */
   ids: string[];
   /** 会話の名前とアクション名。 */
@@ -77,7 +81,7 @@ const wordsOf = (text: string): Set<string> =>
 const NAME_WEIGHT = 3;
 const MIN_SCORE = 3;
 /** 1 番の点のこの割合に届く候補は、差が付いていないとみなして残す。 */
-const CLOSE = 0.67;
+const CLOSE = 0.5;
 
 /** 文に合う候補だけを残す。手掛かりが無ければ、そのまま返す。 */
 const narrow = (
@@ -168,12 +172,18 @@ const turnOf = (db: Db, sourceId: string, messageId: string | undefined) => {
   return { answer, question, at: answer?.createdAt ?? new Date() };
 };
 
-/** 回答のきっかけになった出来事と、回答の中のツールの指定にある ID。結果の一覧は使わない。 */
+/**
+ * 回答のきっかけになった出来事と、回答の中のツールの指定にある ID。結果の一覧と、
+ * 状況を読んだだけの会話は、話題とは限らないので使わない。
+ */
 const mentionedIds = ({ answer, question }: ReturnType<typeof turnOf>) => {
   const sender = question ? senderOf(question.parts) : undefined;
-  const inputs = (answer?.parts ?? []).map((part) =>
-    JSON.stringify((part as { input?: unknown } | null)?.input ?? ""),
-  );
+  const inputs = (answer?.parts ?? []).map((value) => {
+    const part = value as { toolName?: unknown; input?: unknown } | null;
+    return String(part?.toolName ?? "").endsWith("cos_tasks")
+      ? ""
+      : JSON.stringify(part?.input ?? "");
+  });
   return [
     ...(sender?.by === "event" ? sender.targets : []).map(
       ({ chatId }) => chatId ?? "",
@@ -189,6 +199,7 @@ const candidatesOf = (db: Db, env: string, taskId: string) =>
       title: chats.title,
       branchTitle: chats.branchTitle,
       parentId: chats.parentId,
+      groupId: chats.groupId,
       taskName: tasks.name,
       summary: threadWorkSummaries.summary,
       summaryAt: threadWorkSummaries.updatedAt,
@@ -222,86 +233,113 @@ const talkOf = (db: Db, chatId: string, at: Date) => {
   );
 };
 
-/** 開く会話の ID。候補が無ければ null。 */
+/** 開く会話の ID。対応する会話が無い・決まらなければ null。 */
 export const linkTargetOf = (
   db: Db,
   env: string,
   sourceId: string,
   mention: LinkMention,
 ): string | null => {
-  const turn = turnOf(db, sourceId, mention.messageId);
   const rows = candidatesOf(db, env, mention.taskId);
   const [first] = rows;
   if (first === undefined) return null;
-  if (rows.length === 1) return first.id;
   if (rows.some(({ id }) => id === mention.chatId))
     return mention.chatId ?? null;
 
+  const turn = turnOf(db, sourceId, mention.messageId);
   const requests = db
     .select()
     .from(jobs)
     .where(
       and(
         eq(jobs.environmentId, env),
-        inArray(
-          jobs.chatId,
-          rows.map(({ id }) => id),
-        ),
+        eq(jobs.taskId, mention.taskId),
         // 回答のあとに頼んだ作業は、回答の話題ではない
         lte(jobs.createdAt, turn.at.getTime()),
       ),
     )
     .orderBy(desc(jobs.createdAt))
-    .all();
-  let pool: Candidate[] = rows.map((row) => {
-    const own = requests.filter(({ chatId }) => chatId === row.id);
-    return {
-      id: row.id,
-      ids: [row.id, ...own.map(({ id }) => id)],
-      names: [
-        row.title,
-        row.branchTitle ?? "",
-        ...own.map(({ proposal }) => proposal.title),
-      ],
-      body: [
-        ...own.flatMap(({ proposal: { prompt, background, completion } }) =>
-          [prompt, background, completion].map((text) =>
-            text.slice(0, BODY_LENGTH),
-          ),
-        ),
-        row.summary && row.summaryAt && row.summaryAt <= turn.at
-          ? row.summary.slice(0, BODY_LENGTH)
-          : "",
-        ...talkOf(db, row.id, turn.at),
-      ].join("\n"),
-    };
-  });
-  const taskName = first.taskName;
+    .all()
+    .map((row) => ({
+      ...row,
+      // 既存の会話に頼む提案は、始める前でもその会話の話題
+      chatId: row.chatId ?? row.proposal.chat_id ?? null,
+      fromTurn: row.questionId === turn.question?.id,
+    }));
+  const bodyOf = ({ proposal }: (typeof requests)[number]) =>
+    [proposal.prompt, proposal.background, proposal.completion].map((text) =>
+      text.slice(0, BODY_LENGTH),
+    );
+  let pool: Candidate[] = [
+    ...rows.map((row) => {
+      const own = requests.filter(({ chatId }) => chatId === row.id);
+      return {
+        chatId: row.id,
+        ids: [row.id, ...own.map(({ id }) => id)],
+        names: [
+          row.title,
+          row.branchTitle ?? "",
+          ...own.map(({ proposal }) => proposal.title),
+        ],
+        body: [
+          ...own.flatMap(bodyOf),
+          row.summary && row.summaryAt && row.summaryAt <= turn.at
+            ? row.summary.slice(0, BODY_LENGTH)
+            : "",
+          ...talkOf(db, row.id, turn.at),
+        ].join("\n"),
+      };
+    }),
+    // 見送り・取り下げの済んだ提案は、その回答で登録したものだけを話題の候補にする
+    ...requests
+      .filter(
+        ({ chatId, dismissed, fromTurn }) =>
+          chatId === null && (!dismissed || fromTurn),
+      )
+      .map((row) => ({
+        chatId: null,
+        ids: [row.id],
+        names: [row.proposal.title],
+        body: bodyOf(row).join("\n"),
+      })),
+  ];
+  const { taskName } = first;
   for (const text of mention.near) pool = narrow(pool, text, taskName);
 
   const mentioned = mentionedIds(turn);
   const involved = pool.filter(
-    ({ id, ids }) =>
-      ids.some((value) => mentioned.includes(value)) ||
-      requests.some(
-        (row) => row.chatId === id && row.questionId === turn.question?.id,
+    ({ chatId, ids }) =>
+      // タスクそのものを指すリンクは、回答のきっかけになった会話の話題とは限らない
+      !(mention.bare && chatId !== null) &&
+      ids.some(
+        (value) =>
+          mentioned.includes(value) ||
+          requests.some(({ id, fromTurn }) => fromTurn && id === value),
       ),
   );
   if (involved.length) pool = involved;
 
   const asked =
-    turn.question && senderOf(turn.question.parts)?.by !== "event"
+    !mention.bare &&
+    turn.question &&
+    senderOf(turn.question.parts)?.by !== "event"
       ? questionTextOf(turn.question.parts).slice(0, BODY_LENGTH)
       : "";
   for (const text of [...mention.around, asked])
     pool = narrow(pool, text, taskName);
 
-  const left = new Set(pool.map(({ id }) => id));
+  const left = rows.filter(({ id }) =>
+    pool.some(({ chatId }) => chatId === id),
+  );
+  // タスクに会話が 1 つだけなら、提案の話だと分かったとき以外はその会話を開く
+  if (rows.length > 1 && left.length < pool.length) return null;
+  // 同じスレッドの中で分岐した会話どうしなら、最後に依頼した会話か、元の会話を開く
+  if (new Set(left.map(({ groupId }) => groupId)).size !== 1) return null;
+  const ids = new Set(left.map(({ id }) => id));
   return (
-    requests.find(({ chatId }) => chatId !== null && left.has(chatId))
-      ?.chatId ??
-    rows.find(({ id, parentId }) => parentId === null && left.has(id))?.id ??
-    pool[0]?.id ??
-    first.id
+    requests.find(({ chatId }) => chatId !== null && ids.has(chatId))?.chatId ??
+    left.find(({ parentId }) => parentId === null)?.id ??
+    left[0]?.id ??
+    null
   );
 };
