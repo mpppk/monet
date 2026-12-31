@@ -36,8 +36,8 @@ test("拡張ホームは同名のタスクを ID で照合し、完了・会話�
       { id: "2", status: "in_progress", environment: "B" },
     ],
   );
-  expect(groups.open.map((t) => t.environment)).toEqual(["B"]);
-  expect(groups.done.map((t) => t.environment)).toEqual(["A"]);
+  expect(groups.open).toMatchObject([{ environment: "B" }]);
+  expect(groups.done).toMatchObject([{ environment: "A" }]);
   expect(groups.chats[0].messageId).toBe("m");
   expect(groups.notes[0].taskId).toBe("1");
 });
