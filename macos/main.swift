@@ -3,7 +3,9 @@ import Carbon.HIToolbox
 import WebKit
 import UserNotifications
 
-private final class BrowserView: WKWebView {}
+private final class BrowserView: WKWebView {
+    weak var openingTab: BrowserView?
+}
 
 @MainActor
 final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate, WKNavigationDelegate, WKUIDelegate {
@@ -21,12 +23,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         return button
     }
 
-    private struct Tabs {
-        var pages: [BrowserView] = []
-        var selected = 0
-    }
     private var thread = ""
-    private var groups: [String: Tabs] = [:]
+    private var groups: [String: BrowserTabs<BrowserView>] = [:]
     private var browser: BrowserView?
     private let tabs = NSPopUpButton()
     private var titleObservation: NSKeyValueObservation?
@@ -633,12 +631,20 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     @objc private func closeTab() {
-        guard var group = groups[thread] else { return }
-        let removed = group.pages.remove(at: group.selected)
-        removed.stopLoading()
-        group.selected = max(0, min(group.selected, group.pages.count - 1))
-        groups[thread] = group.pages.isEmpty ? nil : group
-        displayTab()
+        if let browser { removeTab(browser) }
+    }
+
+    private func removeTab(_ page: BrowserView) {
+        // ログイン中に表示スレッドを切り替えていても、別窓が属するグループだけを更新する。
+        guard let (owner, tabs) = groups.first(where: { entry in
+            entry.value.pages.contains(where: { $0 === page })
+        }) else { return }
+        var group = tabs
+        group.close(page, returningTo: page.openingTab)
+        groups[owner] = group.pages.isEmpty ? nil : group
+        page.stopLoading()
+        guard owner == thread else { return }
+        if page === browser { displayTab() } else { refreshTabs() }
     }
 
     private func refreshTabs() {
@@ -710,33 +716,43 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         guard isWebPage(url) else { return decide(.cancel) }
         if isMonet(url) { return decide(view is BrowserView ? .cancel : .allow) }
-        if view is BrowserView && action.targetFrame != nil { return decide(.allow) }
+        if view is BrowserView {
+            // 新しいウィンドウの要求もここで開き直さず、createWebViewWith に渡す。
+            return decide(action.targetFrame != nil || view === browser ? .allow : .cancel)
+        }
         decide(.cancel)
-        if view is BrowserView && view !== browser { return }
         showPage(url)
     }
 
     private func showPage(_ url: URL) {
         let page = makeBrowser()
+        addTab(page)
+        page.load(URLRequest(url: url))
+    }
+
+    private func addTab(_ page: BrowserView) {
         page.navigationDelegate = self
         page.uiDelegate = self
-        var group = groups[thread] ?? Tabs()
-        group.selected = group.pages.count
-        group.pages.append(page)
-        groups[thread] = group
+        groups[thread, default: BrowserTabs()].append(page)
         displayTab()
-        page.load(URLRequest(url: url))
     }
 
     func webView(_ view: WKWebView, createWebViewWith config: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if view is BrowserView && view !== browser { return nil }
+        if let opener = view as? BrowserView {
+            guard opener === browser, let url = action.request.url,
+                  isWebPage(url), !isMonet(url) else { return nil }
+            // WebKit に読み込みを任せ、window.opener とログイン結果の受け渡しを保つ。
+            let popup = BrowserView(frame: .zero, configuration: config)
+            popup.openingTab = opener
+            addTab(popup)
+            return popup
+        }
         // window.open("") の URL は、空文字で届く
         if let url = action.request.url, !["", "about:blank"].contains(url.absoluteString), !isMonet(url) {
             if isWebPage(url) { showPage(url) }
             return nil
         }
-        guard !(view is BrowserView) else { return nil }
         let popup = WKWebView(frame: .zero, configuration: config)
         popup.navigationDelegate = self
         popup.uiDelegate = self
@@ -749,7 +765,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     func webViewDidClose(_ view: WKWebView) {
-        if !(view is BrowserView) && view.window !== window { view.window?.close() }
+        if let page = view as? BrowserView {
+            removeTab(page)
+        } else if view.window !== window {
+            view.window?.close()
+        }
     }
 
     func webView(_ view: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
