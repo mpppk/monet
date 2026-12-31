@@ -35,11 +35,12 @@ export function installHome({ frame, send, selectTask, getOrigin }) {
     results,
     directory,
     request = 0,
-    busy = false,
+    pending,
     requestId;
   const currentTab = async () =>
     (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   function controls() {
+    const busy = !!pending;
     el("workspace").hidden = !ready || home.hidden;
     for (const id of ["lookup", "task", "groups", "pin"])
       el(id).hidden = !ready || !home.hidden;
@@ -62,7 +63,7 @@ export function installHome({ frame, send, selectTask, getOrigin }) {
     fixed = false;
     request++;
     selected = active = results = directory = undefined;
-    busy = false;
+    pending = undefined;
     home.hidden = true;
     controls();
   }
@@ -226,16 +227,28 @@ export function installHome({ frame, send, selectTask, getOrigin }) {
       });
   };
   el("add").onclick = () =>
-    submit({ type: "monet:add-link", taskId: selected.id });
-  async function submit(data) {
-    if (!active || busy || !results) return;
+    submit({ type: "monet:add-link", taskId: selected.id }, true);
+  async function submit(data, fromWorkspace = false) {
+    if (!active || pending || !results) return;
     const tab = active;
-    busy = true;
+    pending = tab;
     controls();
     const now = await currentTab();
-    if (tab !== active || now?.id !== tab.id || now.url !== tab.url) {
-      busy = false;
+    if (pending !== tab) return;
+    if (
+      tab !== active ||
+      now?.id !== tab.id ||
+      now.url !== tab.url ||
+      now.pendingUrl
+    ) {
+      pending = undefined;
       return refresh();
+    }
+    if (fromWorkspace && (!home.hidden || selected?.id !== data.taskId)) {
+      pending = undefined;
+      controls();
+      status.textContent = "タスクが変わりました。追加先を確認してください。";
+      return;
     }
     send({ ...data, url: tab.url, title: tab.title });
   }
@@ -310,15 +323,18 @@ export function installHome({ frame, send, selectTask, getOrigin }) {
       controls();
     }
     if (data?.type === "monet:notice" && data.message) {
-      busy = false;
+      pending = undefined;
       controls();
     }
     if (data?.type === "monet:added") {
-      busy = false;
+      // 保存中に別のページへ移動していたら、そのページの表示と入力を維持する。
+      const samePage = pending?.url === active?.url;
+      pending = undefined;
+      void chrome.storage.session.set({ refresh: Date.now() });
+      if (!samePage) return controls();
       status.textContent = data.created
         ? "タスクを作成しました。"
         : "関連リンクに追加しました。";
-      void chrome.storage.session.set({ refresh: Date.now() });
       void refresh();
     }
   });

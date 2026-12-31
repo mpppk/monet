@@ -101,14 +101,25 @@ try {
         await expect(panel.locator("#currentName")).toHaveText(
           "開発環境を整える",
         );
+        const view = panel.locator("iframe").contentFrame();
+        await view
+          .getByRole("button", { name: "新しいスレッド", exact: true })
+          .first()
+          .evaluate((button) => (button as HTMLButtonElement).click());
+        const composer = view.locator("textarea").first();
+        await expect(composer).toBeVisible();
         await click("#pin");
-        await tab.goto(new URL("/guide", site.url).href);
+        const guide = await ctx.newPage();
+        await guide.goto(new URL("/guide", site.url).href);
+        await guide.bringToFront();
         await expect(panel.locator("#add")).toBeEnabled();
+        await expect(composer).toBeVisible();
         await expect(panel.locator("#pin")).toHaveAttribute(
           "aria-pressed",
           "true",
         );
         await click("#pin");
+        await expect(panel.locator("#home")).toBeVisible();
         await expect(panel.locator("#hits")).toContainText(
           "関連するタスクはありません",
         );
@@ -121,18 +132,15 @@ try {
         await expect(panel.locator("#hits button")).toContainText(
           "開発環境を整える",
         );
-        await tab.goto(new URL("/other", site.url).href);
+        await guide.goto(new URL("/other", site.url).href);
         await expect(panel.locator("#hits")).toContainText(
           "関連するタスクはありません",
         );
-        await tab.goto(site.url.href);
+        await tab.bringToFront();
         await expect(panel.locator("#hits button")).toContainText(
           "開発環境を整える",
         );
-        const frame = await panel
-          .locator("iframe")
-          .contentFrame()
-          .locator("body");
+        const frame = view.locator("body");
         await frame.evaluate((body) => {
           window.addEventListener("message", ({ data }) => {
             if (data?.type === "monet:source")

@@ -214,6 +214,17 @@ import type { SideChatMarks } from "./lib/use-report-side-chats.ts";
 import { useWikiPages } from "./lib/use-wiki-pages.ts";
 import { cn } from "./lib/utils.ts";
 
+function taskCreationNotice(
+  task: Awaited<ReturnType<ApiClient["tasks"]["create"]>>,
+) {
+  return task.autoStartRun !== null && "error" in task.autoStartRun
+    ? {
+        taskId: task.id,
+        message: `タスクを作成しましたが、推奨アクションで作業を始められませんでした: ${task.autoStartRun.error}`,
+      }
+    : undefined;
+}
+
 type Status = Awaited<ReturnType<ApiClient["system"]["status"]>>;
 
 /** スレッド一覧の状態（生成中・承認待ち）を拾うための問い合わせ間隔。 */
@@ -1107,6 +1118,13 @@ export const App = ({ api }: { api: ApiClient }) => {
         : null;
 
   const task = tasks?.find((p) => p.id === taskId);
+  /**
+   * 作成と同時に作業を始めて、始められなかったときの理由（#402・#483・#607）。作ったタスクの概要に出す。
+   */
+  const [createNotice, setCreateNotice] = useState<{
+    taskId: string;
+    message: string;
+  }>();
   useEffect(() => {
     if (window.parent === window || !tasks) return;
     const names = new Map(environments.map(({ id, name }) => [id, name]));
@@ -1166,13 +1184,19 @@ export const App = ({ api }: { api: ApiClient }) => {
               },
             ],
           });
+          setCreateNotice(taskCreationNotice(created));
           notifyPanel({ type: "monet:added", created: created.id });
-          await Promise.all([refreshTasks(), refreshChats()]);
+          await Promise.all([refreshTasks(), refreshChats()]).catch(() =>
+            notifyPanel({
+              type: "monet:notice",
+              message: "タスクを作成しましたが、一覧を更新できませんでした。",
+            }),
+          );
         };
         void create().catch(() =>
           notifyPanel({
             type: "monet:notice",
-            message: "タスクの作成または一覧の更新に失敗しました。",
+            message: "タスクを作成できませんでした。",
           }),
         );
       }
@@ -2397,13 +2421,6 @@ export const App = ({ api }: { api: ApiClient }) => {
   ];
 
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
-  /**
-   * 作成と同時に作業を始めて、始められなかったときの理由（#402・#483・#607）。作ったタスクの概要に出す。
-   */
-  const [createNotice, setCreateNotice] = useState<{
-    taskId: string;
-    message: string;
-  }>();
   const createTask = async (input: NewTaskInput) => {
     const description = input.description?.trim() ?? "";
     const task = await api.tasks.create({
@@ -2419,14 +2436,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(input.urlDraft === undefined ? {} : { urlDraft: input.urlDraft }),
     });
-    setCreateNotice(
-      task.autoStartRun !== null && "error" in task.autoStartRun
-        ? {
-            taskId: task.id,
-            message: `タスクを作成しましたが、推奨アクションで作業を始められませんでした: ${task.autoStartRun.error}`,
-          }
-        : undefined,
-    );
+    setCreateNotice(taskCreationNotice(task));
     await Promise.all([refreshTasks(), refreshChats()]);
     // URL からのバックグラウンド自動入力のときは、いま開いている画面で作業を続けられるように移動しない（#465）
     if (input.urlDraft === undefined) {
