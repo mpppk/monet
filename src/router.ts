@@ -1882,6 +1882,21 @@ export const router = {
             input.answerId,
           ) ?? false,
       ),
+    /** CoS の回答のタスクへのリンクから開く会話。開ける会話が無ければ null（タスクの画面を開く）。 */
+    linkTarget: base
+      .input(
+        chatId.extend({
+          taskId: z.string().min(1),
+          messageId: z.string().min(1).optional(),
+          chatId: z.string().min(1).optional(),
+          near: z.array(z.string().max(1000)).max(8),
+          around: z.array(z.string().max(1000)).max(8),
+        }),
+      )
+      .handler(
+        ({ context, input }) =>
+          context.cosDelegations?.linkTarget(input.id, input) ?? null,
+      ),
     list: base
       .input(chatId)
       .handler(

@@ -99,7 +99,7 @@ import type {
   HistoryPageDto,
   TaskDto,
 } from "../../router.ts";
-import { linkTaskMentions } from "../../task/task-links.ts";
+import { linkTaskMentions, taskMentionAt } from "../../task/task-links.ts";
 import { TASK_TOOL_NAMES } from "../../task/tool-names.ts";
 import type { NoteTarget } from "../../wiki/page-generation.ts";
 import {
@@ -175,7 +175,11 @@ import {
 import { useSlashCommands } from "../lib/slash-commands.ts";
 import { describeSteps, finalAnswerStart, groupSteps } from "../lib/steps.ts";
 import { measureStickyLastQuestion } from "../lib/sticky-question.ts";
-import { TaskLinksContext } from "../lib/task-links.ts";
+import {
+  type ClickedTaskLink,
+  type TaskLinks,
+  TaskLinksContext,
+} from "../lib/task-links.ts";
 import { collectEditedRelationGraphLinks } from "../lib/tool-display.ts";
 import { useUnreadAnswers } from "../lib/unread-answers.ts";
 import {
@@ -737,6 +741,7 @@ const MessageView = ({
   shownEvents,
   onOpenChat,
   onOpenSide,
+  onOpenTaskLink,
 }: {
   api: ApiClient;
   chatId: string;
@@ -778,9 +783,24 @@ const MessageView = ({
   onOpenChat?: ((chatId: string) => void) | undefined;
   /** 同じ会話をサイドチャットで開く。開けなければ undefined。 */
   onOpenSide?: ((chatId: string) => void) | undefined;
+  /** タスクへのリンクを、文脈に合う会話で開く（CoS の回答）。省くとタスクの画面を開く。 */
+  onOpenTaskLink?:
+    | ((taskId: string, clicked: ClickedTaskLink, messageId: string) => void)
+    | undefined;
 }) => {
   // 回答の中のタスクへのリンク（#363）
-  const taskLinks = useContext(TaskLinksContext);
+  const sharedTaskLinks = useContext(TaskLinksContext);
+  const taskLinks: TaskLinks | undefined =
+    sharedTaskLinks === undefined || onOpenTaskLink === undefined
+      ? sharedTaskLinks
+      : {
+          ...sharedTaskLinks,
+          numbered: true,
+          onOpen: (taskId, clicked) =>
+            clicked === undefined
+              ? sharedTaskLinks.onOpen(taskId)
+              : onOpenTaskLink(taskId, clicked, message.id),
+        };
   const parentWikiTerms = useContext(WikiTermsContext);
   const answerBranchable = !streaming && canBranchFrom(message);
   const openSource = useMemo<WikiPaneOpenSource>(
@@ -898,6 +918,7 @@ const MessageView = ({
                     wikiLinks === undefined ? undefined : knownWikiPages,
                   ),
                   taskLinks?.known ?? NO_TASKS,
+                  taskLinks?.numbered,
                 )
               }
               {...(citations.sources.length === 0
@@ -2097,6 +2118,9 @@ export const ChatView = ({
   // タスクや Wiki を変更するツールが成功したら、回答の完了を待たずに画面へ反映する（#415・#436・#646）
   const handledTools = useRef(new Set(changingToolCalls(initialMessages)));
   const root = useRef<HTMLDivElement>(null);
+  const taskLinks = useContext(TaskLinksContext);
+  /** 最後に押したタスクへのリンクの番号。 */
+  const taskLinkRequest = useRef(0);
   const transcript = useRef<HTMLDivElement>(null);
   const transcriptContent = useRef<HTMLDivElement>(null);
   const popupDocument = useColumnDocument();
@@ -3653,6 +3677,37 @@ export const ChatView = ({
       ? messages.at(-1)?.parts.findLast((p) => p.type === "data-retry-notice")
           ?.data
       : null;
+  // CoS の回答のタスクへのリンクは、メインを残して、文脈に合う会話をサイドチャットで開く
+  const openTaskLink =
+    !isCos(liveChat) || onOpenSideBranch === undefined
+      ? undefined
+      : async (
+          taskId: string,
+          { source, index, element }: ClickedTaskLink,
+          messageId: string,
+        ) => {
+          const request = ++taskLinkRequest.current;
+          const path = window.location.pathname;
+          const mention = taskMentionAt(source, index);
+          const target = await api.cos
+            .linkTarget({
+              id: chat.id,
+              taskId,
+              messageId,
+              chatId: mention?.chatId,
+              near: mention?.near ?? [],
+              around: mention?.around ?? [],
+            })
+            .catch(() => null);
+          // 待つ間に別のリンクを押した・別の画面へ移ったら、あとから開かない
+          if (
+            request !== taskLinkRequest.current ||
+            path !== window.location.pathname
+          )
+            return;
+          if (target === null) taskLinks?.onOpen(taskId);
+          else onOpenSideBranch(target, { kind: "element", element });
+        };
   const generatingIds = new Set(
     busy && lastQuestionIndex >= 0
       ? messages.slice(lastQuestionIndex).map((message) => message.id)
@@ -4252,6 +4307,7 @@ export const ChatView = ({
               onOpenSide={
                 branchFrom === undefined ? onOpenSideBranch : undefined
               }
+              onOpenTaskLink={openTaskLink}
             />
           )}
         {message.role === "assistant" &&

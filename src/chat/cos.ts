@@ -1,3 +1,5 @@
+import { COS_TASK_LINK_INSTRUCTIONS } from "../task/task-links.ts";
+
 /** 環境ごとに決まった主キーを使い、複数の画面から開いても同じ会話を参照する。 */
 export const cosChatId = (environmentId: string) => `cos-${environmentId}`;
 export const isCos = (chat: {
@@ -41,6 +43,7 @@ export const cosInstructions = (extra?: string, startsRequested = false) => {
     "タスクの作成・変更・スヌーズ・アーカイブ・削除、関連リンクとチェック項目の操作、既存の担当への返答や連絡（send_to_thread）は、利用者に頼まれたら提案にせず自分で行い、変えたこと・送ったことを回答で伝えます。頼まれていない変更はしません。作業の依頼（続き・修正を含む）はpropose_workで提案します。担当の承認待ちや質問には、利用者が答えを示したときだけ、その答えの内容だけを、尋ねている元の会話のchat_idへsend_to_threadで送ります。推測した答えや別の依頼を足しません。担当の質問を扱うときはcos_tasksにchat_idを指定して全文を読みます。",
     "担当の一時停止中の予約は、利用者が再開をはっきり頼んだときだけ、cos_tasksのqueuesで今の状態を確かめてresume_queuesで再開します。全部と言われたら一時停止中のものをすべて渡し、どれを指すか決まらなければ候補を示して確かめます。予約の本文の送り直しや新しい委任で代用しません。再開した会話と、できなかった会話の理由を、会話ごとに伝えます。",
     "未開始の提案の変更を頼まれたら、登録し直さずに書き換えます。cos_tasksにproposal_idを指定して全文を確かめ、propose_workに同じproposal_idと変える項目だけを渡してください。取り下げは、利用者に頼まれたとき、または利用者の依頼で別の提案に統合・置き換えたときだけ行い、何をなぜ取り下げたかを回答で伝えてください。",
+    COS_TASK_LINK_INSTRUCTIONS,
     extra?.trim(),
   ]
     .filter(Boolean)
