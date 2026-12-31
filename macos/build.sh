@@ -18,7 +18,11 @@ iconutil -c icns "$iconset" -o "$app/Resources/AppIcon.icns"
 version=$(bun -p 'require("./package.json").version')
 plutil -replace CFBundleVersion -string "${version%%-*}" "$app/Info.plist"
 plutil -insert CFBundleShortVersionString -string "${version%%-*}" "$app/Info.plist"
-xcrun swiftc -parse-as-library -O macos/main.swift -o "$app/MacOS/monet"
+if [[ "${CI:-}" == "true" ]]; then
+  xcrun swiftc -parse-as-library macos/BrowserTabs.swift macos/tests/BrowserTabsTests.swift -o "$iconset_dir/test-tabs"
+  "$iconset_dir/test-tabs"
+fi
+xcrun swiftc -parse-as-library -O macos/main.swift macos/BrowserTabs.swift -o "$app/MacOS/monet"
 OUTFILE="$app/MacOS/monet-server" bun run build:binary
 codesign --force --sign - "$app/MacOS/monet-server"
 codesign --force --sign - dist/monet.app
