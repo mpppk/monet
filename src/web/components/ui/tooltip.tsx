@@ -1,6 +1,5 @@
 import { Slot } from "@radix-ui/react-slot";
 import {
-  type MouseEvent,
   type ReactNode,
   useEffect,
   useId,
@@ -44,20 +43,10 @@ export const Tooltip = ({
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  // 最後に分かっているマウスの位置と、Esc で消したときの位置
-  const pointer = useRef<string>(undefined);
-  const dismissedAt = useRef<string>(undefined);
   const open = enabled && (hovered || focused);
   const Trigger = asChild ? Slot : "button";
 
-  const track = (event: MouseEvent) => {
-    pointer.current = `${event.clientX},${event.clientY}`;
-  };
-  const enter = (event: MouseEvent) => {
-    track(event);
-    // 印に重なっていた説明を Esc で消すと、マウスを動かさなくても印に乗った扱いになる。それでは開き直さない
-    if (dismissedAt.current === pointer.current) return;
-    dismissedAt.current = undefined;
+  const enter = () => {
     clearTimeout(leave.current);
     setHovered(true);
   };
@@ -75,7 +64,10 @@ export const Tooltip = ({
       if (trigger.current === null || tooltip.current === null) return;
       const anchor = trigger.current.getBoundingClientRect();
       const panel = tooltip.current;
-      const { height, width } = panel.getBoundingClientRect();
+      const { width } = panel.getBoundingClientRect();
+      // 高さを抑えていても、全文を出すのに要る高さ
+      const height =
+        panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
       const scroller = trigger.current.closest('[role="dialog"]');
       const clip = scroller?.getBoundingClientRect();
       panel.style.visibility =
@@ -83,15 +75,34 @@ export const Tooltip = ({
         (anchor.bottom <= clip.top || anchor.top >= clip.bottom)
           ? "hidden"
           : "visible";
-      const left = Math.max(
-        VIEWPORT_MARGIN,
-        Math.min(anchor.left, view.innerWidth - width - VIEWPORT_MARGIN),
-      );
+      const { innerHeight, innerWidth } = view;
       const below = anchor.bottom + VIEWPORT_MARGIN;
-      const top =
-        below + height <= view.innerHeight - VIEWPORT_MARGIN
+      const roomBelow = innerHeight - VIEWPORT_MARGIN - below;
+      const roomAbove = anchor.top - VIEWPORT_MARGIN * 2;
+      const right = anchor.right + VIEWPORT_MARGIN;
+      const beside = [right, anchor.left - VIEWPORT_MARGIN - width].find(
+        (x) =>
+          x >= VIEWPORT_MARGIN && x + width <= innerWidth - VIEWPORT_MARGIN,
+      );
+      // 印を覆うと押せなくなる。上下に入りきらなければ横に出し、横にも出せなければ広い側でスクロールして読む
+      let left = Math.max(
+        VIEWPORT_MARGIN,
+        Math.min(anchor.left, innerWidth - width - VIEWPORT_MARGIN),
+      );
+      let room = Math.max(0, roomBelow, roomAbove);
+      let top =
+        height <= roomBelow || roomBelow >= roomAbove
           ? below
-          : Math.max(VIEWPORT_MARGIN, anchor.top - height - VIEWPORT_MARGIN);
+          : anchor.top - VIEWPORT_MARGIN - Math.min(height, room);
+      if (height > room && beside !== undefined) {
+        left = beside;
+        room = innerHeight - VIEWPORT_MARGIN * 2;
+        top = Math.max(
+          VIEWPORT_MARGIN,
+          Math.min(anchor.top, innerHeight - VIEWPORT_MARGIN - height),
+        );
+      }
+      panel.style.maxHeight = `${room}px`;
       panel.style.left = `${left}px`;
       panel.style.top = `${top}px`;
     };
@@ -104,15 +115,6 @@ export const Tooltip = ({
     const close = () => {
       // フォーカスが残っていても、次にマウスを乗せて離したときに消えるよう、両方を戻す
       clearTimeout(leave.current);
-      dismissedAt.current = pointer.current;
-      // 実際に動かしたら、同じ位置へ戻しても出せるようにする
-      view.addEventListener(
-        "mousemove",
-        () => {
-          dismissedAt.current = undefined;
-        },
-        { once: true },
-      );
       setHovered(false);
       setFocused(false);
     };
@@ -149,7 +151,6 @@ export const Tooltip = ({
         aria-describedby={enabled && describeTrigger ? tooltipId : undefined}
         className={triggerClassName}
         onMouseEnter={enter}
-        onMouseMove={track}
         onMouseLeave={exit}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
@@ -168,9 +169,8 @@ export const Tooltip = ({
             id={tooltipId}
             ref={tooltip}
             role="tooltip"
-            className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} fixed z-[60] max-h-[calc(100dvh-1rem)] w-max max-w-[min(22rem,calc(100vw-1rem))] overflow-y-auto whitespace-normal [overflow-wrap:anywhere] rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg`}
+            className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} fixed z-[60] w-max max-w-[min(22rem,calc(100vw-1rem))] overflow-y-auto whitespace-normal [overflow-wrap:anywhere] rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg`}
             onMouseEnter={interactive ? enter : undefined}
-            onMouseMove={interactive ? track : undefined}
             onMouseLeave={interactive ? exit : undefined}
           >
             {children}

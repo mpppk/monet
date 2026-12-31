@@ -921,24 +921,31 @@ test.describe("タッチ", () => {
   });
 });
 
-test("印に重なって出た長い説明も Esc で閉じたままになり、乗せ直して離せば消える", async ({
+test("長い説明は、上下に入らなければ横に、横にも入らなければスクロールで、印を覆わずに全文を読める", async ({
   page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 600 });
+}, testInfo) => {
   const { main } = await openProposals(page);
   const help = listOf(main).getByRole("button", { name: /推奨アクションの/ });
   const tooltip = page.getByRole("tooltip");
-  await help.click();
-  await expect(tooltip).toBeVisible();
-  // 説明が印を覆っている（Esc で消すと、マウスの真下に印が現れる）
-  const icon = await help.boundingBox();
-  const panel = await tooltip.boundingBox();
-  if (!icon || !panel) throw new Error("説明の位置を取れません");
-  expect(panel.y).toBeLessThan(icon.y);
-  expect(panel.y + panel.height).toBeGreaterThan(icon.y + icon.height);
+  /** 印を覆わずに画面内へ出ているか。スクロールしないと見えない高さを返す。 */
+  const hiddenHeight = async (path: string) => {
+    await help.click();
+    await expect(tooltip).toBeInViewport({ ratio: 1 });
+    const icon = await help.boundingBox();
+    const panel = await tooltip.boundingBox();
+    if (!icon || !panel) throw new Error("説明の位置を取れません");
+    expect(
+      panel.y + panel.height <= icon.y ||
+        panel.y >= icon.y + icon.height ||
+        panel.x + panel.width <= icon.x ||
+        panel.x >= icon.x + icon.width,
+    ).toBe(true);
+    await page.screenshot({ path });
+    return tooltip.evaluate((node) => node.scrollHeight - node.clientHeight);
+  };
+  await page.setViewportSize({ width: 1280, height: 640 });
+  expect(await hiddenHeight(testInfo.outputPath("beside.png"))).toBe(0);
   await page.keyboard.press("Escape");
-  await expect(tooltip).toHaveCount(0);
-  await page.waitForTimeout(300);
   await expect(tooltip).toHaveCount(0);
   // フォーカスが残っていても、乗せ直せば出て、離せば消える
   await expect(help).toBeFocused();
@@ -950,4 +957,20 @@ test("印に重なって出た長い説明も Esc で閉じたままになり、
   // 消したあとも、押せばもう一度出す
   await page.keyboard.press("Enter");
   await expect(tooltip).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
+  await page.setViewportSize({ width: 375, height: 640 });
+  expect(
+    await hiddenHeight(testInfo.outputPath("narrow-help.png")),
+  ).toBeGreaterThan(0);
+  await tooltip.hover();
+  await page.mouse.wheel(0, 1000);
+  await expect
+    .poll(() =>
+      tooltip.evaluate(
+        (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
+      ),
+    )
+    .toBeLessThan(2);
 });
