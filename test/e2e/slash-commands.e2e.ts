@@ -197,7 +197,11 @@ test.describe("スラッシュコマンド補完（#404）", () => {
       const { json: task } = await taskRes.json();
 
       await page.goto(`/t/${task.id}`);
-      await page.getByRole("button", { name: "新しいスレッド" }).click();
+      // 左の一覧にも、タイトルの無い会話が同じ名前で出ることがある
+      await page
+        .getByRole("main")
+        .getByRole("button", { name: "新しいスレッド" })
+        .click();
 
       const composerSection = page.getByRole("region", {
         name: "新しいスレッドの最初の質問",
@@ -246,7 +250,9 @@ test("コマンド一覧の応答が遅い間も / 入力と Esc を失わず、
     await route.continue();
   });
   await page.goto(`/t/${json.id}`);
+  // 左の一覧にも、タイトルの無い会話が同じ名前で出ることがある
   await page
+    .getByRole("main")
     .getByRole("button", { name: "新しいスレッド", exact: true })
     .click();
   const composer = page.getByRole("region", {
