@@ -144,7 +144,7 @@ export const inspectPrerequisites = (db: Db, env: string) => {
     if (task.snoozedUntil && task.snoozedUntil.getTime() > now)
       return { text: `${task.name} はスヌーズ中` };
     if (busy.some((c) => c.task === id && c.status === "error"))
-      return { text: `${task.name} の担当が失敗しました` };
+      return { text: `${task.name} の会話でエラーが発生しました` };
     if (task.status === "needs_review")
       return { text: `${task.name} は確認待ち` };
     // 委任先が「完了」でも始める。送信か予約を受け付けたときに act が「進行中」に戻す（#1290）

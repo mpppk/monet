@@ -137,7 +137,7 @@ export const runCosCase = async (
           parts: [{ type: "text", text }],
         }),
       );
-    /** 頼んだ作業を終えた担当の会話。 */
+    /** 頼んだ作業を終えた会話。 */
     const addWorker = (
       taskId: string,
       key: string,

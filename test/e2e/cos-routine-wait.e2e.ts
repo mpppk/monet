@@ -93,7 +93,7 @@ for (const place of ["メイン", "サイドチャット", "別ウィンドウ"]
     ).toHaveCount(0);
     await view.keyboard.press("Escape");
     const detail = await openDetail(row);
-    await expect(detail).toContainText(`担当の状態: ${WAITING}`);
+    await expect(detail).toContainText(`会話の状態: ${WAITING}`);
     await expect(detail).toContainText("タスクの状態: 進行中");
     await expect(detail).toContainText(
       "ルーティン「開始条件の確認」で実行条件を確認しています。次の確認:",

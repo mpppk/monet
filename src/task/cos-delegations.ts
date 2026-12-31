@@ -217,9 +217,9 @@ export const proposeSchema = proposalSchema
   })
   .strict();
 export const COS_TASKS_DESCRIPTION =
-  "この環境のタスクの一覧。各タスクの status は仕事の状態、workers は担当の会話ごとの状況（omitted_workers は省いた会話の数）で、state の「回答終了」は仕事の完了を意味しない。last_answer は最後の回答の短い要約、open_questions は確認できた未回答の質問の数（無くても質問が無いとは限らない）、queued は予約の件数。progress は抜粋なので、書き換える前に task_id で全文を読む。details_omitted は workers と progress を省いた印。status（複数可。unfinished は完了以外）で tasks だけを絞り込める。この会話の未開始の提案（proposals）と担当の予約（queues。paused は一時停止中）も返す。一覧で足りなければ、task_ids に必要なタスクだけをまとめて指定して詳細を読む（20 件まで。remaining_task_ids があれば続けて指定）。task_id は 1 件の進捗・関連リンク・担当の状態と回答、proposal_id は未開始の提案の全文、chat_id は担当の最後の質問と回答の全文（続きは next_offset を offset に指定）、archived: true はアーカイブ済みのタスクの一覧。";
+  "この環境のタスクの一覧。各タスクの status は仕事の状態、workers は会話ごとの状況（omitted_workers は省いた会話の数）で、state の「回答終了」は仕事の完了を意味しない。last_answer は最後の回答の短い要約、open_questions は確認できた未回答の質問の数（無くても質問が無いとは限らない）、queued は予約の件数。progress は抜粋なので、書き換える前に task_id で全文を読む。details_omitted は workers と progress を省いた印。status（複数可。unfinished は完了以外）で tasks だけを絞り込める。この会話の未開始の提案（proposals）と依頼先の会話の予約（queues。paused は一時停止中）も返す。一覧で足りなければ、task_ids に必要なタスクだけをまとめて指定して詳細を読む（20 件まで。remaining_task_ids があれば続けて指定）。task_id は 1 件の進捗・関連リンク・会話の状態と回答、proposal_id は未開始の提案の全文、chat_id はその会話の最後の質問と回答の全文（続きは next_offset を offset に指定）、archived: true はアーカイブ済みのタスクの一覧。";
 const PROPOSE_WORK =
-  "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。独立した新しい作業では、タスクに担当の会話があっても chat_id を省く（開始時に、そのタスクに新しいスレッドを 1 つ作る。ほかの会話の内容は伝わらないので、必要な背景を background と sources に書く）。前に頼んだ作業の続き・修正では、その作業をした元の会話の chat_id を指定する。先に終わっている必要がある作業があるときだけ、前提の既存タスクをすべて after_task_ids、理由を after_reason に指定（全部の完了を待つ。「全タスク完了後」なら、cos_tasks で確かめた対象を 1 件ずつ列挙し、依頼先自身は除く）。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（after_task_ids は一覧ごと置き換え。chat_id・after_task_ids・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。";
+  "作業を提案する。新規は title・prompt・background・sources・completion・exclusions と、同じ環境の task_id または new_task（新規タスク名）の一方が必須。独立した新しい作業では、タスクに会話があっても chat_id を省く（開始時に、そのタスクに新しいスレッドを 1 つ作る。ほかの会話の内容は伝わらないので、必要な背景を background と sources に書く）。前に頼んだ作業の続き・修正では、その作業をした元の会話の chat_id を指定する。先に終わっている必要がある作業があるときだけ、前提の既存タスクをすべて after_task_ids、理由を after_reason に指定（全部の完了を待つ。「全タスク完了後」なら、cos_tasks で確かめた対象を 1 件ずつ列挙し、依頼先自身は除く）。未開始の提案を書き換えるときは proposal_id と変える項目だけを渡す（after_task_ids は一覧ごと置き換え。chat_id・after_task_ids・after_reason は null で外せる）。取り下げるときは proposal_id と withdraw_reason だけを渡す。";
 export const PROPOSE_WORK_DESCRIPTION = `${PROPOSE_WORK}利用者の開始操作まで実行しない。`;
 /** はっきり依頼した作業を確認なしで開始する環境での説明（#1254）。 */
 export const PROPOSE_WORK_START_DESCRIPTION = `${PROPOSE_WORK}利用者が実行をはっきり頼んだ作業だけ、根拠にした今回の利用者の発言を start_quote にそのまま抜き出すと、確認なしで開始を登録する（登録済みの提案は proposal_id と start_quote だけでよい）。start_quote が無ければ、利用者の開始操作まで実行しない。`;
@@ -426,7 +426,7 @@ const proposalError = (
     return "chat_id は task_id と一緒に指定してください。不要なら null で外してください。";
   if (p.task_id && !destination(db, env, p.task_id)) return missing;
   if (p.task_id && !destination(db, env, p.task_id, p.chat_id))
-    return "chat_id の会話は、このタスクの担当として利用できません。指定し直すか、null で外してください。";
+    return "chat_id の会話は、このタスクの依頼先として利用できません。指定し直すか、null で外してください。";
   return prerequisiteError(db, env, p, taskId, known);
 };
 const parseContent = (input: object) => {
@@ -1130,7 +1130,7 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
     if (row.chatId)
       return {
         start: "already_sent",
-        message: "すでに担当へ送信済みです。新しくは開始しません。",
+        message: "すでに依頼先の会話へ送信済みです。新しくは開始しません。",
       };
     const auto = readAuto(db, env);
     if (
@@ -1289,7 +1289,7 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
             ? d.proposal.waiting
               ? d.proposal.waiting.error
                 ? "前提の完了後に再開できなかった"
-                : "前提待ち（全部の完了後に、同じ担当で自動で再開）"
+                : "前提待ち（全部の完了後に、同じ会話で自動で再開）"
               : "送信済み"
             : stateOf(d, env),
           ...afterOf(
@@ -1399,7 +1399,7 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
         if (chat_id) {
           const found = workerOf(db, env, chat_id);
           if (!found || (task_id && task_id !== found.task.id))
-            return "担当の会話がこの環境に見つかりません。cos_tasks に task_id を指定して、threads の chat_id を確かめてください。";
+            return "指定した会話がこの環境に見つかりません。cos_tasks に task_id を指定して、threads の chat_id を確かめてください。";
           const { question, answer, waiting } = lastTurn(db, chat_id);
           const end = offset + ANSWER_PAGE;
           return {
@@ -2352,7 +2352,7 @@ export const createCosDelegations = (
             p.workspace &&
             !matchesWorktree(p.workspace.path, p.workspace.branch)
           )
-            return fail("担当の worktree とブランチを確認できません。");
+            return fail("worktree とブランチを確認できません。");
           if (!taskId && p.new_task) {
             const made = repository.createTask({
               name: p.new_task,

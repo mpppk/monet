@@ -1860,9 +1860,9 @@ export const router = {
         if ("problem" in outcome)
           throw conflict(
             outcome.problem === "unconfirmed"
-              ? "送信済みか確認できない予約があります。担当の会話で、送るか取り消してください。"
+              ? "送信済みか確認できない予約があります。依頼先の会話で、送るか取り消してください。"
               : outcome.problem === "still_paused"
-                ? "予約を送れなかったため、一時停止のままです。担当の会話を確認してください。"
+                ? "予約を送れなかったため、一時停止のままです。依頼先の会話を確認してください。"
                 : "予約の内容が変わったため、再開しませんでした。最新の予約を確認してください。",
           );
         return { chatId: input.workerId };

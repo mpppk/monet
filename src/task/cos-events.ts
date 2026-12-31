@@ -130,7 +130,10 @@ export const createCosEvents = (deps: {
   const onError =
     deps.onError ??
     ((error: unknown) =>
-      console.warn("担当の状況を CoS に知らせられませんでした:", error));
+      console.warn(
+        "依頼先の会話の状況を CoS に知らせられませんでした:",
+        error,
+      ));
   const self = { id: crypto.randomUUID(), pid: deps.pid ?? process.pid };
   let closing = false;
   /** 利用者が再生成・書き換えた、CoS の依頼への回答。利用者とのやり取りとして扱う。 */
@@ -251,7 +254,7 @@ export const createCosEvents = (deps: {
         ? undefined
         : tx.select().from(chats).where(eq(chats.id, event.chatId)).get();
     const name = `「${oneLine(task?.name ?? "削除されたタスク", 100)}」`;
-    return `${name}${chat ? `の担当「${oneLine(chat.title || "新しいスレッド", 60)}」` : ""}: ${label}`;
+    return `${name}${chat ? `の会話「${oneLine(chat.title || "新しいスレッド", 60)}」` : ""}: ${label}`;
   };
 
   /**
@@ -547,7 +550,7 @@ export const createCosEvents = (deps: {
         {
           type: "text" as const,
           text: [
-            "担当とタスクの状況が変わりました。",
+            "依頼先の会話とタスクの状況が変わりました。",
             ...entries.map(({ text }) => `- ${text}`),
           ].join("\n"),
         },

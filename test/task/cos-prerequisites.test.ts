@@ -450,7 +450,7 @@ test("前提がそろっても、利用者の判断・保留・承認・予約�
   await blocked("保留中");
   set(task.id, "in_progress");
   ctx.setChat({ status: "awaiting_approval" });
-  await blocked("担当の回答が終わるのを待っています");
+  await blocked("依頼先の会話の回答が終わるのを待っています");
   ctx.setChat({ status: "idle" });
   const last = db
     .select()
@@ -489,10 +489,10 @@ test("前提がそろっても、利用者の判断・保留・承認・予約�
 test("利用者が止めた・取り消した・やり直した・仕事が終わったあとは、自動で再開しない", async () => {
   type Ctx = ReturnType<typeof setup>;
   const cases: [string, (ctx: Ctx, questionId: string) => void][] = [
-    ["担当の回答が最後まで終わらなかった", (c) => c.answer({ aborted: true })],
+    ["回答が最後まで終わらなかった", (c) => c.answer({ aborted: true })],
     [
       // 前提待ちのあとの別の回答を止めたとき
-      "担当の回答が最後まで終わらなかった",
+      "回答が最後まで終わらなかった",
       (c) => {
         c.answer();
         unwrap(
@@ -506,7 +506,7 @@ test("利用者が止めた・取り消した・やり直した・仕事が終�
       },
     ],
     [
-      "担当の回答が最後まで終わらなかった",
+      "回答が最後まで終わらなかった",
       // 答えている途中でサーバが落ちた
       (c) => c.start().recover(),
     ],
@@ -540,7 +540,7 @@ test("利用者が止めた・取り消した・やり直した・仕事が終�
       },
     ],
     [
-      "担当が取り消した",
+      "AI が取り消した",
       (c, questionId) => {
         expect(c.wait(questionId, []).text).toContain("取り消しました");
         c.answer();
@@ -699,7 +699,7 @@ test("担当の回答に質問が無いかを確かめ終えるまで、再起�
     expect(queued()).toHaveLength(asks ? 0 : 1);
     if (asks)
       expect(auto.status(ctx.id)?.resumes[0]?.reason).toBe(
-        "担当が利用者の回答を待っています",
+        "依頼先の会話が利用者の回答を待っています",
       );
   }
 });

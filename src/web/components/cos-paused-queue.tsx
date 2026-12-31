@@ -69,17 +69,17 @@ export function CosPausedQueue({
   const uncertain = items.some((item) => item.status !== "pending");
   return (
     <section
-      aria-label={`担当「${name}」の一時停止中の予約`}
+      aria-label={`会話「${name}」の一時停止中の予約`}
       className="flex flex-col gap-2"
     >
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          担当 <WorkerLink chatId={chatId}>{name}</WorkerLink>
+          会話 <WorkerLink chatId={chatId}>{name}</WorkerLink>
           {state && ` · 予約 ${items.length} 件`}
         </span>
         {onOpenSide && (
           <OpenSideChatButton
-            label={`担当「${name}」をサイドチャットで開く`}
+            label={`会話「${name}」をサイドチャットで開く`}
             onClick={() => onOpenSide(chatId)}
           />
         )}
@@ -111,12 +111,12 @@ export function CosPausedQueue({
             ))}
           </ol>
           <p className="text-muted-foreground">
-            再開すると、この担当へ上から順に 1
-            件ずつ送ります。すべての回答が終わり、ほかの条件もそろうと、この提案が始まります。編集や取り消しは担当の会話でできます。
+            再開すると、依頼先の会話へ上から順に 1
+            件ずつ送ります。すべての回答が終わり、ほかの条件もそろうと、この提案が始まります。編集や取り消しは依頼先の会話でできます。
           </p>
           {uncertain && (
             <p className="text-amber-700 dark:text-amber-400">
-              送信済みか確認できない予約があります。担当の会話で、送るか取り消してください。
+              送信済みか確認できない予約があります。依頼先の会話で、送るか取り消してください。
             </p>
           )}
           <Button
