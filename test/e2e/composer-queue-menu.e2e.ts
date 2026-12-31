@@ -27,12 +27,12 @@ test("回答生成中の「送信を予約」を送信メニューに統合し�
   ).toBeVisible();
   await expect(stopButton).toHaveCount(0);
 
-  // 生成を開始する
+  // 生成を開始する（この先の操作に時間がかかっても、「停止」を押すまで終わらない）
   const addBtn = main.getByRole("button", { name: "メッセージを追加" });
   if (await addBtn.isVisible().catch(() => false)) {
     await addBtn.click();
   }
-  await box.fill("ゆっくり数えて");
+  await box.fill("止めるまで数えて");
   await box.press("Enter");
   await expect(stopButton).toBeVisible();
 
@@ -75,7 +75,7 @@ test("回答生成中の「送信を予約」を送信メニューに統合し�
   if (await sideAddBtn.isVisible().catch(() => false)) {
     await sideAddBtn.click();
   }
-  await sideBox.fill("ゆっくり数えて");
+  await sideBox.fill("止めるまで数えて");
   await sideBox.press("Enter");
   await expect(
     side.getByRole("button", { name: "停止", exact: true }),
@@ -140,7 +140,7 @@ test("回答生成中の「送信を予約」を送信メニューに統合し�
   if (await addBtn.isVisible().catch(() => false)) {
     await addBtn.click();
   }
-  await box.fill("もう一度ゆっくり数えて");
+  await box.fill("止めるまでもう一度数えて");
   await box.press("Enter");
   await expect(stopButton).toBeVisible();
 

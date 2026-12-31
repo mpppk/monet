@@ -122,6 +122,95 @@ test("サイドチャットと別ウィンドウでも同じように示す", as
   await returnPopupToOpener(popup);
 });
 
+for (const place of [
+  "メインのチャット",
+  "サイドチャット",
+  "ノートについての会話",
+] as const)
+  test(`${place}で、生成中に取った予約の状態が遅れて届いても、保存できなかった回答を画面に残す（#1339）`, async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 1600, height: 950 });
+    if (place === "ノートについての会話") {
+      const task = await rpc(page, "tasks/create", { name: place });
+      const note = await rpc(page, "wiki/create", {
+        taskId: task.id,
+        title: `遅い応答の${place}`,
+        aliases: [],
+        body: "資料の本文",
+      });
+      await page.goto(`/t/${task.id}/wiki/${note.id}#token=e2e-token`);
+      await page
+        .getByRole("button", { name: "このノートについて質問" })
+        .click();
+      await page
+        .getByRole("menuitem", { name: "新しいチャットで質問" })
+        .click();
+    } else {
+      const { id } = await rpc(page, "chats/create", { taskId: null });
+      await page.goto(`/c/${id}#token=e2e-token`);
+    }
+    let region = main(page);
+    let composer = mainComposer(page);
+    if (place === "サイドチャット") {
+      await composer.fill("遅い応答の親");
+      await composer.press("Enter");
+      await expect(
+        region.getByText("了解: 遅い応答の親", { exact: true }),
+      ).toBeVisible();
+      await composer.fill("サイドへの質問");
+      await region.getByRole("button", { name: "送信のメニュー" }).click();
+      await region
+        .getByRole("menuitem", { name: /現在地を維持して送信/ })
+        .click();
+      region = side(page);
+      composer = sideComposer(page);
+      await expect(
+        region.getByText("了解: サイドへの質問", { exact: true }),
+      ).toBeVisible();
+    } else if (place === "ノートについての会話") {
+      region = side(page);
+      composer = sideComposer(page);
+    }
+
+    // 生成中の応答を 1 つだけ、回答が終わって警告が出るまで届けない
+    const release = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<void>();
+    let holding = false;
+    await page.route("**/orpc/queue/list", async (route) => {
+      const response = await route.fetch();
+      const { json } = await response.json();
+      if (holding || !json.active || json.items.length === 0)
+        return route.fulfill({ response });
+      holding = true;
+      await release.promise;
+      await route.fulfill({ response });
+      delivered.resolve();
+    });
+    try {
+      await expectUnsaved(region, composer);
+      expect(holding).toBe(true);
+      release.resolve();
+      await delivered.promise;
+      // 届いた応答と、そのあとの取り直しを画面が処理し終えるまで待つ
+      for (let i = 0; i < 2; i++)
+        await page.waitForResponse("**/orpc/queue/list");
+      await expect(
+        region.getByRole("alert").filter({ hasText: LIVE }),
+      ).toBeVisible();
+      // コピーするよう案内している回答の本文も残る
+      await expect(
+        region.locator("[data-answer-text]").filter({ hasText: "40" }),
+      ).toBeVisible();
+      await expect(region.getByText(SAVED)).toHaveCount(0);
+    } finally {
+      release.resolve();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+    await resume(region);
+  });
+
 for (const from of ["ノート単体の画面", "チャット内のノートペイン"] as const)
   test(`${from}から質問した会話でも同じように示す`, async ({
     page,

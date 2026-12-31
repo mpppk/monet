@@ -2750,6 +2750,8 @@ export const createChatService = (deps: {
     noteApprovals,
     canSteer: (chatId: string): boolean =>
       !eventTurns.has(chatId) && steeringByChat.get(chatId)?.isOpen() === true,
+    isGenerating: (chatId: string): boolean =>
+      registry.get(chatId) !== undefined,
     isEventTurn: (chatId: string): boolean =>
       eventTurns.has(chatId) && registry.get(chatId) !== undefined,
     steer: (id: string) => {
