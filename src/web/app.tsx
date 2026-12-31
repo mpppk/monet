@@ -216,6 +216,17 @@ import type { SideChatMarks } from "./lib/use-report-side-chats.ts";
 import { useWikiPages } from "./lib/use-wiki-pages.ts";
 import { cn } from "./lib/utils.ts";
 
+function taskCreationNotice(
+  task: Awaited<ReturnType<ApiClient["tasks"]["create"]>>,
+) {
+  return task.autoStartRun !== null && "error" in task.autoStartRun
+    ? {
+        taskId: task.id,
+        message: `タスクを作成しましたが、推奨アクションで作業を始められませんでした: ${task.autoStartRun.error}`,
+      }
+    : undefined;
+}
+
 type Status = Awaited<ReturnType<ApiClient["system"]["status"]>>;
 
 /** スレッド一覧の状態（生成中・承認待ち）を拾うための問い合わせ間隔。 */
@@ -1118,6 +1129,35 @@ export const App = ({ api }: { api: ApiClient }) => {
         : null;
 
   const task = tasks?.find((p) => p.id === taskId);
+  /**
+   * 作成と同時に作業を始めて、始められなかったときの理由（#402・#483・#607）。作ったタスクの概要に出す。
+   */
+  const [createNotice, setCreateNotice] = useState<{
+    taskId: string;
+    message: string;
+  }>();
+  useEffect(() => {
+    if (window.parent === window || !tasks) return;
+    const names = new Map(environments.map(({ id, name }) => [id, name]));
+    const directory = {
+      type: "monet:directory",
+      environments: environments.map(({ id, name }) => ({ id, name })),
+      tasks: tasks.map(
+        ({ id, name, status, environmentId, updatedAt, archivedAt }) => ({
+          id,
+          name,
+          status,
+          updatedAt,
+          archived: archivedAt !== null,
+          environment: environmentId ? names.get(environmentId) : undefined,
+        }),
+      ),
+    };
+    notifyPanel(directory);
+    return listenPanel((data) => {
+      if (data.type === "monet:directory-request") notifyPanel(directory);
+    });
+  }, [tasks, environments]);
   useEffect(() => {
     if (window.parent === window) return;
     const selected = task
@@ -1136,24 +1176,63 @@ export const App = ({ api }: { api: ApiClient }) => {
           navigate(pathForWiki(hit.taskId, hit.id, hit.environment));
       }
       if (
-        data.type === "monet:add-link" &&
-        task &&
-        data.taskId === task.id &&
-        typeof data.url === "string"
+        data.type === "monet:create-linked" &&
+        typeof data.name === "string" &&
+        typeof data.url === "string" &&
+        typeof data.requestId === "string"
       ) {
+        const create = async () => {
+          const created = await api.tasks.create({
+            name: String(data.name),
+            requestId: String(data.requestId),
+            ...(typeof data.environmentId === "string" && data.environmentId
+              ? { environmentId: data.environmentId }
+              : {}),
+            links: [
+              {
+                url: String(data.url),
+                label: String(data.title || data.name).slice(0, 100),
+              },
+            ],
+          });
+          setCreateNotice(taskCreationNotice(created));
+          notifyPanel({ type: "monet:added", created: created.id });
+          await Promise.all([refreshTasks(), refreshChats()]).catch(() =>
+            notifyPanel({
+              type: "monet:notice",
+              message: "タスクを作成しましたが、一覧を更新できませんでした。",
+            }),
+          );
+        };
+        void create().catch(() =>
+          notifyPanel({
+            type: "monet:notice",
+            message: "タスクを作成できませんでした。",
+          }),
+        );
+      }
+      if (data.type === "monet:add-link" && typeof data.url === "string") {
+        const targetTask = tasks?.find((item) => item.id === data.taskId);
+        if (!targetTask) {
+          notifyPanel({
+            type: "monet:notice",
+            message: "タスクが見つかりません。",
+          });
+          return;
+        }
         const url = data.url;
         const add = async () => {
           const target = new URL(url);
-          const links = await api.links.list({ taskId: task.id });
+          const links = await api.links.list({ taskId: targetTask.id });
           if (!links.some((link) => matchesPage(target, link.url)))
             await api.links.create({
-              taskId: task.id,
+              taskId: targetTask.id,
               url,
               label: String(data.title || target.hostname).slice(0, 100),
               description: "",
             });
           window.dispatchEvent(
-            new CustomEvent("monet:links-updated", { detail: task.id }),
+            new CustomEvent("monet:links-updated", { detail: targetTask.id }),
           );
           notifyPanel({ type: "monet:added" });
         };
@@ -1165,7 +1244,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         );
       }
     });
-  }, [api, task, navigate, openSearchHit]);
+  }, [api, task, tasks, navigate, openSearchHit, refreshTasks, refreshChats]);
   /** 開いているタスクのスレッド（タスク概要に出す）。 */
   const taskGroups = useMemo(
     () =>
@@ -2353,13 +2432,6 @@ export const App = ({ api }: { api: ApiClient }) => {
   ];
 
   /** environmentId を渡すとその環境に、無ければ同じ名前の環境を新しく作って入れる。 */
-  /**
-   * 作成と同時に作業を始めて、始められなかったときの理由（#402・#483・#607）。作ったタスクの概要に出す。
-   */
-  const [createNotice, setCreateNotice] = useState<{
-    taskId: string;
-    message: string;
-  }>();
   const createTask = async (input: NewTaskInput) => {
     const description = input.description?.trim() ?? "";
     const task = await api.tasks.create({
@@ -2375,14 +2447,7 @@ export const App = ({ api }: { api: ApiClient }) => {
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(input.urlDraft === undefined ? {} : { urlDraft: input.urlDraft }),
     });
-    setCreateNotice(
-      task.autoStartRun !== null && "error" in task.autoStartRun
-        ? {
-            taskId: task.id,
-            message: `タスクを作成しましたが、推奨アクションで作業を始められませんでした: ${task.autoStartRun.error}`,
-          }
-        : undefined,
-    );
+    setCreateNotice(taskCreationNotice(task));
     await Promise.all([refreshTasks(), refreshChats()]);
     // URL からのバックグラウンド自動入力のときは、いま開いている画面で作業を続けられるように移動しない（#465）
     if (input.urlDraft === undefined) {
