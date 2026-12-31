@@ -828,9 +828,18 @@ const chatRecommendations = createChatRecommendationService({
     });
   },
 });
+const failedExtractions = new Set<string>();
 const clarificationQuestions = createClarificationQuestionExtractor(
   async (prompt) => {
-    const { answer } = JSON.parse(prompt);
+    const { answer, history } = JSON.parse(prompt);
+    // 同じ回答の 1 回目の抽出だけを失敗させる
+    if (
+      JSON.stringify(history).includes("抽出失敗テスト") &&
+      !failedExtractions.has(prompt)
+    ) {
+      failedExtractions.add(prompt);
+      throw new Error("抽出失敗");
+    }
     return JSON.stringify({
       questions:
         answer === "認証は段階移行と一括移行のどちらにしますか？"
@@ -1053,10 +1062,10 @@ const cosAuto = createCosAuto(
   "/e2e",
   (reserved) => registry.hasCapacity(reserved),
   {
-    checked: replyInbox.checked,
+    state: replyInbox.questionCheck,
     check: (chatId) =>
       void replyInbox
-        .collect(chatId, chats, clarificationQuestions)
+        .recheck(chatId, chats, clarificationQuestions)
         .catch(() => console.warn("返事待ちを取得できませんでした")),
   },
 );

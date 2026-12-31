@@ -329,7 +329,11 @@ test("履歴は背景にだけ使い、CoSで表示した説明は返信に含�
   });
   const history = ok(ctx.chats.getChat(id));
   const inbox = create();
-  inbox.register(id, "1", await extract(history.chat, history.messages, "1"));
+  inbox.register(
+    id,
+    "1",
+    ok(await extract(history.chat, history.messages, "1")),
+  );
   expect(
     create()
       .list(a)

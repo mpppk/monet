@@ -201,3 +201,46 @@ for (const all of [false, true])
       await page.waitForResponse((r) => r.url().includes("/orpc/cos/list"));
     await expect(card.getByRole("img", { name: "回答終了" })).toBeVisible();
   });
+
+test("担当の質問の有無を確かめられなければ再開を保留して理由を示し、確かめ直せたら一度だけ再開する", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const { ids, cos, propose, panel, card, done } = await open(page);
+  // 会話の画面からの抽出を止め、サーバの抽出（1 回目は失敗する）だけにする
+  const extraction = "**/chats/clarificationQuestions";
+  await page.route(extraction, (route) => route.abort());
+  await propose({
+    prompt: `抽出失敗テスト 前提待ちテスト 待つ: ${ids.design}`,
+  });
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await card.getByRole("button", { name: "「公開」を開始" }).click();
+  await expect(started(panel)).toHaveCount(1, { timeout: 15_000 });
+  const [row] = await call<{ chatId: string }[]>(page, "cos/list", {
+    id: cos.id,
+  });
+  await page.goto(`/c/${row?.chatId}#token=e2e-token`);
+  await page
+    .getByRole("button", { name: "許可", exact: true })
+    .click({ timeout: 15_000 });
+  await expect(page.getByText(/前提待ちを登録しました/).last()).toBeVisible({
+    timeout: 15_000,
+  });
+  await done(ids.design);
+  await page.goto(`/c/${cos.id}#token=e2e-token`);
+  await expect(
+    card.getByRole("img", { name: "質問の有無を確認できず、再開を保留中" }),
+  ).toBeVisible({ timeout: 15_000 });
+  await openDetail(card);
+  await expect(
+    card.getByText(/確認できなかったため、再開を保留しています/),
+  ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("unverified.png") });
+  // 担当の会話を開くと、間隔を待たずに確かめ直す
+  await page.unroute(extraction);
+  await page.goto(`/c/${row?.chatId}#token=e2e-token`);
+  const resumed = page.getByText("前提がそろったので、続きを終えました。");
+  await expect(resumed).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(3000);
+  await expect(resumed).toHaveCount(1);
+});

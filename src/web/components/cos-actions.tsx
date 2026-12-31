@@ -521,7 +521,9 @@ export function CosActions({
       <span className="text-muted-foreground">
         {item.failed
           ? "自動では送り直しません。担当の会話から続けてください。"
-          : "条件がそろうと、同じ担当に続きを一度だけ自動で送ります。"}
+          : item.unverified
+            ? "担当の会話を開くと、すぐに確認し直します。質問が無いと確認できたら、続きを一度だけ自動で送ります。"
+            : "条件がそろうと、同じ担当に続きを一度だけ自動で送ります。"}
       </span>
       {item.note && (
         <span className="whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
@@ -566,6 +568,19 @@ export function CosActions({
       const label = "前提の完了後に再開できませんでした";
       return {
         icon: <TriangleAlert className="text-destructive" aria-hidden />,
+        label,
+        tip: tipOf(label),
+      };
+    }
+    if (wait?.unverified && shown) {
+      const label = "質問の有無を確認できず、再開を保留中";
+      return {
+        icon: (
+          <TriangleAlert
+            className="text-amber-700 dark:text-amber-400"
+            aria-hidden
+          />
+        ),
         label,
         tip: tipOf(label),
       };

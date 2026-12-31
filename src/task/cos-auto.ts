@@ -45,7 +45,7 @@ import {
 import { answerEndOf, answerStateOf } from "./cos-start.ts";
 import { plannedWorktree } from "./git-worktree.ts";
 import { prerequisitesOf, toIds } from "./prerequisite-ids.ts";
-import { openReplies } from "./reply-inbox.ts";
+import { openReplies, type QuestionCheck } from "./reply-inbox.ts";
 
 export const autoChange = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stop") }),
@@ -69,6 +69,9 @@ export const autoChange = z.discriminatedUnion("kind", [
 const PAUSED_QUEUE = "委任先の予約が一時停止中";
 /** 担当の最後の回答から、利用者への質問を取り出し終えていないときの待機理由。 */
 const CHECKING_QUESTIONS = "担当の回答に質問が無いかを確認しています";
+/** 質問の有無を確かめられなかったときの待機理由。質問が無いとは扱わない。 */
+const UNVERIFIED_QUESTIONS =
+  "担当の回答に質問が無いかを確認できなかったため、再開を保留しています。時間をおいて自動で確認し直します";
 function directory(path: string) {
   try {
     return realpathSync(path);
@@ -98,10 +101,10 @@ export function createCosAuto(
   hasCapacity: (reserved: number) => boolean,
   /** 担当の最後の回答に、利用者への質問が無いかを確かめる。確かめ終わるまで、前提待ちの続きを送らない。 */
   questions: {
-    checked: (chatId: string) => boolean;
+    state: (chatId: string) => QuestionCheck;
     check: (chatId: string) => void;
   } = {
-    checked: () => true,
+    state: () => "checked",
     check: () => {},
   },
 ) {
@@ -427,7 +430,9 @@ export function createCosAuto(
       // 利用者の判断を待っている間は、前提がそろっても動かさない
       if (replies?.get(target.id)?.questions)
         return "担当が利用者の回答を待っています";
-      if (!questions.checked(target.id)) return CHECKING_QUESTIONS;
+      const check = questions.state(target.id);
+      if (check !== "checked")
+        return check === "failed" ? UNVERIFIED_QUESTIONS : CHECKING_QUESTIONS;
       const busyTask = state.blocked(row.taskId, false);
       if (busyTask) return busyTask.text;
       if (active.some((c) => c.id === target.id))
@@ -462,6 +467,7 @@ export function createCosAuto(
     const resumes = resuming.map((row) => {
       const { id: waitId, after, note } = row.proposal.waiting;
       const unmet = state.unmet(after, row.taskId);
+      const why = unmetText(unmet, after.length) ?? resumeReason(row);
       return {
         id: row.id,
         waitId,
@@ -469,7 +475,9 @@ export function createCosAuto(
         note: note ?? null,
         /** 送れなかったため、もう自動では再開しない。 */
         failed: row.proposal.waiting.error !== undefined,
-        reason: unmetText(unmet, after.length) ?? resumeReason(row),
+        reason: why,
+        /** 担当の質問の有無を確かめられず、再開を保留しているか。 */
+        unverified: why === UNVERIFIED_QUESTIONS,
         prerequisites: withWorkers(unmet),
       };
     });
@@ -554,8 +562,9 @@ export function createCosAuto(
           (r) => r.id === id && r.waitId === waiting.id,
         );
       const ready = () => found()?.reason === null;
-      // 再起動などで確かめ終えていなければ、ここから始める
-      if (chatId && found()?.reason === CHECKING_QUESTIONS)
+      // 再起動などで確かめ終えていなければ、ここから始める。失敗したものも確かめ直す
+      const why = found()?.reason;
+      if (why === CHECKING_QUESTIONS || why === UNVERIFIED_QUESTIONS)
         questions.check(chatId);
       if (ready()) service.resume(id, waiting.id, ready);
     }

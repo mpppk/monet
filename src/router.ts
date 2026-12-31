@@ -4095,8 +4095,10 @@ export const router = {
           messages,
           input.answerId,
         );
-        context.replyInbox?.register(chat.id, input.answerId, questions);
-        return questions;
+        // 会話の画面には出さず、前提待ちの自動再開だけを保留する（reply-inbox.ts）
+        if (Result.isFailure(questions)) return [];
+        context.replyInbox?.settle(chat.id, input.answerId, questions.value);
+        return questions.value;
       }),
     /**
      * スレッドの推奨アクションの候補を実行したことを記録する（#508）。id は送り先の会話。
