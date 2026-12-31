@@ -1108,6 +1108,28 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   const task = tasks?.find((p) => p.id === taskId);
   useEffect(() => {
+    if (window.parent === window || !tasks) return;
+    const names = new Map(environments.map(({ id, name }) => [id, name]));
+    const directory = {
+      type: "monet:directory",
+      environments: environments.map(({ id, name }) => ({ id, name })),
+      tasks: tasks.map(
+        ({ id, name, status, environmentId, updatedAt, archivedAt }) => ({
+          id,
+          name,
+          status,
+          updatedAt,
+          archived: archivedAt !== null,
+          environment: environmentId ? names.get(environmentId) : undefined,
+        }),
+      ),
+    };
+    notifyPanel(directory);
+    return listenPanel((data) => {
+      if (data.type === "monet:directory-request") notifyPanel(directory);
+    });
+  }, [tasks, environments]);
+  useEffect(() => {
     if (window.parent === window) return;
     const selected = task
       ? { id: task.id, name: task.name, status: task.status }
@@ -1125,24 +1147,57 @@ export const App = ({ api }: { api: ApiClient }) => {
           navigate(pathForWiki(hit.taskId, hit.id, hit.environment));
       }
       if (
-        data.type === "monet:add-link" &&
-        task &&
-        data.taskId === task.id &&
-        typeof data.url === "string"
+        data.type === "monet:create-linked" &&
+        typeof data.name === "string" &&
+        typeof data.url === "string" &&
+        typeof data.requestId === "string"
       ) {
+        const create = async () => {
+          const created = await api.tasks.create({
+            name: String(data.name),
+            requestId: String(data.requestId),
+            ...(typeof data.environmentId === "string" && data.environmentId
+              ? { environmentId: data.environmentId }
+              : {}),
+            links: [
+              {
+                url: String(data.url),
+                label: String(data.title || data.name).slice(0, 100),
+              },
+            ],
+          });
+          notifyPanel({ type: "monet:added", created: created.id });
+          await Promise.all([refreshTasks(), refreshChats()]);
+        };
+        void create().catch(() =>
+          notifyPanel({
+            type: "monet:notice",
+            message: "タスクの作成または一覧の更新に失敗しました。",
+          }),
+        );
+      }
+      if (data.type === "monet:add-link" && typeof data.url === "string") {
+        const targetTask = tasks?.find((item) => item.id === data.taskId);
+        if (!targetTask) {
+          notifyPanel({
+            type: "monet:notice",
+            message: "タスクが見つかりません。",
+          });
+          return;
+        }
         const url = data.url;
         const add = async () => {
           const target = new URL(url);
-          const links = await api.links.list({ taskId: task.id });
+          const links = await api.links.list({ taskId: targetTask.id });
           if (!links.some((link) => matchesPage(target, link.url)))
             await api.links.create({
-              taskId: task.id,
+              taskId: targetTask.id,
               url,
               label: String(data.title || target.hostname).slice(0, 100),
               description: "",
             });
           window.dispatchEvent(
-            new CustomEvent("monet:links-updated", { detail: task.id }),
+            new CustomEvent("monet:links-updated", { detail: targetTask.id }),
           );
           notifyPanel({ type: "monet:added" });
         };
@@ -1154,7 +1209,7 @@ export const App = ({ api }: { api: ApiClient }) => {
         );
       }
     });
-  }, [api, task, navigate, openSearchHit]);
+  }, [api, task, tasks, navigate, openSearchHit, refreshTasks, refreshChats]);
   /** 開いているタスクのスレッド（タスク概要に出す）。 */
   const taskGroups = useMemo(
     () =>
