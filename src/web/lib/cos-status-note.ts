@@ -63,3 +63,10 @@ export const cosStatusOf = (
     ? { ...change, rest: entry.text.slice(head.length) }
     : undefined;
 };
+
+/** 状態のあとに続く文を、変更元（会話名など）と理由に分ける。分けられなければ、そのまま 1 件で返す。 */
+export const cosStatusDetails = ({ rest }: CosStatusNote): string[] => {
+  const [, by, reason] = /^（(.*?)）(?: \/ (理由: .*))?$/s.exec(rest) ?? [];
+  if (by === undefined) return rest.trim() === "" ? [] : [rest.trim()];
+  return [`変更元: ${by}`, ...(reason === undefined ? [] : [reason])];
+};

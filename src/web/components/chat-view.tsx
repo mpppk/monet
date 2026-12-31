@@ -725,6 +725,7 @@ const MessageView = ({
   onSendFollowUp,
   shownEvents,
   onOpenChat,
+  onOpenSide,
 }: {
   api: ApiClient;
   chatId: string;
@@ -764,6 +765,8 @@ const MessageView = ({
   shownEvents?: { entries: ThreadNoteEntry[]; repeated: number } | undefined;
   /** 出来事に関係する会話を開く。開けなければ undefined。 */
   onOpenChat?: ((chatId: string) => void) | undefined;
+  /** 同じ会話をサイドチャットで開く。開けなければ undefined。 */
+  onOpenSide?: ((chatId: string) => void) | undefined;
 }) => {
   // 回答の中のタスクへのリンク（#363）
   const taskLinks = useContext(TaskLinksContext);
@@ -795,7 +798,11 @@ const MessageView = ({
   if (message.role === "user" && senderOf(message.parts)?.by === "event") {
     return (
       <>
-        <TaskEventItem shown={shownEvents} onOpenChat={onOpenChat}>
+        <TaskEventItem
+          shown={shownEvents}
+          onOpenChat={onOpenChat}
+          onOpenSide={onOpenSide}
+        >
           <LinkifiedText text={textOf(message)} />
         </TaskEventItem>
         <AnswerUnsavedNotice message={message} />
@@ -3703,6 +3710,7 @@ export const ChatView = ({
               : () => openChat(sourceChatId)
           }
           onOpenChat={branchFrom === undefined ? openChat : undefined}
+          onOpenSide={branchFrom === undefined ? onOpenSideBranch : undefined}
         />
       );
     }
@@ -4100,6 +4108,9 @@ export const ChatView = ({
                 branchFrom === undefined
                   ? (onOpenChat ?? onSelectBranch)
                   : undefined
+              }
+              onOpenSide={
+                branchFrom === undefined ? onOpenSideBranch : undefined
               }
             />
           )}

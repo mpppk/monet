@@ -758,3 +758,42 @@ test("作成済みのタスクとは別の新規タスクに変えたあと、�
   expect(sent).toHaveLength(1);
   expect(row(jobId).taskId).not.toBe(created);
 });
+
+test("完了の履歴は、送信済みでタスクが完了した依頼だけを、アーカイブ後も同じ CoS の分に限って返す", async () => {
+  const { propose, service, id, task, tasks, db } = setup();
+  const jobId = await propose();
+  const status = (value: "done" | "in_progress" | "needs_review") =>
+    unwrap(tasks.updateProgress(task.id, { status: value }));
+  // 始める前の提案は、タスクが完了していても履歴に入れない
+  status("done");
+  expect(service.finished(id)).toEqual([]);
+  status("in_progress");
+  expect(service.act(id, jobId, false).error).toBeNull();
+  const chatId = service.list(id)[0]?.chatId ?? null;
+  // 完了かどうかは、担当の回答ではなくタスクの状態だけで決める
+  for (const value of ["in_progress", "needs_review"] as const) {
+    status(value);
+    expect(service.finished(id)).toEqual([]);
+  }
+  status("done");
+  expect(service.finished(id)).toMatchObject([
+    { id: jobId, title: "認証調査", taskName: "認証", archived: false },
+  ]);
+  expect(service.finished("cos-other")).toEqual([]);
+  // アーカイブすると一覧からは無くなるが、履歴には残る
+  db.update(taskTable)
+    .set({ archivedAt: new Date() })
+    .where(eq(taskTable.id, task.id))
+    .run();
+  expect(service.list(id)).toEqual([]);
+  expect(service.finished(id)).toMatchObject([{ id: jobId, archived: true }]);
+  // 開けない会話へのリンクは返さない
+  if (chatId)
+    db.update(chats)
+      .set({ archivedAt: new Date() })
+      .where(eq(chats.id, chatId))
+      .run();
+  expect(service.finished(id)).toMatchObject([{ id: jobId, chatId: null }]);
+  status("in_progress");
+  expect(service.finished(id)).toEqual([]);
+});

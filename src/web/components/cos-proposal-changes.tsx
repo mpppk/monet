@@ -1,8 +1,6 @@
 import type { ApiClient } from "../lib/orpc.ts";
-import { Button } from "./ui/button.tsx";
 
 type Row = Awaited<ReturnType<ApiClient["cos"]["list"]>>[number];
-type Withdrawn = Awaited<ReturnType<ApiClient["cos"]["withdrawn"]>>;
 
 /** 書き換えで自動委任を解除した提案に出す、登録し直しの案内。 */
 export function AutoReleasedNote({ proposal }: { proposal: Row["proposal"] }) {
@@ -43,52 +41,5 @@ export function ProposalChanges({ changes }: { changes: Row["changes"] }) {
         ))}
       </dl>
     </div>
-  );
-}
-
-/** CoS が取り下げた提案。場所を取らないように折りたたみ、元に戻せるようにする。 */
-export function WithdrawnProposals({
-  items,
-  disabled,
-  onRestore,
-}: {
-  items: Withdrawn;
-  disabled: boolean;
-  onRestore: (id: string) => void;
-}) {
-  if (!items.length) return null;
-  return (
-    <details className="text-xs">
-      <summary className="cursor-pointer text-muted-foreground">
-        CoS が取り下げた提案（{items.length < 20 ? "" : "最新の"}
-        {items.length}件）
-      </summary>
-      <ul className="mt-1 space-y-1">
-        {items.map((item) => (
-          <li
-            key={item.id}
-            className="flex items-start gap-2 rounded-md border bg-background px-3 py-1.5"
-          >
-            <div className="min-w-0 flex-1 break-words">
-              <span>{item.title}</span>
-              <span className="text-muted-foreground"> · {item.taskName}</span>
-              <p className="text-muted-foreground">
-                理由　{item.reason}
-                {item.autoReleased && "（自動委任は解除済み）"}
-              </p>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={disabled}
-              aria-label={`${item.title}を元に戻す`}
-              onClick={() => onRestore(item.id)}
-            >
-              元に戻す
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </details>
   );
 }

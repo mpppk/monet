@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import type { ThreadNoteEntry } from "../../src/chat/thread-note.ts";
-import { cosStatusOf } from "../../src/web/lib/cos-status-note.ts";
+import {
+  cosStatusDetails,
+  cosStatusOf,
+} from "../../src/web/lib/cos-status-note.ts";
 import {
   TASK_STATUS_LABELS,
   TASK_STATUS_ORDER,
@@ -86,4 +89,20 @@ test("保存した値があればそれを使い、壊れているか文と合�
     expect(
       cosStatusOf({ ...entry, statusChange: broken } as ThreadNoteEntry),
     ).toBeUndefined();
+});
+
+test("状態のあとの文を、変更元と理由に分ける。分けられなければ全文を残す", () => {
+  const details = (rest: string) =>
+    cosStatusDetails({
+      taskName: "認証",
+      beforeStatus: "in_progress",
+      afterStatus: "done",
+      rest,
+    });
+  expect(
+    details("（会話「担当（2）」・同期） / 理由: 確認（済み） / 次へ"),
+  ).toEqual(["変更元: 会話「担当（2）」・同期", "理由: 確認（済み） / 次へ"]);
+  expect(details("（カンバン）")).toEqual(["変更元: カンバン"]);
+  expect(details("（MCP） 続き")).toEqual(["（MCP） 続き"]);
+  expect(details("")).toEqual([]);
 });

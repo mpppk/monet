@@ -1910,6 +1910,12 @@ export const router = {
           input.revision,
         );
       }),
+    finished: base
+      .input(chatId)
+      .handler(
+        ({ context, input }) =>
+          context.cosDelegations?.finished(input.id) ?? [],
+      ),
     withdrawn: base
       .input(chatId)
       .handler(

@@ -1,6 +1,7 @@
 import {
   call,
   choose,
+  counts,
   openProposals,
   openSideProposals,
   popOutSide,
@@ -111,10 +112,7 @@ test("始める前と開始済みのアクションを一つの一覧に1件1行
   // 開始済みの行に、始める前だけの操作を出さない
   const done = rowOf(main, "CI調査");
   await rowMenu(done).click();
-  await expect(done.getByRole("menuitem")).toHaveText([
-    "サイドチャットで開く",
-    "詳細",
-  ]);
+  await expect(done.getByRole("menuitem")).toHaveText(["詳細"]);
   await page.keyboard.press("Escape");
   const waiting = rowOf(main, "認証調査");
   await rowMenu(waiting).click();
@@ -272,7 +270,7 @@ const expectDetails = async (page: Page, pane: Locator) => {
   // 外側を押しても閉じる
   await name.click();
   await expect(detail).toBeVisible();
-  await listOf(pane).getByText("推奨アクション", { exact: true }).click();
+  await listOf(pane).click({ position: { x: 4, y: 4 } });
   await expect(detail).toHaveCount(0);
   expect(sent).toEqual([]);
 };
@@ -622,6 +620,281 @@ test("担当の予約を止めると、開始済みの行に「要再開」を�
   await expect(row.getByText("要再開", { exact: true })).toHaveCount(0, {
     timeout: 15_000,
   });
+});
+
+/** 自動の開始と全停止の説明が本文に無く、「？」からマウスでもキーボードでも全部読めるか。 */
+const expectHelp = async (view: Page, pane: Locator, path: string) => {
+  const list = listOf(pane);
+  const text =
+    /選んだ提案のみ自動で開始します。\s*全停止すると、担当の前提待ちも取り消します。実行中の作業は続きます。/;
+  const help = list.getByRole("button", {
+    name: "推奨アクションの説明",
+    exact: true,
+  });
+  const tip = view.getByRole("tooltip");
+  await expect(help).toHaveCount(1);
+  await expect(
+    list.getByText(/選んだ提案のみ自動で開始/).filter({ visible: true }),
+  ).toHaveCount(0);
+  const readable = async () => {
+    await expect(tip).toHaveText(text);
+    await expect(tip).toContainText("再生のアイコンを押すと、すぐに始めます。");
+    await expect(help).toHaveAccessibleDescription(text);
+    // スクロールしなくても最後まで見える
+    expect(
+      await tip.evaluate((node) => node.scrollHeight - node.clientHeight),
+    ).toBeLessThanOrEqual(1);
+    await expect(tip).toBeInViewport({ ratio: 1 });
+  };
+  await help.hover();
+  await readable();
+  await view.screenshot({ path });
+  await view.mouse.move(0, 0);
+  await expect(tip).toHaveCount(0);
+  // 「？」の次の操作から Shift+Tab で戻って開き、Esc で閉じる
+  await list.getByRole("button", { name: "推奨アクション全体の操作" }).focus();
+  for (let i = 0; i < 3; i++) {
+    await view.keyboard.press("Shift+Tab");
+    if (
+      await help.evaluate((node) => node === node.ownerDocument.activeElement)
+    )
+      break;
+  }
+  await expect(help).toBeFocused();
+  await readable();
+  await view.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+};
+
+test("自動の開始と全停止の説明は本文に出さず、「？」からマウスとキーボードで読める", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const { main } = await openProposals(page);
+  await expectHelp(page, main, testInfo.outputPath("help.png"));
+  await page.setViewportSize({ width: 1500, height: 900 });
+  const side = await openSideProposals(page, main);
+  await expect(rowsOf(side)).toHaveCount(2, { timeout: 15_000 });
+  await expectHelp(page, side, testInfo.outputPath("help-side.png"));
+  const { popup, pane } = await popOutSide(page);
+  await expect(rowsOf(pane)).toHaveCount(2, { timeout: 15_000 });
+  await expectHelp(popup, pane, testInfo.outputPath("help-popup.png"));
+});
+
+/** 開始済みの行の「…」に担当を開く項目が無く、隣の「>」からマウスとキーボードで開けるか。 */
+const expectOpensWorker = async (view: Page, pane: Locator, path: string) => {
+  const row = rowOf(pane, "CI調査");
+  const open = row.getByRole("button", {
+    name: "CI調査をサイドチャットで開く",
+    exact: true,
+  });
+  await expect(open).toHaveCount(1);
+  const href = await started(pane).getAttribute("href");
+  const workerId = href?.split("/c/")[1] ?? "";
+  // 「>」の次が「…」。キーボードで開いて詳細を選び、Esc で「…」に戻る
+  await open.focus();
+  await view.keyboard.press("Tab");
+  await expect(rowMenu(row)).toBeFocused();
+  await view.keyboard.press("Enter");
+  await expect(row.getByRole("menuitem")).toHaveText(["詳細"]);
+  await view.screenshot({ path });
+  await expect(row.getByRole("menuitem", { name: "詳細" })).toBeFocused();
+  await view.keyboard.press("Enter");
+  const detail = row.getByRole("dialog", { name: "「CI調査」の詳細" });
+  await expect(detail).toContainText("担当の状態");
+  await view.keyboard.press("Escape");
+  await expect(detail).toHaveCount(0);
+  /** 開いた会話に送った文が、この行の担当の会話に届くか。 */
+  const expectOpened = async (page: Page, mainPath: string) => {
+    const side = page
+      .getByRole("complementary", { name: "サイドチャット" })
+      .last();
+    await expect(side.getByText(/完了条件/).first()).toBeVisible();
+    await side.getByRole("button", { name: "メッセージを追加" }).last().click();
+    const text = `確認${crypto.randomUUID().slice(0, 6)}`;
+    await side
+      .getByRole("textbox", { name: "サイドチャットのメッセージ" })
+      .fill(text);
+    await side.getByRole("button", { name: "送信", exact: true }).click();
+    await expect
+      .poll(async () =>
+        JSON.stringify(await call(page, "chats/get", { id: workerId })),
+      )
+      .toContain(text);
+    expect(new URL(page.url()).pathname).toBe(mainPath);
+  };
+  return { open, expectOpened };
+};
+
+for (const place of ["メイン", "サイドチャット", "別ウィンドウ"])
+  for (const key of [false, true])
+    test(`${place}の開始済みの行は「…」に「サイドチャットで開く」を重ねず、隣の「>」から${key ? "キーボード" : "マウス"}で担当の会話を開く`, async ({
+      page,
+    }, testInfo) => {
+      test.setTimeout(90_000);
+      await page.setViewportSize({ width: 1500, height: 900 });
+      const { main } = await openProposals(page);
+      let [view, pane] = [page, main];
+      if (place !== "メイン") pane = await openSideProposals(page, main);
+      if (place === "別ウィンドウ") {
+        const out = await popOutSide(page);
+        [view, pane] = [out.popup, out.pane];
+      }
+      await starts(pane).click({ timeout: 15_000 });
+      await expect(started(pane)).toHaveCount(1);
+      const path = new URL(page.url()).pathname;
+      const { open, expectOpened } = await expectOpensWorker(
+        view,
+        pane,
+        testInfo.outputPath("menu.png"),
+      );
+      if (key) {
+        await open.focus();
+        await view.keyboard.press("Enter");
+      } else await open.click();
+      // 別ウィンドウから開いた担当は、元の画面の右側に出る
+      await expectOpened(page, path);
+      await page.screenshot({ path: testInfo.outputPath("opened.png") });
+    });
+
+/** 見出しの開閉ボタン。 */
+const foldOf = (pane: Locator) =>
+  listOf(pane).getByRole("button", { name: "推奨アクション", exact: true });
+
+for (const place of ["メイン", "サイドチャット", "別ウィンドウ"])
+  test(`${place}の推奨アクションの一覧を見出しから開閉でき、折りたたみ中も開始と実行が進み、開くと最新になる`, async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1500, height: 900 });
+    const { main, design } = await openProposals(page);
+    let [view, pane] = [page, main];
+    if (place !== "メイン") pane = await openSideProposals(page, main);
+    if (place === "別ウィンドウ") {
+      const out = await popOutSide(page);
+      [view, pane] = [out.popup, out.pane];
+    }
+    const fold = foldOf(pane);
+    const list = listOf(pane);
+    await expect(rowsOf(pane)).toHaveCount(2, { timeout: 15_000 });
+    // 初めは開いている
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await expect(rowsOf(pane).first()).toBeVisible();
+    const tall = (await list.boundingBox())?.height ?? 0;
+
+    // 読み取り以外の要求（開始・登録・取り消しなど）を数える
+    const writes: string[] = [];
+    view.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (
+        /\/orpc\/(cos|queue)\/(?!list|automatic|withdrawn|finished|preview)/.test(
+          path,
+        )
+      )
+        writes.push(path);
+    });
+    // マウスと、Enter・Space
+    const toggles = [
+      () => fold.click(),
+      () => fold.press("Enter"),
+      () => fold.press("Space"),
+    ];
+    for (const toggle of toggles) {
+      await toggle();
+      await expect(fold).toHaveAttribute("aria-expanded", "false");
+      await expect(rowsOf(pane).first()).toBeHidden();
+      expect((await list.boundingBox())?.height ?? 0).toBeLessThan(tall - 60);
+      await toggle();
+      await expect(fold).toHaveAttribute("aria-expanded", "true");
+      await expect(rowsOf(pane).first()).toBeVisible();
+    }
+    // 行の説明を出したままキーボードで折りたたんでも、説明だけが残らない
+    await starts(pane).hover();
+    await expect(view.getByRole("tooltip")).toBeVisible();
+    await fold.press("Enter");
+    await expect(view.getByRole("tooltip")).toHaveCount(0);
+    await fold.press("Enter");
+    await view.mouse.move(0, 0);
+    // 固定して開いた詳細は、折りたたむと閉じて、開いても戻らない
+    await choose(rowOf(pane, "CI調査"), "詳細");
+    await expect(list.getByRole("dialog")).toBeVisible();
+    await fold.press("Enter");
+    await expect(list.getByRole("dialog")).toHaveCount(0);
+    await fold.press("Enter");
+    await expect(rowsOf(pane).first()).toBeVisible();
+    await expect(list.getByRole("dialog")).toHaveCount(0);
+    expect(writes).toEqual([]);
+
+    // 開いたまま片方を前提の完了後に始まるよう登録し、折りたたむ
+    await startsAfter(pane).click();
+    await expect(startsAfter(pane)).toHaveCount(0);
+    await fold.click();
+    await expect(view.getByRole("tooltip")).toHaveCount(0);
+    // ヘルプとメニューは残り、押しても開閉しない
+    const help = list.getByRole("button", { name: /推奨アクションの/ });
+    await help.click();
+    await expect(view.getByRole("tooltip")).toBeVisible();
+    await view.keyboard.press("Escape");
+    await view.mouse.move(0, 0);
+    await expect(view.getByRole("tooltip")).toHaveCount(0);
+    const menu = list.getByRole("button", {
+      name: "推奨アクション全体の操作",
+    });
+    await menu.click();
+    await expect(
+      list.getByRole("menuitem", { name: "自動委任を全停止" }),
+    ).toBeEnabled();
+    await view.keyboard.press("Escape");
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await view.mouse.move(0, 0);
+    await view.screenshot({ path: testInfo.outputPath("closed.png") });
+
+    // 折りたたんだまま前提タスクを完了すると、登録した依頼が始まる
+    await call(page, "tasks/updateProgress", { id: design.id, status: "done" });
+    await expect(started(pane)).toHaveCount(1, { timeout: 30_000 });
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect(rowsOf(pane).first()).toBeHidden();
+    await expect(counts(pane)).toContainText("件");
+    await fold.click();
+    await expect(started(pane)).toBeVisible();
+    await expect(starts(pane)).toBeVisible();
+    // 印の向きも開いた状態になる
+    await expect(fold.locator("svg").first()).toHaveCSS("rotate", "90deg");
+    await view.waitForTimeout(300);
+    await view.screenshot({ path: testInfo.outputPath("opened.png") });
+  });
+
+test("折りたたんだ見出しの「まとめて開始」は開閉せずに始め、開始済みも含めて畳み、完了した行は開いたときに残らない", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const { main, design } = await openProposals(page);
+  await call(page, "tasks/updateProgress", { id: design.id, status: "done" });
+  const fold = foldOf(main);
+  const all = listOf(main).getByRole("button", { name: /まとめて開始（2件）/ });
+  await expect(all).toBeEnabled({ timeout: 15_000 });
+  await fold.click();
+  await page.getByRole("button", { name: "サイドバーを閉じる" }).click();
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.screenshot({ path: testInfo.outputPath(`narrow-${width}.png`) });
+    expect(
+      await listOf(main).evaluate(
+        (node) => node.scrollWidth - node.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+  }
+  await all.click();
+  await expect(started(main)).toHaveCount(2, { timeout: 15_000 });
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(started(main).first()).toBeHidden();
+  const href = await rowOf(main, "CI調査").locator("> a").getAttribute("href");
+  const id = await taskOf(page, href?.split("/c/")[1]);
+  await call(page, "tasks/updateProgress", { id, status: "done" });
+  await expect(rowOf(main, "CI調査")).toHaveCount(0, { timeout: 20_000 });
+  await fold.click();
+  await expect(started(main)).toHaveCount(1);
+  await expect(started(main)).toBeVisible();
 });
 
 test.describe("タッチ", () => {

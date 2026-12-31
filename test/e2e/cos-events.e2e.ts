@@ -101,10 +101,20 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
     await expect(report).toHaveCount(1, { timeout: 20_000 });
     await expect(report.getByText(/回答が終わりました/)).toBeVisible();
     await expect(main.getByText(/回答が終わりました/)).toHaveCount(1);
-    await expect(events.getByText(/理由: 着手する/)).toHaveCount(1);
+    // 状態の変更は名前と状態だけを出し、理由は名前から確かめる
+    const change = events
+      .getByRole("listitem")
+      .filter({ hasText: "未着手 → 進行中" });
+    await expect(change).toHaveText("認証 未着手 → 進行中");
+    await change.getByRole("button", { name: "認証", exact: true }).hover();
+    await expect(page.getByRole("tooltip")).toContainText("理由: 着手する");
     // 利用者の質問は最初の 1 件だけ。知らせには編集などの操作を付けず、続く回答の操作は残す（#1274）
     await expect(main.locator("[data-user-message]")).toHaveCount(1);
-    await expect(report.getByRole("button")).toHaveText(["会話を開く"]);
+    await expect(report.getByRole("button")).toHaveCount(1);
+    await expect(
+      report.getByRole("button", { name: /^サイドチャットで開く/ }),
+    ).toBeVisible();
+    await expect(report.getByRole("link", { name: /の担当「/ })).toBeVisible();
     await expect(
       main.getByRole("button", { name: "回答をコピー" }),
     ).toHaveCount(2);
@@ -143,7 +153,9 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
     await update("done", "確認した");
     await page.waitForTimeout(3000);
     await page.reload();
-    await expect(events.last().getByText(/理由: 確認した/)).toBeVisible();
+    await expect(events.last().getByRole("listitem").last()).toHaveText(
+      /^認証 .+ → .+$/,
+    );
     await expect(events.last()).toHaveAttribute("data-thread-note", "true");
     await expect(report).toHaveCount(1);
     await expect(
@@ -198,7 +210,12 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
     await page.getByRole("button", { name: /をサイドで開く/ }).click();
     await expect(side.locator("[data-task-event]")).toHaveCount(1);
     await expect(side.getByText(/回答が終わりました/)).toHaveCount(1);
-    await expect(side.getByText(/理由: 確認した/)).toBeVisible();
+    await side
+      .getByRole("listitem")
+      .filter({ hasText: /→ 完了/ })
+      .getByRole("button", { name: "認証", exact: true })
+      .hover();
+    await expect(page.getByRole("tooltip")).toContainText("理由: 確認した");
   } finally {
     await stop(server.child);
     rmSync(dir, { recursive: true, force: true });

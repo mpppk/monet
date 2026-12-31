@@ -581,6 +581,7 @@ const chatService = createChatService({
   refuseTool: createCosToolGate(opened.value.db),
   taskTools: createTaskToolServers({
     cosDb: opened.value.db,
+    routines: routineRepository,
     threads: {
       chats,
       submit: (request) => submitThread(request),
