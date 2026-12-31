@@ -68,10 +68,10 @@ export const autoChange = z.discriminatedUnion("kind", [
 /** 既存の担当への依頼を、その担当自身の一時停止中の予約が止めているときの待機理由。 */
 const PAUSED_QUEUE = "委任先の予約が一時停止中";
 /** 担当の最後の回答から、利用者への質問を取り出し終えていないときの待機理由。 */
-const CHECKING_QUESTIONS = "担当の回答に質問が無いかを確認しています";
+const CHECKING_QUESTIONS = "回答に質問が無いかを確認しています";
 /** 質問の有無を確かめられなかったときの待機理由。質問が無いとは扱わない。 */
 const UNVERIFIED_QUESTIONS =
-  "担当の回答に質問が無いかを確認できなかったため、再開を保留しています。時間をおいて自動で確認し直します";
+  "回答に質問が無いかを確認できなかったため、再開を保留しています。時間をおいて自動で確認し直します";
 function directory(path: string) {
   try {
     return realpathSync(path);
@@ -160,13 +160,13 @@ export function createCosAuto(
       const state = answerEndOf(db, row.chatId, id);
       // 登録したあとの /compact などは、本文が無くても正常に終わっている
       if (state === "empty" && id !== questionId) continue;
-      if (state === "unsaved") return "担当の回答を保存できなかったため";
+      if (state === "unsaved") return "回答を保存できなかったため";
       if (
         state === "cancelled" ||
         state === "empty" ||
         (restarted && state === "answering")
       )
-        return "担当の回答が最後まで終わらなかったため";
+        return "回答が最後まで終わらなかったため";
     }
     return null;
   }
@@ -422,21 +422,21 @@ export function createCosAuto(
     function resumeReason(row: WaitingJob): string | null {
       const { error } = row.proposal.waiting;
       if (error)
-        return `再開できませんでした。担当の会話を確認してください（${error}）`;
+        return `再開できませんでした。依頼先の会話を確認してください（${error}）`;
       const target = chatOf(row.chatId, row.taskId);
-      if (!target) return "担当の会話を確認してください";
+      if (!target) return "依頼先の会話を確認してください";
       if (target.status === "running" || target.status === "awaiting_approval")
-        return "担当の回答が終わるのを待っています";
+        return "依頼先の会話の回答が終わるのを待っています";
       // 利用者の判断を待っている間は、前提がそろっても動かさない
       if (replies?.get(target.id)?.questions)
-        return "担当が利用者の回答を待っています";
+        return "依頼先の会話が利用者の回答を待っています";
       const check = questions.state(target.id);
       if (check !== "checked")
         return check === "failed" ? UNVERIFIED_QUESTIONS : CHECKING_QUESTIONS;
       const busyTask = state.blocked(row.taskId, false);
       if (busyTask) return busyTask.text;
       if (active.some((c) => c.id === target.id))
-        return "担当の予約が残っています";
+        return "依頼先の会話に予約が残っています";
       return crowded(row.id, target, target.cwd);
     }
     /** 満たされていない前提。完了を待っているものには、その担当の会話を付ける。 */
@@ -476,7 +476,7 @@ export function createCosAuto(
         /** 送れなかったため、もう自動では再開しない。 */
         failed: row.proposal.waiting.error !== undefined,
         reason: why,
-        /** 担当の質問の有無を確かめられず、再開を保留しているか。 */
+        /** 依頼先の会話の質問の有無を確かめられず、再開を保留しているか。 */
         unverified: why === UNVERIFIED_QUESTIONS,
         prerequisites: withWorkers(unmet),
       };

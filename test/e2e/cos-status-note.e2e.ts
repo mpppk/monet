@@ -361,7 +361,7 @@ for (const from of ["メイン", "サイドチャット", "別ウィンドウ"] 
                   status(long, second.id),
                   {
                     key: "worker:x",
-                    text: "「一つ目」の担当「調査」: 回答が終わりました",
+                    text: "「一つ目」の会話「調査」: 回答が終わりました",
                     taskId,
                     chatId: event.id,
                   },

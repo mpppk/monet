@@ -56,7 +56,7 @@ const workerState = (
   // 同じ担当への新しい依頼があるときは、そちらに結果を出す
   if (!report)
     return {
-      label: "開始済み（担当の状態は新しい依頼に表示）",
+      label: "開始済み（会話の状態は新しい依頼に表示）",
       icon: <Send className="text-muted-foreground" aria-hidden />,
     };
   const label =

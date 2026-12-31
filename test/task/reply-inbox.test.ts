@@ -423,7 +423,7 @@ test("CoSで担当に答えると、質問・回答・タスクをCoSの会話�
   expect(others).toEqual([]);
   expect(given).toContain("利用者の新しい指示ではありません");
   expect(given).toContain(
-    `- 利用者が担当へ直接回答（送信済み） / タスク「移行」 / 質問「いつ移行しますか？」 / 回答「来週」 (task_id: ${task.id}, chat_id: ${id})`,
+    `- 利用者が依頼先の会話へ直接回答（送信済み） / タスク「移行」 / 質問「いつ移行しますか？」 / 回答「来週」 (task_id: ${task.id}, chat_id: ${id})`,
   );
   expect(given).toContain(`(task_id: ${second.id}, chat_id: ${worker})`);
   expect(given.match(/<\/thread-note>/g)).toHaveLength(1);

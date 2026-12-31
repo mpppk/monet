@@ -395,7 +395,7 @@ export function CosActions({
       setError(
         error instanceof ORPCError
           ? error.message
-          : "通信に失敗しました。担当の会話で予約の状態を確認してください。",
+          : "通信に失敗しました。依頼先の会話で予約の状態を確認してください。",
       );
     } finally {
       await refresh();
@@ -520,14 +520,14 @@ export function CosActions({
       )}
       <span className="text-muted-foreground">
         {item.failed
-          ? "自動では送り直しません。担当の会話から続けてください。"
+          ? "自動では送り直しません。依頼先の会話から続けてください。"
           : item.unverified
-            ? "担当の会話を開くと、すぐに確認し直します。質問が無いと確認できたら、続きを一度だけ自動で送ります。"
-            : "条件がそろうと、同じ担当に続きを一度だけ自動で送ります。"}
+            ? "依頼先の会話を開くと、すぐに確認し直します。質問が無いと確認できたら、続きを一度だけ自動で送ります。"
+            : "条件がそろうと、同じ会話に続きを一度だけ自動で送ります。"}
       </span>
       {item.note && (
         <span className="whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
-          担当のメモ　{item.note}
+          AI のメモ　{item.note}
         </span>
       )}
     </>
@@ -563,7 +563,7 @@ export function CosActions({
       (!latest.includes(row) ||
         (row.report?.state === "回答終了" && !row.report.paused));
     const tipOf = (worker: string) =>
-      `担当の状態: ${worker}、タスクの状態: ${actionState(row.taskStatus, null).task}`;
+      `会話の状態: ${worker}、タスクの状態: ${actionState(row.taskStatus, null).task}`;
     if (wait?.failed && shown) {
       const label = "前提の完了後に再開できませんでした";
       return {
@@ -923,7 +923,7 @@ export function CosActions({
         {state ? (
           <>
             <span className="font-medium">
-              {`担当の状態: ${state.worker}`}
+              {`会話の状態: ${state.worker}`}
               {report?.state === "回答終了" &&
                 row.taskStatus !== "done" &&
                 "（タスクは完了していません）"}
@@ -957,12 +957,12 @@ export function CosActions({
         )}
         {report?.state === "回答終了" && (
           <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {report.summary || "担当の会話で回答を確認してください"}
+            {report.summary || "依頼先の会話で回答を確認してください"}
           </span>
         )}
         {report?.paused && (
           <span className="text-amber-700 dark:text-amber-400">
-            担当の予約が一時停止中のため、再開するまで送られません。担当の会話を開き、予約の内容を確かめてから再開してください。
+            予約が一時停止中のため、再開するまで送られません。依頼先の会話を開き、予約の内容を確かめてから再開してください。
           </span>
         )}
         {registered?.pausedChatId && (
@@ -1093,7 +1093,9 @@ export function CosActions({
             </button>
             {listed.length > 0 && (
               <HelpTooltip label="推奨アクション">
-                再生のアイコンを押すと、すぐに始めます。前提タスクが未完了なら時計のアイコンになり、完了後に始まるように登録します。各行の「…」の「条件がそろったら開始」も自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。前提タスクは複数選べ、全部の完了を待ちます。開始した担当が別のタスクの完了を待つときは「前提の完了待ち」になり、そろうと同じ担当で続きを一度だけ自動で再開します（「…」から取り消せます）。前提タスクと作業場所は、名前を押すと選べます。開始したものは下に並び、名前を押すと担当の会話を開きます。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。開始したものの印は担当の状態で、動いている間だけ回ります。回答が終わっただけでは吹き出しのままで、タスクを完了にするとチェックを短く出してから一覧から外れます。外れたものと
+                再生のアイコンを押すと、すぐに始めます。前提タスクが未完了なら時計のアイコンになり、完了後に始まるように登録します。各行の「…」の「条件がそろったら開始」も自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。前提タスクは複数選べ、全部の完了を待ちます。開始した会話が別のタスクの完了を待つときは「前提の完了待ち」になり、そろうと同じ会話で続きを一度だけ自動で再開します（「…」から取り消せます）。前提タスクと作業場所は、名前を押すと選べます。開始したものは下に並び、名前を押すと依頼先の会話を開きます。件数は会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には
+                AI
+                が変えます。開始したものの印は会話の状態で、動いている間だけ回ります。回答が終わっただけでは吹き出しのままで、タスクを完了にするとチェックを短く出してから一覧から外れます。外れたものと
                 CoS
                 が取り下げた提案は、見出しの「…」の「完了・取り下げ履歴」で確かめられます。
                 {auto && (proposals.length > 0 || auto.resumes.length > 0) && (
@@ -1101,7 +1103,7 @@ export function CosActions({
                     {cosWaiting
                       ? "選んだ提案と、CoS が開始を登録した提案を自動で開始します。"
                       : "選んだ提案のみ自動で開始します。"}
-                    全停止すると、担当の前提待ちも取り消します。実行中の作業は続きます。
+                    全停止すると、開始した会話の前提待ちも取り消します。実行中の作業は続きます。
                   </span>
                 )}
               </HelpTooltip>

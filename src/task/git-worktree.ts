@@ -111,7 +111,7 @@ export function worktreeReminder(cwd: string) {
  */
 export function worktreeProblem(cwd: string, branch: string) {
   if (!existsSync(cwd))
-    return `担当の Git worktree がありません（${cwd}）。作業場所を元に戻すと続けられます。新しい会話で進めるなら、この会話の予約は取り消してください。`;
+    return `Git worktree がありません（${cwd}）。作業場所を元に戻すと続けられます。新しい会話で進めるなら、この会話の予約は取り消してください。`;
   let output: string;
   try {
     output = execFileSync(
@@ -125,12 +125,12 @@ export function worktreeProblem(cwd: string, branch: string) {
       },
     ).trimEnd();
   } catch {
-    return `担当の Git worktree の状態を確認できません（${cwd}）。作業場所で「git status」の結果を確かめてください。`;
+    return `Git worktree の状態を確認できません（${cwd}）。作業場所で「git status」の結果を確かめてください。`;
   }
   if (output === `${cwd}\n${branch}`) return undefined;
   const [root, current] = output.split("\n");
   if (root !== cwd)
-    return `担当の作業場所が Git worktree ではなくなっています（${cwd}）。作業場所を元に戻すと続けられます。新しい会話で進めるなら、この会話の予約は取り消してください。`;
+    return `作業場所が Git worktree ではなくなっています（${cwd}）。作業場所を元に戻すと続けられます。新しい会話で進めるなら、この会話の予約は取り消してください。`;
   let exists = true;
   let head = "HEAD";
   try {
@@ -152,13 +152,13 @@ export function worktreeProblem(cwd: string, branch: string) {
   const command = `「git switch ${exists ? "" : "-c "}${branch}」`;
   const place = `作業場所: ${cwd}`;
   if (current !== "HEAD")
-    return `担当の Git worktree のブランチが「${current}」に切り替わっています。変更を確かめ、作業場所で${command}を実行すると続けられます${exists ? "（今のブランチのコミットは引き継ぎません）" : ""}。${place}`;
+    return `Git worktree のブランチが「${current}」に切り替わっています。変更を確かめ、作業場所で${command}を実行すると続けられます${exists ? "（今のブランチのコミットは引き継ぎません）" : ""}。${place}`;
   // 切り離された状態のコミットは、別のブランチに移るとどこからも辿れなくなる。移る前に残してもらう。
   // 二度目でも名前が重ならないよう、コミットごとに名前を変える
   const keep = exists
     ? `「git branch keep/${branch}-${head}」で今のコミットを残し、`
     : "";
-  return `担当の Git worktree がブランチから切り離されています。途中の rebase などがあれば先に終えるか中止し、まだ切り離されていれば、作業場所で${keep}${command}を実行すると続けられます。${place}`;
+  return `Git worktree がブランチから切り離されています。途中の rebase などがあれば先に終えるか中止し、まだ切り離されていれば、作業場所で${keep}${command}を実行すると続けられます。${place}`;
 }
 
 export const matchesWorktree = (cwd: string, branch: string) =>

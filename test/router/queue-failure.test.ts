@@ -176,7 +176,7 @@ test(
       await resume();
       const { paused, failure } = await list();
       expect(paused).toBe(true);
-      expect(failure?.message).toContain("担当の Git worktree がありません");
+      expect(failure?.message).toContain("Git worktree がありません");
       expect(await sent()).toEqual([]);
     }),
   20_000,

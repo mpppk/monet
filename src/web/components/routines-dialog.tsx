@@ -254,7 +254,7 @@ export const RoutinesDialog = ({
       const input = {
         continueThread: targetChatId !== null ? false : form.continueThread,
         name,
-        prompt: mode === "patrol" ? "24時間更新のない担当を確認" : prompt,
+        prompt: mode === "patrol" ? "24時間更新のない会話を確認" : prompt,
         frequency,
         localStart,
         timeZone,
@@ -833,7 +833,7 @@ export const RoutinesDialog = ({
                         <span>
                           CoSの実行内容{" "}
                           <HelpTooltip label="CoSの実行内容">
-                            条件付き監視では条件達成か上限到達時に報告して停止します。見回りでは24時間更新のない未完了の担当を重複なく通知します。保留・スヌーズ・返事待ちは実行履歴に件数だけ残します。
+                            条件付き監視では条件達成か上限到達時に報告して停止します。見回りでは24時間更新のない未完了タスクの会話を重複なく通知します。保留・スヌーズ・返事待ちは実行履歴に件数だけ残します。
                           </HelpTooltip>
                         </span>
                         <select

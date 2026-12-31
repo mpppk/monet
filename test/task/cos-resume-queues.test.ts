@@ -421,7 +421,7 @@ test("承認のカードに、再開する担当と件数を出し、別の環�
     { queues: [{ chat_id: s.a.id }, { chat_id: s.hidden.id }] },
     s.own.cos,
   );
-  expect(detail).toContain("タスク「認証」の担当「新しいスレッド」: 2 件");
+  expect(detail).toContain("タスク「認証」の会話「新しいスレッド」: 2 件");
   expect(detail).toContain("確認できない会話: 1 件");
   expect(detail).not.toContain("漏れる");
   expect(detail).not.toContain("非公開");
@@ -489,7 +489,7 @@ test("再開しても送れなければ、理由と対処を CoS にも返し、
     queues: [
       {
         result: "failed",
-        message: expect.stringContaining("担当の Git worktree がありません"),
+        message: expect.stringContaining("Git worktree がありません"),
       },
     ],
   });

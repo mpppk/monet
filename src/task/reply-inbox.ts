@@ -405,9 +405,7 @@ export const createReplyInbox = (
               .flatMap((message) => {
                 const text = excerptOf(clarificationText(message), 240);
                 if (!text || text === question.question) return [];
-                return [
-                  `${message.role === "user" ? "依頼" : "担当"}：${text}`,
-                ];
+                return [`${message.role === "user" ? "依頼" : "AI"}：${text}`];
               })
               .join("\n");
             excerpts.set(row.messageId, context);

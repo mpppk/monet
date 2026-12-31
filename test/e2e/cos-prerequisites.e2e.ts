@@ -145,9 +145,7 @@ test("開始した担当の前提待ちを表示し、取り消さなければ�
   ).toBeVisible({ timeout: 15_000 });
   await openDetail(card);
   await expect(card.getByText("前提待ち · 前提2件中2件が未完了")).toBeVisible();
-  await expect(
-    card.getByText(/担当のメモ.*公開の手順から続ける/),
-  ).toBeVisible();
+  await expect(card.getByText(/AI のメモ.*公開の手順から続ける/)).toBeVisible();
   await done(ids.design);
   await expect(card.getByText("前提待ち · 前提2件中1件が未完了")).toBeVisible({
     timeout: 8000,

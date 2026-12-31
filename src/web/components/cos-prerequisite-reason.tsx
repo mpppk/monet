@@ -42,7 +42,7 @@ function CosPrerequisiteReason({
             type="button"
             aria-expanded={open}
             aria-controls={open ? id : undefined}
-            title="担当の会話を選んで、サイドチャットで開く"
+            title="会話を選んで、サイドチャットで開く"
             className={`${WORKER_LINK_STYLE} text-left`}
             onClick={() => setOpen(!open)}
           >
@@ -64,7 +64,7 @@ function CosPrerequisiteReason({
       {several && open && (
         <ul
           id={id}
-          aria-label={`「${name}」の担当の会話`}
+          aria-label={`「${name}」の会話`}
           className="flex w-full flex-col gap-1 rounded-md border bg-muted/40 p-2"
         >
           {chats.map((chat) => (
