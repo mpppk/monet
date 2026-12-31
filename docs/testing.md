@@ -97,7 +97,7 @@ bun run eval:cos --root before=../monet-before --root after=. --model sonnet,opu
 ### 実際のデータと外部への送信
 
 - DB はインメモリで、架空のタスクと会話だけを使う。提案は登録するだけで開始せず、ほかの書き込みは承認せずに拒否する
-- 依頼と架空データは、`claude` を通して Anthropic に送られる。promptfoo の共有とテレメトリは切る。テレメトリは切っても「切った」という記録が送られるため、`scripts/eval-cos.ts` は promptfoo 自体の通信を届かない先に向けている。`promptfoo` を直接起動するとこの設定は効かない
+- 依頼と架空データは、`claude` を通して Anthropic に送られる。ふだんの Claude Code と同じく、実行環境の情報とログイン中のメールアドレスも自動で添えられる。promptfoo の共有とテレメトリは切る。テレメトリは切っても「切った」という記録が送られるため、`scripts/eval-cos.ts` は promptfoo 自体の通信を届かない先に向けている。`promptfoo` を直接起動するとこの設定は効かない
 
 ## fixture の再記録
 
