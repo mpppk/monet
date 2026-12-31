@@ -404,7 +404,9 @@ test("タスク概要の「このタスクのノート」にタスク限定ノ�
   await page.goto(`/t/${taskA.id}`);
   const list = page.getByRole("list", { name: "このタスクのノート" });
   await expect(
-    page.getByRole("button", { name: "新しいスレッド", exact: true }),
+    page
+      .getByRole("main")
+      .getByRole("button", { name: "新しいスレッド", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "このタスクのノート" }),
@@ -458,7 +460,9 @@ test("タスク概要の「このタスクのノート」にタスク限定ノ�
   // 別のタスクの概要には出ない
   await page.goto(`/t/${taskB.id}`);
   await expect(
-    page.getByRole("button", { name: "新しいスレッド", exact: true }),
+    page
+      .getByRole("main")
+      .getByRole("button", { name: "新しいスレッド", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "このタスクのノート" }),
@@ -601,7 +605,9 @@ test("Wiki の無いタスクでも、会話の Wiki ツールでタスク限定
     // タスクの概要を開いておく。まだタスク限定ノートが無いので欄は出ない
     await page.goto(`/t/${task.id}`);
     await expect(
-      page.getByRole("button", { name: "新しいスレッド", exact: true }),
+      page
+        .getByRole("main")
+        .getByRole("button", { name: "新しいスレッド", exact: true }),
     ).toBeVisible();
     const list = page.getByRole("list", { name: "このタスクのノート" });
     await expect(

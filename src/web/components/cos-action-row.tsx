@@ -4,6 +4,7 @@ import {
   CircleStop,
   Ellipsis,
   Hand,
+  Hourglass,
   ListOrdered,
   Loader2,
   MessageCircleQuestionMark,
@@ -113,8 +114,19 @@ const workerState = (
 export const actionState = (
   taskStatus: CosRow["taskStatus"],
   report: CosRow["report"],
+  routineWait: CosRow["routineWait"] = null,
 ): { label: string; icon: ReactNode; worker: string; task: string } => {
-  const worker = workerState(report);
+  const worker = routineWait
+    ? {
+        label: "開始待ち（条件を定期的に確認中）",
+        icon: (
+          <Hourglass
+            className="text-muted-foreground motion-safe:animate-pulse"
+            aria-hidden
+          />
+        ),
+      }
+    : workerState(report);
   const task = taskStatus ? TASK_STATUS_LABELS[taskStatus] : "不明";
   return {
     ...(taskStatus === "done"

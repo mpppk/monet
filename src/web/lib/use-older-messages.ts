@@ -22,6 +22,8 @@ const SETTLE_MS = 10_000;
  * 1〜2 フレームだけ古い値（先頭の近く）に戻すので、そこで続けて足すと読んでいる位置が飛ぶ。
  */
 const REST_MS = 100;
+/** 同じく、待つフレームの数。遅い環境では 1 フレームが長く、時間だけでは足りない。 */
+const REST_FRAMES = 5;
 
 type SetMessages = (
   update: (current: ChatUIMessage[]) => ChatUIMessage[],
@@ -171,13 +173,10 @@ export const useOlderMessages = ({
   );
 
   /** 先頭に近ければ、前の履歴を足す。画面が埋まっていないときも、埋まるまで足す。 */
-  const restUntil = useRef(0);
-  const restTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const resting = useRef<{ checkAfter: boolean }>(undefined);
   const check = useCallback(() => {
-    clearTimeout(restTimer.current);
-    const rest = restUntil.current - performance.now();
-    if (rest > 0) {
-      restTimer.current = setTimeout(check, rest + 1);
+    if (resting.current !== undefined) {
+      resting.current.checkAfter = true;
       return;
     }
     const view = viewport.current;
@@ -192,7 +191,35 @@ export const useOlderMessages = ({
       return;
     void load();
   }, [load, viewport]);
-  useEffect(() => () => clearTimeout(restTimer.current), []);
+  /** 足した直後の判定を待たせる。その間に判定が要ったら、終わってから 1 回行う。 */
+  const rest = useCallback(
+    (win: Window) => {
+      const current = { checkAfter: false };
+      resting.current = current;
+      const started = performance.now();
+      let frames = 0;
+      const step = () => {
+        if (resting.current !== current) return;
+        frames += 1;
+        if (frames < REST_FRAMES || performance.now() - started < REST_MS) {
+          win.requestAnimationFrame(step);
+          return;
+        }
+        resting.current = undefined;
+        if (current.checkAfter) check();
+      };
+      win.requestAnimationFrame(step);
+    },
+    [check],
+  );
+  // 別ウィンドウへ移ると元のウィンドウのフレームは来なくなるので、待つのをやめる
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 表示するウィンドウが変わったときにだけやめる
+  useEffect(
+    () => () => {
+      resting.current = undefined;
+    },
+    [owner],
+  );
 
   /** 位置を保つ処理をやめる。 */
   const release = useRef<() => void>(undefined);
@@ -210,7 +237,7 @@ export const useOlderMessages = ({
       win === null
     )
       return;
-    restUntil.current = performance.now() + REST_MS;
+    rest(win);
     release.current?.();
     let anchor = kept.position.anchor;
     const place = (): boolean => {

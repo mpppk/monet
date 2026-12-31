@@ -65,7 +65,10 @@ export const call = async <T>(page: Page, path: string, json: object) => {
 };
 
 /** 前提タスク「設計」がある環境で CoS を開き、2 件の作業を提案させる。 */
-export const openProposals = async (page: Page) => {
+export const openProposals = async (
+  page: Page,
+  ask = "CoSの委任テスト 前提付き",
+) => {
   const name = `推奨アクション${crypto.randomUUID().slice(0, 6)}`;
   const env = await call<{ id: string }>(page, "environments/create", {
     name,
@@ -81,7 +84,7 @@ export const openProposals = async (page: Page) => {
   await page.goto(`/c/${cos.id}#token=e2e-token`);
   const main = page.getByRole("region", { name: "メインのチャット" });
   const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
-  await box.fill("CoSの委任テスト 前提付き");
+  await box.fill(ask);
   await box.press("Enter");
   await expect(
     main.getByRole("button", { name: "回答をコピー" }).first(),
@@ -90,7 +93,11 @@ export const openProposals = async (page: Page) => {
 };
 
 /** メインの回答からサイドチャットを開き、同じ 2 件の作業を提案させる。 */
-export const openSideProposals = async (page: Page, main: Locator) => {
+export const openSideProposals = async (
+  page: Page,
+  main: Locator,
+  ask = "CoSの委任テスト 前提付き",
+) => {
   const answer = main.locator("[data-assistant-message]").last().locator("p");
   await answer.first().evaluate((paragraph) => {
     const range = document.createRange();
@@ -104,7 +111,7 @@ export const openSideProposals = async (page: Page, main: Locator) => {
   const side = page.getByRole("complementary", { name: "サイドチャット" });
   await side
     .getByRole("textbox", { name: "サイドチャットのメッセージ" })
-    .fill("CoSの委任テスト 前提付き");
+    .fill(ask);
   await side.getByRole("button", { name: "送信", exact: true }).click();
   return side;
 };
@@ -126,4 +133,15 @@ export const popOutSide = async (page: Page) => {
     popup,
     pane: popup.getByRole("complementary", { name: "サイドチャット" }),
   };
+};
+
+/** 見出しの「…」から「完了・取り下げ履歴」を開く。ダイアログは pane の外に出る。 */
+export const openHistory = async (pane: Locator) => {
+  await pane.getByRole("button", { name: "推奨アクション全体の操作" }).click();
+  await pane.getByRole("menuitem", { name: "完了・取り下げ履歴" }).click();
+  const dialog = pane
+    .page()
+    .getByRole("dialog", { name: "完了・取り下げ履歴" });
+  await expect(dialog).toBeVisible();
+  return dialog;
 };

@@ -55,6 +55,7 @@ import {
   saveAuto,
   startsRequested,
 } from "./cos-auto-entries.ts";
+import { routineWaitOf } from "./cos-routine-wait.ts";
 import { evidenceProblem, MAX_STARTS_PER_ANSWER } from "./cos-start.ts";
 import {
   inspectWorktree,
@@ -225,6 +226,7 @@ export const PROPOSE_WORK_START_DESCRIPTION = `${PROPOSE_WORK}利用者が実行
 const MAX_LISTED = 50;
 const MAX_ARCHIVED = 200;
 const MAX_WITHDRAWN = 20;
+const MAX_FINISHED = 50;
 /** 一覧の 1 タスクで返す担当の会話の数と、進捗メモ・最後の回答の要約の長さ。 */
 const MAX_WORKERS = 3;
 const LISTED_PROGRESS = 120;
@@ -819,7 +821,7 @@ export const startBlocker = (
     .get();
   if (!row || (row.dismissed && !row.proposal.withdrawn)) return missing;
   if (row.dismissed)
-    return `CoS が取り下げた提案のため、${action}しませんでした。必要なら「CoS が取り下げた提案」から元に戻してください。`;
+    return `CoS が取り下げた提案のため、${action}しませんでした。必要なら、推奨アクションの「完了・取り下げ履歴」から元に戻してください。`;
   return !row.chatId && revisionOf(row.proposal) !== revision
     ? `CoS が内容を書き換えたため、${action}しませんでした。表示を最新にしたので、内容を確認してからもう一度操作してください。`
     : null;
@@ -2132,12 +2134,25 @@ export const createCosDelegations = (
               )
             : undefined;
           if (row.taskId && !target) return [];
+          const report =
+            row.chatId && target?.chat
+              ? workerReport(db, target.chat, pendingFor(row.chatId))
+              : null;
           return [
             {
               ...row,
-              report:
-                row.chatId && target?.chat
-                  ? workerReport(db, target.chat, pendingFor(row.chatId))
+              report,
+              /** 担当がルーティンで実行条件を確認しながら待っているか。表示だけに使う。 */
+              routineWait:
+                row.chatId &&
+                target &&
+                report?.state === "回答終了" &&
+                !report.queued
+                  ? routineWaitOf(db, {
+                      chatId: row.chatId,
+                      messageId: row.proposal.messageId,
+                      taskStatus: target.task.status,
+                    })
                   : null,
               taskName: target?.task.name ?? row.proposal.new_task,
               taskStatus: target?.task.status ?? null,
@@ -2151,6 +2166,51 @@ export const createCosDelegations = (
             },
           ];
         }),
+    /**
+     * 送信したあとでタスクが完了し、一覧から外れた依頼。完了したかはタスクの状態だけで決める。
+     * アーカイブしたタスクの分も、あとから確かめられるように含める。
+     */
+    finished: (sourceId: string) => {
+      const env = sourceOf(db, sourceId);
+      if (!env) return [];
+      return (
+        db
+          .select({
+            id: jobs.id,
+            proposal: jobs.proposal,
+            taskName: tasks.name,
+            archivedAt: tasks.archivedAt,
+            chatId: chats.id,
+          })
+          .from(jobs)
+          .innerJoin(tasks, eq(tasks.id, jobs.taskId))
+          // 開ける会話だけをつなぐ
+          .leftJoin(
+            chats,
+            and(
+              eq(chats.id, jobs.chatId),
+              eq(chats.taskId, jobs.taskId),
+              worker,
+            ),
+          )
+          .where(
+            and(
+              forSource(sourceId),
+              isNotNull(jobs.chatId),
+              eq(tasks.environmentId, env),
+              eq(tasks.status, "done"),
+            ),
+          )
+          .orderBy(desc(jobs.createdAt))
+          .limit(MAX_FINISHED)
+          .all()
+          .map(({ proposal, archivedAt, ...row }) => ({
+            ...row,
+            title: proposal.title,
+            archived: archivedAt !== null,
+          }))
+      );
+    },
     /** CoS が取り下げ、利用者が元に戻せる提案。 */
     withdrawn: (sourceId: string) => {
       const env = sourceOf(db, sourceId);

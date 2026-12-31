@@ -1,9 +1,11 @@
 import { ORPCError } from "@orpc/client";
 import {
+  ChevronRight,
   CirclePause,
   CircleStop,
   ClockPlus,
   Ellipsis,
+  History,
   Hourglass,
   Loader2,
   Play,
@@ -12,7 +14,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { sameIds, toIds } from "../../task/prerequisite-ids.ts";
 import { notifyChatUpdated } from "../lib/chat-updates.ts";
@@ -21,6 +23,7 @@ import { graphDelegations, splitCosRows } from "../lib/cos-delegations.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { cn } from "../lib/utils.ts";
 import { useColumnDocument } from "./column-window.tsx";
+import { CosActionHistory } from "./cos-action-history.tsx";
 import {
   actionState,
   CosActionRow,
@@ -29,11 +32,7 @@ import {
 } from "./cos-action-row.tsx";
 import { CosPausedQueue } from "./cos-paused-queue.tsx";
 import { CosPrerequisites } from "./cos-prerequisite-reason.tsx";
-import {
-  AutoReleasedNote,
-  ProposalChanges,
-  WithdrawnProposals,
-} from "./cos-proposal-changes.tsx";
+import { AutoReleasedNote, ProposalChanges } from "./cos-proposal-changes.tsx";
 import type { QueueItem } from "./queue-panel.tsx";
 import { Button } from "./ui/button.tsx";
 import { DropdownMenu, type DropdownMenuItem } from "./ui/dropdown-menu.tsx";
@@ -70,12 +69,22 @@ export function CosActions({
   const [withdrawn, setWithdrawn] = useState<
     Awaited<ReturnType<ApiClient["cos"]["withdrawn"]>>
   >([]);
+  // タスクが完了した依頼。完了の印を見せている間は、まだ一覧に残す
+  const [done, setDone] = useState<
+    Awaited<ReturnType<ApiClient["cos"]["finished"]>>
+  >([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  // 履歴のダイアログの中に出す、元に戻せなかった理由
+  const [restoreError, setRestoreError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [auto, setAuto] =
     useState<Awaited<ReturnType<ApiClient["cos"]["automatic"]>>>(null);
   const [after, setAfter] = useState<Record<string, string[]>>({});
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
+  // 一覧の開閉。表示だけを変え、取得や開始の処理は折りたたみ中も続ける
+  const [open, setOpen] = useState(true);
+  const listId = useId();
   // 行から固定して開いている欄
   const [panel, setPanel] = useState<{ id: string; view: CosPanelView }>();
   // 送信して開始済みになった依頼。自動委任や別の画面から送ったものも含む。
@@ -119,14 +128,16 @@ export function CosActions({
   const refresh = useCallback(async () => {
     const key = ++version.current;
     try {
-      const [data, settings, removed] = await Promise.all([
+      const [data, settings, removed, completed] = await Promise.all([
         api.cos.list({ id: chatId }),
         api.cos.automatic({ id: chatId }),
         api.cos.withdrawn({ id: chatId }),
+        api.cos.finished({ id: chatId }),
       ]);
       if (key !== version.current) return;
       setRows(data);
       setWithdrawn(removed);
+      setDone(completed);
       setLoaded(true);
       setAuto(settings);
       // 登録済みの前提はサーバにある。前の選択が、解除のあとで復活しないようにする
@@ -352,11 +363,14 @@ export function CosActions({
   const restore = async (id: string) => {
     setRunning(true);
     setError("");
+    setRestoreError("");
     try {
       if (!(await api.cos.restore({ id: chatId, requestId: id })))
-        setError("この提案は元に戻せません。最新の表示を確認してください。");
+        setRestoreError(
+          "この提案は元に戻せません。最新の表示を確認してください。",
+        );
     } catch {
-      setError("提案を元に戻せませんでした。");
+      setRestoreError("提案を元に戻せませんでした。");
     } finally {
       await refresh();
       notifyChatUpdated(chatId);
@@ -395,7 +409,7 @@ export function CosActions({
   useEffect(() => {
     if (queueGone) setPanel(undefined);
   }, [queueGone]);
-  if (!rows.length && !withdrawn.length && !error) return null;
+  if (!rows.length && !withdrawn.length && !done.length && !error) return null;
   // 前の依頼で保留した作業を、新しい依頼と一緒に送らない。
   const pending = rows.filter(
     (row) =>
@@ -433,6 +447,7 @@ export function CosActions({
   const finishedRows = rows.filter(
     (row) => row.taskStatus === "done" && finished.includes(row.id),
   );
+  const history = done.filter((row) => !finished.includes(row.id));
   const movedRows = delegated.filter((row) => moved.includes(row.id));
   // 取り消したあとも根拠は残るので、登録中のときだけ CoS が開始したものとして示す
   const startedByCos = (row: Rows[number]) =>
@@ -572,6 +587,7 @@ export function CosActions({
       const { label, icon, worker } = actionState(
         row.taskStatus,
         latest.includes(row) ? row.report : null,
+        row.routineWait,
       );
       return {
         icon,
@@ -645,18 +661,10 @@ export function CosActions({
   };
   const menuOf = (row: Rows[number]): DropdownMenuItem[] => {
     const show = (view: CosPanelView) => () => setPanel({ id: row.id, view });
-    const { chatId: workerId } = row;
     const wait = resuming(row);
-    if (workerId)
+    if (row.chatId)
       return [
-        ...(openSide
-          ? [
-              {
-                label: "サイドチャットで開く",
-                onSelect: () => openSide(workerId),
-              },
-            ]
-          : []),
+        // 担当の会話を開く操作は、隣の「>」にある
         { label: "詳細", onSelect: show("detail") },
         ...(wait
           ? [
@@ -890,7 +898,9 @@ export function CosActions({
     const start = startedByCos(row);
     const report = latest.includes(row) ? row.report : null;
     const registered = waiting(row.id);
-    const state = row.chatId ? actionState(row.taskStatus, report) : null;
+    const state = row.chatId
+      ? actionState(row.taskStatus, report, row.routineWait)
+      : null;
     const wait = resuming(row);
     return (
       <>
@@ -904,6 +914,18 @@ export function CosActions({
                 "（タスクは完了していません）"}
             </span>
             <span className="font-medium">{`タスクの状態: ${state.task}`}</span>
+            {row.routineWait && (
+              <span className="[overflow-wrap:anywhere]">
+                {`ルーティン「${row.routineWait.name}」で実行条件を確認しています。次の確認: ${new Date(
+                  row.routineWait.nextRunAt,
+                ).toLocaleString("ja-JP", {
+                  month: "numeric",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}`}
+              </span>
+            )}
           </>
         ) : registered ? (
           waitingReason(row, interactive)
@@ -1027,23 +1049,51 @@ export function CosActions({
           </span>,
           headerSlot,
         )}
-      {(listed.length > 0 || withdrawn.length > 0) && (
+      {(listed.length > 0 || withdrawn.length > 0 || done.length > 0) && (
         <section
           ref={sectionRef}
           aria-label="CoSの推奨アクション"
           className="flex min-h-0 flex-col gap-2 rounded-lg border bg-muted/20 p-3"
         >
-          <div className="flex items-center gap-2 font-medium">
-            <Sparkles className="size-4 shrink-0" aria-hidden />
-            <span className="whitespace-nowrap">推奨アクション</span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={listId}
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => {
+                setPanel(undefined);
+                setOpen(!open);
+              }}
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn(
+                  "size-4 text-muted-foreground transition-transform",
+                  open && "rotate-90",
+                )}
+              />
+              <Sparkles className="size-4" aria-hidden />
+              推奨アクション
+            </button>
             {listed.length > 0 && (
               <HelpTooltip label="推奨アクション">
-                再生のアイコンを押すと、すぐに始めます。前提タスクが未完了なら時計のアイコンになり、完了後に始まるように登録します。各行の「…」の「条件がそろったら開始」も自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。前提タスクは複数選べ、全部の完了を待ちます。開始した担当が別のタスクの完了を待つときは「前提の完了待ち」になり、そろうと同じ担当で続きを一度だけ自動で再開します（「…」から取り消せます）。前提タスクと作業場所は、名前を押すと選べます。開始したものは下に並び、名前を押すと担当の会話を開きます。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。開始したものの印は担当の状態で、動いている間だけ回ります。回答が終わっただけでは吹き出しのままで、タスクを完了にするとチェックを短く出してから一覧から外れます。
+                再生のアイコンを押すと、すぐに始めます。前提タスクが未完了なら時計のアイコンになり、完了後に始まるように登録します。各行の「…」の「条件がそろったら開始」も自動委任に登録し、前提タスクの完了、作業場所や同時実行数の空き、利用枠などの条件がそろうと自動で始めます。始まる前なら取り消せます。前提タスクは複数選べ、全部の完了を待ちます。開始した担当が別のタスクの完了を待つときは「前提の完了待ち」になり、そろうと同じ担当で続きを一度だけ自動で再開します（「…」から取り消せます）。前提タスクと作業場所は、名前を押すと選べます。開始したものは下に並び、名前を押すと担当の会話を開きます。件数は担当の会話ごとに、今の状態で数えます。開始したタスクは「進行中」になり（保留のタスクを除く）、完了や要確認には担当が変えます。開始したものの印は担当の状態で、動いている間だけ回ります。回答が終わっただけでは吹き出しのままで、タスクを完了にするとチェックを短く出してから一覧から外れます。外れたものと
+                CoS
+                が取り下げた提案は、見出しの「…」の「完了・取り下げ履歴」で確かめられます。
+                {auto && (proposals.length > 0 || auto.resumes.length > 0) && (
+                  <span className="mt-2 block">
+                    {cosWaiting
+                      ? "選んだ提案と、CoS が開始を登録した提案を自動で開始します。"
+                      : "選んだ提案のみ自動で開始します。"}
+                    全停止すると、担当の前提待ちも取り消します。実行中の作業は続きます。
+                  </span>
+                )}
               </HelpTooltip>
             )}
             <div
               data-cos-counts
-              className="flex min-w-0 flex-wrap items-center gap-x-2 font-normal"
+              className="flex min-w-min flex-1 flex-wrap items-center gap-x-2 font-normal"
             >
               {counts.map(({ label, count }) => (
                 <span
@@ -1062,8 +1112,8 @@ export function CosActions({
                 </span>
               ))}
             </div>
-            {/* 狭い幅で折り返しても、メニューは右上に残す */}
-            <div className="ml-auto flex items-center gap-2">
+            {/* 狭い幅で入りきらなければ、枠からはみ出さずに次の行の右側へ送る */}
+            <div data-cos-menu className="ml-auto flex items-center gap-2">
               {pending.length > 1 && (
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {ready.length < pending.length && (
@@ -1081,39 +1131,44 @@ export function CosActions({
                   </Button>
                 </div>
               )}
-              {auto && (proposals.length > 0 || auto.resumes.length > 0) && (
-                <DropdownMenu
-                  label="推奨アクション全体の操作"
-                  icon={<Ellipsis aria-hidden />}
-                  triggerClassName="size-7"
-                  floating
-                  items={[
-                    {
-                      label: "自動委任を全停止",
-                      icon: <CircleStop aria-hidden />,
-                      disabled: running || !stoppable,
-                      ...(stoppable
-                        ? running
-                          ? { title: "ほかの操作が終わるまでお待ちください" }
-                          : {}
-                        : {
-                            title: "自動で開始・再開する予定の依頼はありません",
-                          }),
-                      onSelect: () => void configure({ kind: "stop" }),
+              <DropdownMenu
+                label="推奨アクション全体の操作"
+                icon={<Ellipsis aria-hidden />}
+                triggerClassName="size-7"
+                floating
+                items={[
+                  {
+                    label: "完了・取り下げ履歴",
+                    icon: <History aria-hidden />,
+                    onSelect: () => {
+                      setPanel(undefined);
+                      setHistoryOpen(true);
                     },
-                  ]}
-                />
-              )}
+                  },
+                  ...(auto && (proposals.length > 0 || auto.resumes.length > 0)
+                    ? [
+                        {
+                          label: "自動委任を全停止",
+                          icon: <CircleStop aria-hidden />,
+                          disabled: running || !stoppable,
+                          ...(stoppable
+                            ? running
+                              ? {
+                                  title: "ほかの操作が終わるまでお待ちください",
+                                }
+                              : {}
+                            : {
+                                title:
+                                  "自動で開始・再開する予定の依頼はありません",
+                              }),
+                          onSelect: () => void configure({ kind: "stop" }),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
             </div>
           </div>
-          {auto && (proposals.length > 0 || auto.resumes.length > 0) && (
-            <p className="text-muted-foreground text-xs">
-              {cosWaiting
-                ? "選んだ提案と、CoS が開始を登録した提案を自動で開始します。"
-                : "選んだ提案のみ自動で開始します。"}
-              全停止すると、担当の前提待ちも取り消します。実行中の作業は続きます。
-            </p>
-          )}
           <div role="status" className="sr-only">
             {movedRows.length > 0 &&
               `${
@@ -1130,18 +1185,49 @@ export function CosActions({
               </p>
             ))}
           </div>
-          <div className="flex min-h-0 flex-col gap-2 overflow-auto">
-            {listed.length > 0 && (
+          <div
+            id={listId}
+            hidden={!open}
+            className="flex min-h-0 flex-col gap-2 overflow-auto"
+          >
+            {listed.length > 0 ? (
               <ul className="divide-y rounded-md border bg-background">
                 {listed.map(item)}
               </ul>
+            ) : (
+              <p className="text-muted-foreground text-xs">
+                今のアクションはありません。
+              </p>
             )}
-            <WithdrawnProposals
-              items={withdrawn}
-              disabled={running}
-              onRestore={(id) => void restore(id)}
-            />
           </div>
+          <CosActionHistory
+            open={historyOpen}
+            onOpenChange={(next) => {
+              setHistoryOpen(next);
+              if (!next) setRestoreError("");
+            }}
+            onCloseAutoFocus={(event) => {
+              // メニューは閉じているので、開くのに使った「…」へ戻す
+              event.preventDefault();
+              sectionRef.current
+                ?.querySelector<HTMLElement>(
+                  '[data-cos-menu] [aria-haspopup="menu"]',
+                )
+                ?.focus();
+            }}
+            finished={history}
+            withdrawn={withdrawn}
+            disabled={running}
+            error={restoreError}
+            onRestore={(id) => void restore(id)}
+            onOpenSide={
+              openSide &&
+              ((id) => {
+                setHistoryOpen(false);
+                openSide(id);
+              })
+            }
+          />
         </section>
       )}
       {error && (

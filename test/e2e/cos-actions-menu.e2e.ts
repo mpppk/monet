@@ -44,12 +44,15 @@ const registerAll = async (pane: Locator, designId: string) => {
 /** メニューをキーボードで開き、待機中の提案をすべて止める。 */
 const stopAll = async (pane: Locator) => {
   const { panel, trigger, menu, stop, waiting } = partsOf(pane);
+  const history = menu.getByRole("menuitem", { name: "完了・取り下げ履歴" });
   const view = trigger.page();
   // 行の「…」とは別に、全体に 1 つだけ置く
   await expect(trigger).toHaveCount(1);
   await expect(panel.getByText("自動委任を全停止")).toHaveCount(0);
   await trigger.focus();
   await view.keyboard.press("Enter");
+  await expect(history).toBeFocused();
+  await view.keyboard.press("ArrowDown");
   await expect(stop).toBeFocused();
   await expect(stop).not.toHaveAttribute("aria-disabled", "true");
   await expect(menu).toBeInViewport({ ratio: 1 });
@@ -58,6 +61,8 @@ const stopAll = async (pane: Locator) => {
   await expect(menu).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await expect(waiting).toHaveCount(2);
+  await view.keyboard.press("ArrowDown");
+  await expect(history).toBeFocused();
   await view.keyboard.press("ArrowDown");
   await expect(stop).toBeFocused();
   await view.keyboard.press("Enter");

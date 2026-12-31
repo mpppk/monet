@@ -26,6 +26,8 @@ const askSelectionIn = async (area: Locator) => {
 test("分岐・経路グラフを左ペインに表示し、ホバーでメインパネルに全種別プレビュー、クリック後もグラフを維持できる（#644・#863）", async ({
   page,
 }) => {
+  // CI では 20 秒前後かかり、重いテストと並ぶと既定の 30 秒を超える
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/#token=e2e-token");
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();

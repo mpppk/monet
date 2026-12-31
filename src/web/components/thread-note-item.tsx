@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import {
   COS_ACTION_NOTE_TITLE,
   COS_REPLY_NOTE_TITLE,
+  isTaskEventTitle,
   TASK_EVENT_TITLE,
   type ThreadNoteData,
   type ThreadNoteEntry,
@@ -10,9 +11,14 @@ import {
 } from "../../chat/thread-note.ts";
 import { COS_ACTION_PHRASES, cosActionOf } from "../lib/cos-action-note.ts";
 import { cosReplyOf, isLongReply } from "../lib/cos-reply-note.ts";
-import { cosStatusOf } from "../lib/cos-status-note.ts";
+import {
+  type CosStatusNote,
+  cosStatusDetails,
+  cosStatusOf,
+} from "../lib/cos-status-note.ts";
 import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
+import { OpenSideChatButton } from "./open-side-chat-button.tsx";
 import { TaskStatusChange } from "./task-status-change.tsx";
 import { Button } from "./ui/button.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
@@ -68,10 +74,13 @@ const NoteCard = ({
 export const TaskEventItem = ({
   shown,
   onOpenChat,
+  onOpenSide,
   children,
 }: {
   shown?: { entries: ThreadNoteEntry[]; repeated: number } | undefined;
   onOpenChat?: ((chatId: string) => void) | undefined;
+  /** 同じ会話をサイドチャットで開く。開けなければ undefined。 */
+  onOpenSide?: ((chatId: string) => void) | undefined;
   /** 本文。 */
   children: ReactNode;
 }) => (
@@ -88,7 +97,11 @@ export const TaskEventItem = ({
         children
       ) : (
         <>
-          <EntryList entries={shown.entries} onOpenChat={onOpenChat} />
+          <EntryList
+            entries={shown.entries}
+            onOpenChat={onOpenChat}
+            onOpenSide={onOpenSide}
+          />
           {shown.repeated > 0 && (
             <p className="text-muted-foreground">
               途切れた自動の報告をやり直します（{shown.repeated} 件）。
@@ -217,12 +230,135 @@ const ActionEntry = ({
   );
 };
 
+/** 出来事に関係する会話の開き方。 */
+type OpenEntryChat = {
+  chatId: string;
+  /** 名前を押したときの開き方。 */
+  onOpenChat: (chatId: string) => void;
+  /** サイドチャットで開けなければ undefined。 */
+  onOpenSide: ((chatId: string) => void) | undefined;
+};
+
+const EntrySideButton = ({
+  open,
+  name,
+}: {
+  open: OpenEntryChat | undefined;
+  name: string;
+}) => {
+  const openSide = open?.onOpenSide;
+  return (
+    open !== undefined &&
+    openSide !== undefined && (
+      <OpenSideChatButton
+        label={`サイドチャットで開く（${name}）`}
+        className="ml-auto shrink-0"
+        onClick={() => openSide(open.chatId)}
+      />
+    )
+  );
+};
+
+/**
+ * 状態の変更 1 件分。タスク名と変更前後の状態だけを 1 行に並べる。
+ * 名前の全文・変更元の会話名・理由は、名前にマウスを重ねるかフォーカスすると出す。
+ */
+const StatusEntry = ({
+  status,
+  open,
+}: {
+  status: CosStatusNote;
+  open: OpenEntryChat | undefined;
+}) => {
+  const details = cosStatusDetails(status);
+  const description = details.join("\n");
+  return (
+    // 名前は省略して 1 行に収め、それでも入らない狭い幅でだけ折り返す
+    <li className="flex min-h-8 flex-wrap items-center gap-x-2">
+      <Tooltip
+        asChild
+        describeTrigger={false}
+        interactive={false}
+        triggerContent={
+          <span className="flex min-w-0 max-w-fit grow basis-24">
+            {open !== undefined ? (
+              <WorkerLink
+                chatId={open.chatId}
+                description={description}
+                className="min-w-0 truncate"
+                onOpenSide={open.onOpenChat}
+              >
+                {status.taskName}
+              </WorkerLink>
+            ) : (
+              // 開く会話が無くても、キーボードで詳細を確かめられるようにする
+              <button
+                type="button"
+                aria-description={description}
+                className="min-w-0 cursor-default truncate rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                {status.taskName}
+              </button>
+            )}
+          </span>
+        }
+      >
+        {status.taskName}
+        {details.map((detail) => (
+          <span key={detail} className="block text-muted-foreground text-xs">
+            {detail}
+          </span>
+        ))}
+      </Tooltip>{" "}
+      <span className="max-w-full shrink-0">
+        <TaskStatusChange
+          before={status.beforeStatus}
+          after={status.afterStatus}
+        />
+      </span>
+      <EntrySideButton open={open} name={status.taskName} />
+    </li>
+  );
+};
+
+/** 状態の変更ではない出来事。文はすべて出し、先頭の「タスク名」の担当「会話名」をリンクにする。 */
+const EventEntry = ({
+  text,
+  icon,
+  open,
+}: {
+  text: string;
+  icon: boolean;
+  open: OpenEntryChat | undefined;
+}) => {
+  const name = /^「.*?」(?=: )/.exec(text)?.[0] ?? text;
+  return (
+    <li className="flex min-h-8 items-center gap-2">
+      {icon && <NoteIcon />}
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {open === undefined ? (
+          text
+        ) : (
+          <>
+            <WorkerLink chatId={open.chatId} onOpenSide={open.onOpenChat}>
+              {name}
+            </WorkerLink>
+            {text.slice(name.length)}
+          </>
+        )}
+      </span>
+      <EntrySideButton open={open} name={name} />
+    </li>
+  );
+};
+
 const NoteEntry = ({
   entry,
   icon,
   action,
   reply,
   onOpenChat,
+  onOpenSide,
 }: {
   entry: ThreadNoteEntry;
   /** 見出しの代わりに、行頭へ記録の印を出す。 */
@@ -233,6 +369,7 @@ const NoteEntry = ({
   reply: ReturnType<typeof cosReplyOf>;
   /** アクション名は、開始済みアクションと同じ開き方のリンクにするので、開けるかの判定だけに使う。 */
   onOpenChat: ((chatId: string) => void) | undefined;
+  onOpenSide: ((chatId: string) => void) | undefined;
 }) => {
   const { text, chatId } = entry;
   if (reply !== undefined)
@@ -249,36 +386,16 @@ const NoteEntry = ({
         chatId={onOpenChat === undefined ? undefined : chatId}
       />
     );
+  // 開く会話が分からなければ、リンクもアイコンも出さない
+  const open =
+    chatId === undefined || onOpenChat === undefined
+      ? undefined
+      : { chatId, onOpenChat, onOpenSide };
   const status = cosStatusOf(entry);
-  return (
-    <li className="flex min-h-8 items-center gap-2">
-      {icon && <NoteIcon />}
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        {status === undefined ? (
-          text
-        ) : (
-          <>
-            「{status.taskName}」{" "}
-            <TaskStatusChange
-              before={status.beforeStatus}
-              after={status.afterStatus}
-            />
-            {status.rest}
-          </>
-        )}
-      </span>
-      {chatId !== undefined && onOpenChat !== undefined && (
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={`会話を開く（${text}）`}
-          onClick={() => onOpenChat(chatId)}
-        >
-          <ExternalLink className="size-3.5" aria-hidden />
-          会話を開く
-        </Button>
-      )}
-    </li>
+  return status === undefined ? (
+    <EventEntry text={text} icon={icon} open={open} />
+  ) : (
+    <StatusEntry status={status} open={open} />
   );
 };
 
@@ -286,11 +403,13 @@ const EntryList = ({
   entries,
   title,
   onOpenChat,
+  onOpenSide,
 }: {
   entries: readonly ThreadNoteEntry[];
   /** 記録の見出し。出し方の違う記録を見分ける。 */
   title?: string | undefined;
   onOpenChat: ((chatId: string) => void) | undefined;
+  onOpenSide: ((chatId: string) => void) | undefined;
 }) =>
   entries.length > 0 && (
     <ul data-thread-note-entries className="flex flex-col gap-1">
@@ -304,6 +423,7 @@ const EntryList = ({
           }
           reply={title === COS_REPLY_NOTE_TITLE ? cosReplyOf(entry) : undefined}
           onOpenChat={onOpenChat}
+          onOpenSide={onOpenSide}
         />
       ))}
     </ul>
@@ -318,6 +438,7 @@ export const ThreadNoteItem = ({
   delivered,
   onOpenSource,
   onOpenChat,
+  onOpenSide,
 }: {
   data: ThreadNoteData;
   /** この記録のあとに通常の質問を送り、AI へ渡したか。 */
@@ -326,6 +447,8 @@ export const ThreadNoteItem = ({
   onOpenSource: (() => void) | undefined;
   /** 一覧の出来事に関係する会話を開く。開けなければ undefined。 */
   onOpenChat?: ((chatId: string) => void) | undefined;
+  /** 同じ会話をサイドチャットで開く。開けなければ undefined。 */
+  onOpenSide?: ((chatId: string) => void) | undefined;
 }) => {
   const change = data.taskStatusChange;
   const heading =
@@ -338,6 +461,8 @@ export const ThreadNoteItem = ({
 
   const actions = data.title === COS_ACTION_NOTE_TITLE;
   const replies = data.title === COS_REPLY_NOTE_TITLE;
+  // 更新元を持たず、AI へ渡したかの案内も出さない記録は、下の行ごと出さない
+  const plain = actions || replies || isTaskEventTitle(data.title);
 
   return (
     <NoteCard
@@ -372,6 +497,7 @@ export const ThreadNoteItem = ({
           entries={data.entries}
           title={data.title}
           onOpenChat={onOpenChat}
+          onOpenSide={onOpenSide}
         />
       )}
       {data.body !== undefined && data.body.trim() !== "" && (
@@ -379,7 +505,7 @@ export const ThreadNoteItem = ({
           <Markdown text={data.body} />
         </div>
       )}
-      {!actions && !replies && (
+      {!plain && (
         <div className="flex flex-wrap items-center gap-2">
           {data.sourceChatId !== undefined && onOpenSource !== undefined ? (
             <Button variant="outline" size="sm" onClick={onOpenSource}>

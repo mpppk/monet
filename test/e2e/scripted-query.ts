@@ -1658,6 +1658,16 @@ export const createScriptedQuery = (
         yield* text.includes("生成を続ける")
           ? textMessage([done, "最後まで答えました。"], 8000)
           : textMessage([done], 0);
+      } else if (text.includes("開始条件をルーティンで待つ")) {
+        // 担当が、この会話で条件を繰り返し確かめるルーティンを作り、始めずに回答を終える
+        yield* toolCall("task", "create_routine", {
+          name: "開始条件の確認",
+          prompt: "そろったか確かめる",
+          target_thread: "current",
+          frequency: "interval",
+          interval_minutes: 15,
+        });
+        yield* textMessage(["まだ始めていません。"], 0);
       } else if (text.includes("CoSの既存担当テスト")) {
         // 環境にある「認証」のタスクの担当に、続きの作業を提案する
         const listed = await callTool("task", "cos_tasks", {});
@@ -1700,7 +1710,9 @@ export const createScriptedQuery = (
                 ? title === "認証調査"
                   ? "納品前の確認事項を教えて"
                   : "承認が必要な操作をして"
-                : "原因を調査する",
+                : title === "CI調査" && text.includes("条件待ち")
+                  ? "開始条件をルーティンで待つ"
+                  : "原因を調査する",
             background: "調査依頼",
             sources: "議事録",
             completion: "結果を報告",

@@ -176,7 +176,9 @@ const expectFolds = async (pane: Locator) => {
   await expect(pane.locator("[data-task-status-change]")).toHaveText(
     "進行中 → 完了",
   );
-  await expect(pane.getByRole("button", { name: /^会話を開く/ })).toBeVisible();
+  await expect(
+    pane.getByRole("link", { name: "認証", exact: true }),
+  ).toBeVisible();
   await middle.click();
   await expect.poll(() => shown(pane)).toEqual(FOLDED);
   await folds(pane).first().click();

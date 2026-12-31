@@ -6623,7 +6623,9 @@ test("Wiki を使わない環境を作り、あとから Wiki を使うように
 
   // Wiki への入口を出さない
   await expect(
-    page.getByRole("button", { name: "新しいスレッド", exact: true }),
+    page
+      .getByRole("main")
+      .getByRole("button", { name: "新しいスレッド", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Wiki を開く" })).toHaveCount(
     0,

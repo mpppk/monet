@@ -19,6 +19,7 @@ import {
   closeDetail,
   counts,
   openDetail,
+  openHistory,
   removeAfter,
   rowMenu,
   rowOf,
@@ -1668,16 +1669,18 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
     await closeDetail(ci);
 
     await send("CoSの提案の変更テスト「認証も調べる」まとめる");
-    const withdrawn = panel.getByText("CoS が取り下げた提案（1件）");
-    await expect(withdrawn).toBeVisible({ timeout: 8000 });
     await expect(
       panel.getByRole("button", { name: "認証調査", exact: true }),
-    ).toHaveCount(0);
+    ).toHaveCount(0, { timeout: 15_000 });
+    // 取り下げた提案は、一覧の下ではなく履歴に出す
+    await expect(panel.getByText(/取り下げた提案（/)).toHaveCount(0);
     await choose(ci, "履歴");
     await expect(ci.getByText(/CoS が書き換えました/)).toBeVisible();
     await page.keyboard.press("Escape");
-    await withdrawn.click();
-    await expect(panel.getByText(/理由.*CI調査に統合したため/)).toBeVisible();
+    await expect(await openHistory(panel)).toContainText(
+      /取り下げ（1件）.*認証調査.*理由: .*CI調査に統合したため/,
+    );
+    await page.keyboard.press("Escape");
 
     // 前提が完了しても、取り下げた提案も元に戻した提案も始まらない
     await call("tasks/updateProgress", { id: design.id, status: "done" });
@@ -1691,10 +1694,11 @@ test("自動委任で待機中の提案を書き換え・取り下げると解�
     await openDetail(ci);
     await expect(chosenAfter(ci)).toHaveText(/設計/);
     await closeDetail(ci);
-    await withdrawn.click();
-    await panel.getByRole("button", { name: "認証調査を元に戻す" }).click();
+    const history = await openHistory(panel);
+    await history.getByRole("button", { name: "認証調査を元に戻す" }).click();
+    await expect(history).toContainText("取り下げ（0件）");
+    await page.keyboard.press("Escape");
     await expect(starts(auth)).toBeEnabled();
-    await expect(withdrawn).toHaveCount(0);
     await expect(main.locator("[data-thread-note]").last()).toContainText(
       "「認証調査」の取り下げを元に戻した",
     );
@@ -1846,8 +1850,25 @@ test("タスクの状態の変更をCoSの会話に1件にまとめて記録し�
   const note = page.getByRole("region", { name: "タスクイベント" });
   await expect(note).toHaveCount(1);
   await expect(note.getByRole("listitem")).toHaveText([
-    "「記録されるタスク」 未着手 → 進行中（カンバン）",
-    "「記録されるタスク」 進行中 → 完了（コマンドパレット） / 理由: 確認した",
+    "記録されるタスク 未着手 → 進行中",
+    "記録されるタスク 進行中 → 完了",
+  ]);
+  // 画面で省いても、AI に渡す文には変更元と理由が残る
+  const saved = await call<{ messages: { parts: unknown[] }[] }>("chats/get", {
+    id: `cos-${env.id}`,
+  });
+  expect(saved.messages.at(-1)?.parts).toMatchObject([
+    {
+      type: "data-thread-note",
+      data: {
+        entries: [
+          { text: "「記録されるタスク」 未着手 → 進行中（カンバン）" },
+          {
+            text: "「記録されるタスク」 進行中 → 完了（コマンドパレット） / 理由: 確認した",
+          },
+        ],
+      },
+    },
   ]);
   await expect(page.locator("[data-assistant-message]")).toHaveCount(0);
 });

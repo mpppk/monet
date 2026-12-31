@@ -26,6 +26,11 @@ export type ThreadNoteTaskStatusChange = {
  * 共通で使う（task-events.ts）。v0.74.0 以前の記録は「タスクと担当の記録」のまま残っている。
  */
 export const TASK_EVENT_TITLE = "タスクイベント";
+const OLD_TASK_EVENT_TITLE = "タスクと担当の記録";
+
+/** タスクイベントの記録か。以前の見出しで残っているものも含める。 */
+export const isTaskEventTitle = (title: string | undefined): boolean =>
+  title === TASK_EVENT_TITLE || title === OLD_TASK_EVENT_TITLE;
 
 /** CoS の会話に、推奨アクションの開始・見送りなどを 1 件にまとめて書く記録の見出し（#1214）。 */
 export const COS_ACTION_NOTE_TITLE = "推奨アクションの記録";

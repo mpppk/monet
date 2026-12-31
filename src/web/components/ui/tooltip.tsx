@@ -43,13 +43,11 @@ export const Tooltip = ({
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-  const open = enabled && (hovered || focused) && !dismissed;
+  const open = enabled && (hovered || focused);
   const Trigger = asChild ? Slot : "button";
 
   const enter = () => {
     clearTimeout(leave.current);
-    setDismissed(false);
     setHovered(true);
   };
   const exit = () => {
@@ -66,7 +64,10 @@ export const Tooltip = ({
       if (trigger.current === null || tooltip.current === null) return;
       const anchor = trigger.current.getBoundingClientRect();
       const panel = tooltip.current;
-      const { height, width } = panel.getBoundingClientRect();
+      const { width } = panel.getBoundingClientRect();
+      // 高さを抑えていても、全文を出すのに要る高さ
+      const height =
+        panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
       const scroller = trigger.current.closest('[role="dialog"]');
       const clip = scroller?.getBoundingClientRect();
       panel.style.visibility =
@@ -74,15 +75,34 @@ export const Tooltip = ({
         (anchor.bottom <= clip.top || anchor.top >= clip.bottom)
           ? "hidden"
           : "visible";
-      const left = Math.max(
-        VIEWPORT_MARGIN,
-        Math.min(anchor.left, view.innerWidth - width - VIEWPORT_MARGIN),
-      );
+      const { innerHeight, innerWidth } = view;
       const below = anchor.bottom + VIEWPORT_MARGIN;
-      const top =
-        below + height <= view.innerHeight - VIEWPORT_MARGIN
+      const roomBelow = innerHeight - VIEWPORT_MARGIN - below;
+      const roomAbove = anchor.top - VIEWPORT_MARGIN * 2;
+      const right = anchor.right + VIEWPORT_MARGIN;
+      const beside = [right, anchor.left - VIEWPORT_MARGIN - width].find(
+        (x) =>
+          x >= VIEWPORT_MARGIN && x + width <= innerWidth - VIEWPORT_MARGIN,
+      );
+      // 印を覆うと押せなくなる。上下に入りきらなければ横に出し、横にも出せなければ広い側でスクロールして読む
+      let left = Math.max(
+        VIEWPORT_MARGIN,
+        Math.min(anchor.left, innerWidth - width - VIEWPORT_MARGIN),
+      );
+      let room = Math.max(0, roomBelow, roomAbove);
+      let top =
+        height <= roomBelow || roomBelow >= roomAbove
           ? below
-          : Math.max(VIEWPORT_MARGIN, anchor.top - height - VIEWPORT_MARGIN);
+          : anchor.top - VIEWPORT_MARGIN - Math.min(height, room);
+      if (height > room && beside !== undefined) {
+        left = beside;
+        room = innerHeight - VIEWPORT_MARGIN * 2;
+        top = Math.max(
+          VIEWPORT_MARGIN,
+          Math.min(anchor.top, innerHeight - VIEWPORT_MARGIN - height),
+        );
+      }
+      panel.style.maxHeight = `${room}px`;
       panel.style.left = `${left}px`;
       panel.style.top = `${top}px`;
     };
@@ -92,6 +112,12 @@ export const Tooltip = ({
     if (tooltip.current !== null) observer.observe(tooltip.current);
     view.addEventListener("resize", place);
     view.addEventListener("scroll", place, true);
+    const close = () => {
+      // フォーカスが残っていても、次にマウスを乗せて離したときに消えるよう、両方を戻す
+      clearTimeout(leave.current);
+      setHovered(false);
+      setFocused(false);
+    };
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
       // 背後のツールチップは、手前のダイアログの Esc を奪わない（#926）。
@@ -100,12 +126,12 @@ export const Tooltip = ({
           ? event.target.closest('[role="dialog"]')
           : null;
       if (dialog && !dialog.contains(trigger.current)) {
-        setDismissed(true);
+        close();
         return;
       }
       event.stopPropagation();
       event.preventDefault();
-      setDismissed(true);
+      close();
     };
     view.addEventListener("keydown", dismiss, true);
     return () => {
@@ -126,12 +152,14 @@ export const Tooltip = ({
         className={triggerClassName}
         onMouseEnter={enter}
         onMouseLeave={exit}
-        onFocus={() => {
-          setFocused(true);
-          setDismissed(false);
-        }}
+        onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        onClick={() => setDismissed(false)}
+        onClick={(event) => {
+          // Esc で消したあとも、押せばもう一度出す
+          const { currentTarget } = event;
+          if (currentTarget.ownerDocument.activeElement === currentTarget)
+            setFocused(true);
+        }}
       >
         {triggerContent}
       </Trigger>
@@ -141,7 +169,7 @@ export const Tooltip = ({
             id={tooltipId}
             ref={tooltip}
             role="tooltip"
-            className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} fixed z-[60] max-h-[calc(100dvh-1rem)] w-max max-w-[min(22rem,calc(100vw-1rem))] overflow-y-auto whitespace-normal [overflow-wrap:anywhere] rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg`}
+            className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} fixed z-[60] w-max max-w-[min(22rem,calc(100vw-1rem))] overflow-y-auto whitespace-normal [overflow-wrap:anywhere] rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg`}
             onMouseEnter={interactive ? enter : undefined}
             onMouseLeave={interactive ? exit : undefined}
           >
