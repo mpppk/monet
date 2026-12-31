@@ -1659,34 +1659,40 @@ const QUEUE_POLL_MS = 1000;
 
 /**
  * 会話の予約（#102）。予約はサーバが送るので、送られたら（予約が消えた・サーバで生成中になった）
- * onServerSend で画面に映す。
+ * onServerSend で画面に映す。active は、サーバで生成中になったとき。
  */
 const useQueue = (
   api: ApiClient,
   chatId: string,
   busy: boolean,
-  onServerSend: () => void,
+  onServerSend: (active: boolean) => void,
 ) => {
   const [state, setState] = useState<QueueState>();
   const known = useRef(new Set<string>());
   const missed = useRef(false);
   const busyRef = useRef(busy);
+  /** この画面での生成が始まる・終わるたびに増やす。 */
+  const busyChanges = useRef(0);
+  if (busyRef.current !== busy) busyChanges.current += 1;
   busyRef.current = busy;
   const onServerSendRef = useRef(onServerSend);
   onServerSendRef.current = onServerSend;
 
   const refresh = useCallback(async () => {
+    const requestedAt = busyChanges.current;
     const next = await api.queue.list({ chatId }).catch(() => undefined);
     if (next === undefined) return;
+    // 生成中に頼んだ応答が終わってから届いたら、その「生成中」はもう終わった回答のこと（#1339）
+    const active = next.active && requestedAt === busyChanges.current;
     const ids = new Set(next.items.map((item) => item.id));
     if ([...known.current].some((id) => !ids.has(id))) missed.current = true;
     known.current = ids;
     setState((current) =>
       JSON.stringify(current) === JSON.stringify(next) ? current : next,
     );
-    if (!busyRef.current && (missed.current || next.active)) {
+    if (!busyRef.current && (missed.current || active)) {
       missed.current = false;
-      onServerSendRef.current();
+      onServerSendRef.current(active);
     }
   }, [api, chatId]);
 
@@ -2357,14 +2363,31 @@ export const ChatView = ({
   const syncing = useRef(false);
   const busyRef = useRef(busy);
   busyRef.current = busy;
-  /** 返り値は、読み直した内容を画面に反映したか。 */
-  const syncFromServer = async (): Promise<boolean> => {
+  const shown = useRef({ status, messages });
+  shown.current = { status, messages };
+  /** 保存できずに画面にだけ残っている回答が、読み直した内容に置き換えると消えるか（#1339）。 */
+  const losesUnsavedAnswer = (saved: readonly ChatUIMessage[]) => {
+    const { status, messages } = shown.current;
+    const question = saved.at(-1);
+    return (
+      status === "error" &&
+      messages.at(-1)?.role === "assistant" &&
+      question?.role === "user" &&
+      question.id === messages.findLast(({ role }) => role === "user")?.id
+    );
+  };
+  /**
+   * 返り値は、読み直した内容を画面に反映したか。
+   * active は、サーバで次の生成が始まっていると分かっているとき。画面にだけ残る回答も置き換える。
+   */
+  const syncFromServer = async (active = false): Promise<boolean> => {
     if (syncing.current) return false;
     syncing.current = true;
     let applied = false;
     try {
       const latest = await refetchMessages();
       if (busyRef.current) return false;
+      if (!active && losesUnsavedAnswer(latest.messages)) return false;
       latest.apply();
       applied = true;
       onActivity?.();
@@ -2384,7 +2407,12 @@ export const ChatView = ({
     return applied;
   };
   syncFromServerRef.current = syncFromServer;
-  const queue = useQueue(api, chat.id, busy, () => void syncFromServer());
+  const queue = useQueue(
+    api,
+    chat.id,
+    busy,
+    (active) => void syncFromServer(active),
+  );
   // サイドチャットから分岐の要約を取り込んだら（#481）、保存された会話を読み直す
   useChatUpdated(chat.id, () => void syncFromServer());
   const hasSideBranches = branches.some(

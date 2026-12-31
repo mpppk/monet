@@ -5444,9 +5444,14 @@ export const router = {
           /** 作業場所の worktree が指定ブランチと一致しない理由と対処。予約が無くても示す。 */
           worktreeWarning: context.chatService.worktreeWarning(chat) ?? null,
           canSteer: context.chatService.canSteer(chat.id),
-          /** サーバで生成中か（予約が送られて始まった生成を画面に映すため）。 */
+          /**
+           * サーバで生成中か（予約が送られて始まった生成を画面に映すため）。回答を保存できなかったことを
+           * 記録できない間は、会話の状態が生成中のまま残るので、実際に生成しているかも確かめる（#1339）。
+           */
           active:
-            chat.status === "running" || chat.status === "awaiting_approval",
+            (chat.status === "running" ||
+              chat.status === "awaiting_approval") &&
+            context.chatService.isGenerating(chat.id),
           items: items.map((item) => ({
             id: item.id,
             parts: item.parts,

@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
 import { and, asc, eq } from "drizzle-orm";
 import { cosChatId } from "../../src/chat/cos.ts";
@@ -21,6 +22,7 @@ import {
   queuedMessages,
 } from "../../src/db/schema.ts";
 import type { QueryFunction } from "../../src/provider/index.ts";
+import { router } from "../../src/router.ts";
 import { createCosAuto } from "../../src/task/cos-auto.ts";
 import { createCosDelegations } from "../../src/task/cos-delegations.ts";
 import { createCosTools } from "../../src/task/cos-tools.ts";
@@ -486,12 +488,17 @@ test("予約が無いまま保存に失敗した会話でも、次に送った�
 
 test("記録のやり直しは、間隔が尽きても記録できるまで続ける", async () => {
   const s = setup({ answer: [], mark: [5] });
+  const client = createRouterClient(router, { context: s.context });
+  const active = async () => (await client.queue.list({ chatId: s.id })).active;
   const { runner } = await s.ask();
+  expect(await active()).toBe(true);
   s.lock();
   s.gate.open();
   await runner.done;
   await Bun.sleep(100);
   expect(s.status()).toBe("running");
+  // 画面には、次の生成が始まったと伝えない（画面にだけ残る回答を、読み直して消させない。#1339）
+  expect(await active()).toBe(false);
   s.unlock();
   await until(() => s.status() === "error");
   expect(failureOf(s.questions()[0])?.code).toBe("SQLITE_BUSY");

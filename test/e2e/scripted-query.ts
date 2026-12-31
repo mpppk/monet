@@ -7,6 +7,9 @@ import type { QueryFunction } from "../../src/provider/types.ts";
 /** 「長文の選択肢で質問」の 1 問目。折り返しと、区切りの無い長い文字列の確認用。 */
 const LONG_QUESTION = `既存の設定ファイルを読み込んで集計する処理を、今後の保守のしやすさと実行環境の制約も踏まえて、どの言語で書きますか？ https://example.com/${"longpath".repeat(20)}`;
 
+/** setTimeout に渡せる最長の時間。停止されるまで待つのに使う。 */
+const UNTIL_STOPPED_MS = 2 ** 31 - 1;
+
 /**
  * E2E 用のモック query()。プロンプトの内容で振る舞いを変える（台本）。
  *
@@ -16,6 +19,8 @@ const LONG_QUESTION = `既存の設定ファイルを読み込んで集計する
  * - 「ゆっくり」を含む: 1〜40 を 1 行ずつ、150ms 間隔で流す（リロード・停止の確認用）
  * - 「じっくり」を含む: 1〜40 を 1 行ずつ、300ms 間隔で流す（生成中に手順の多い操作をする確認用。
  *   テストを並列に流して遅くなっても、操作の途中で生成が終わらないようにする）
+ * - 「止めるまで」で始まる: 1 行だけ流し、停止されるまで終わらない（テストが必ず止めるとき用。
+ *   停止の前に回答が終わる競合を起こさない。#1339）
  * - タグの自動割り当て（<task-tagging>）: 1 秒待ってから、タスク名にタイトルが含まれるタグの id を返す
  * - 用語抽出（<term-extraction>）: 回答の中の「」で囲まれた語を用語として JSON で返す
  * - 回答の要約（<answer-summary>）: 「要約（<回答の文字数> 文字の回答）」と返す
@@ -1992,6 +1997,8 @@ export const createScriptedQuery = (
           ],
           0,
         );
+      } else if (text.startsWith("止めるまで")) {
+        yield* textMessage(["1\n"], UNTIL_STOPPED_MS);
       } else if (text.includes("ゆっくり") || text.includes("じっくり")) {
         yield* textMessage(
           Array.from({ length: 40 }, (_, i) => `${i + 1}\n`),
