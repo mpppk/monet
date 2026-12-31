@@ -1,4 +1,8 @@
-import { execFile, execFileSync } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  type PromiseWithChild,
+} from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -13,13 +17,40 @@ export class WorktreeError extends ErrorFactory({
 }) {}
 
 const execute = promisify(execFile);
+
+// execFile の timeout は子プロセスを停止するだけで、close が届かないと
+// Promise は解決しない。Git の呼び出しごとに待機も打ち切り、後続の操作に進ませない。
+export async function waitForGit(
+  command: PromiseWithChild<{ stdout: string }>,
+  timeoutMs: number,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new WorktreeError({ reason: "Git の実行が時間切れになりました。" }),
+      );
+      const { child } = command;
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([command, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const git = async (cwd: string, ...args: string[]) =>
   (
-    await execute("git", args, {
-      cwd,
-      timeout: 30000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    })
+    await waitForGit(
+      execute("git", args, {
+        cwd,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      }),
+      30000,
+    )
   ).stdout.trimEnd();
 const failure = (reason: string) => () => new WorktreeError({ reason });
 export type Base = { root: string; ref: string; commit: string };

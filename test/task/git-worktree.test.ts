@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -10,11 +10,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { Result } from "@praha/byethrow";
 import {
   inspectWorktree,
   matchesWorktree,
   prepareWorktree,
+  WorktreeError,
+  waitForGit,
   worktreeBase,
 } from "../../src/task/git-worktree.ts";
 
@@ -66,4 +69,18 @@ test("Git管理外・不正なID・同名がある場合は開始せず、独立
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("Git の終了通知が欠けても待機を打ち切り、実行中のプロセスだけを止める", async () => {
+  const execute = promisify(execFile);
+  const finished = execute("git", ["--version"]);
+  // 実行は成功しても execFile のコールバックだけが呼ばれない状況を作る。
+  finished.child.removeAllListeners("close");
+  await expect(waitForGit(finished, 200)).rejects.toBeInstanceOf(WorktreeError);
+  expect(finished.child.exitCode).toBe(0);
+  expect(finished.child.killed).toBe(false);
+
+  const running = execute(process.execPath, ["-e", "await Bun.sleep(10000)"]);
+  await expect(waitForGit(running, 50)).rejects.toBeInstanceOf(WorktreeError);
+  expect(running.child.killed).toBe(true);
 });
