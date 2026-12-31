@@ -1,5 +1,6 @@
 import { Slot } from "@radix-ui/react-slot";
 import {
+  type MouseEvent,
   type ReactNode,
   useEffect,
   useId,
@@ -43,13 +44,21 @@ export const Tooltip = ({
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-  const open = enabled && (hovered || focused) && !dismissed;
+  // 最後に分かっているマウスの位置と、Esc で消したときの位置
+  const pointer = useRef<string>(undefined);
+  const dismissedAt = useRef<string>(undefined);
+  const open = enabled && (hovered || focused);
   const Trigger = asChild ? Slot : "button";
 
-  const enter = () => {
+  const track = (event: MouseEvent) => {
+    pointer.current = `${event.clientX},${event.clientY}`;
+  };
+  const enter = (event: MouseEvent) => {
+    track(event);
+    // 印に重なっていた説明を Esc で消すと、マウスを動かさなくても印に乗った扱いになる。それでは開き直さない
+    if (dismissedAt.current === pointer.current) return;
+    dismissedAt.current = undefined;
     clearTimeout(leave.current);
-    setDismissed(false);
     setHovered(true);
   };
   const exit = () => {
@@ -92,6 +101,21 @@ export const Tooltip = ({
     if (tooltip.current !== null) observer.observe(tooltip.current);
     view.addEventListener("resize", place);
     view.addEventListener("scroll", place, true);
+    const close = () => {
+      // フォーカスが残っていても、次にマウスを乗せて離したときに消えるよう、両方を戻す
+      clearTimeout(leave.current);
+      dismissedAt.current = pointer.current;
+      // 実際に動かしたら、同じ位置へ戻しても出せるようにする
+      view.addEventListener(
+        "mousemove",
+        () => {
+          dismissedAt.current = undefined;
+        },
+        { once: true },
+      );
+      setHovered(false);
+      setFocused(false);
+    };
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
       // 背後のツールチップは、手前のダイアログの Esc を奪わない（#926）。
@@ -100,12 +124,12 @@ export const Tooltip = ({
           ? event.target.closest('[role="dialog"]')
           : null;
       if (dialog && !dialog.contains(trigger.current)) {
-        setDismissed(true);
+        close();
         return;
       }
       event.stopPropagation();
       event.preventDefault();
-      setDismissed(true);
+      close();
     };
     view.addEventListener("keydown", dismiss, true);
     return () => {
@@ -125,13 +149,16 @@ export const Tooltip = ({
         aria-describedby={enabled && describeTrigger ? tooltipId : undefined}
         className={triggerClassName}
         onMouseEnter={enter}
+        onMouseMove={track}
         onMouseLeave={exit}
-        onFocus={() => {
-          setFocused(true);
-          setDismissed(false);
-        }}
+        onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        onClick={() => setDismissed(false)}
+        onClick={(event) => {
+          // Esc で消したあとも、押せばもう一度出す
+          const { currentTarget } = event;
+          if (currentTarget.ownerDocument.activeElement === currentTarget)
+            setFocused(true);
+        }}
       >
         {triggerContent}
       </Trigger>
@@ -143,6 +170,7 @@ export const Tooltip = ({
             role="tooltip"
             className={`${interactive ? "pointer-events-auto" : "pointer-events-none"} fixed z-[60] max-h-[calc(100dvh-1rem)] w-max max-w-[min(22rem,calc(100vw-1rem))] overflow-y-auto whitespace-normal [overflow-wrap:anywhere] rounded-md border bg-popover px-3 py-2 text-left font-normal text-popover-foreground text-sm shadow-lg`}
             onMouseEnter={interactive ? enter : undefined}
+            onMouseMove={interactive ? track : undefined}
             onMouseLeave={interactive ? exit : undefined}
           >
             {children}

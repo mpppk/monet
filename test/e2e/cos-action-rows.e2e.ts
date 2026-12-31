@@ -920,3 +920,34 @@ test.describe("タッチ", () => {
     await expect(startsAfter(main)).toHaveCount(1);
   });
 });
+
+test("印に重なって出た長い説明も Esc で閉じたままになり、乗せ直して離せば消える", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const { main } = await openProposals(page);
+  const help = listOf(main).getByRole("button", { name: /推奨アクションの/ });
+  const tooltip = page.getByRole("tooltip");
+  await help.click();
+  await expect(tooltip).toBeVisible();
+  // 説明が印を覆っている（Esc で消すと、マウスの真下に印が現れる）
+  const icon = await help.boundingBox();
+  const panel = await tooltip.boundingBox();
+  if (!icon || !panel) throw new Error("説明の位置を取れません");
+  expect(panel.y).toBeLessThan(icon.y);
+  expect(panel.y + panel.height).toBeGreaterThan(icon.y + icon.height);
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(tooltip).toHaveCount(0);
+  // フォーカスが残っていても、乗せ直せば出て、離せば消える
+  await expect(help).toBeFocused();
+  await page.mouse.move(0, 0);
+  await help.hover();
+  await expect(tooltip).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toHaveCount(0);
+  // 消したあとも、押せばもう一度出す
+  await page.keyboard.press("Enter");
+  await expect(tooltip).toBeVisible();
+});
