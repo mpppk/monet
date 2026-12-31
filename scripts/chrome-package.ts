@@ -23,6 +23,7 @@ export const files = [
   "panel.html",
   "panel.css",
   "panel.js",
+  "home.js",
   "body.js",
   "defuddle.full.js",
   "defuddle.LICENSE.txt",

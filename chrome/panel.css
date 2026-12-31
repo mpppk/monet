@@ -95,13 +95,6 @@ input[type="checkbox"] {
   display: inline;
   width: auto;
 }
-#hits button {
-  display: block;
-  text-align: left;
-  width: 100%;
-  margin: 4px 0;
-  overflow-wrap: anywhere;
-}
 #hits {
   margin: 6px 0;
 }
@@ -117,4 +110,148 @@ ol {
 }
 #closeTabs {
   color: #b33121;
+}
+:root {
+  --accent: light-dark(#235bb1, #9fc3ff);
+  --soft: light-dark(#f0f5fe, #202d41);
+  --muted: light-dark(#596578, #b2bed2);
+}
+#home {
+  overflow: auto;
+  flex: 1;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+#page {
+  border-radius: 12px;
+  background: var(--soft);
+  padding: 14px;
+}
+h1,
+h2 {
+  margin: 0;
+  line-height: 1.45;
+}
+h1 {
+  font-size: 17px;
+  margin: 4px 0 14px;
+}
+h2 {
+  font-size: 14px;
+  margin: 20px 0 10px;
+}
+#domain {
+  color: var(--accent);
+  font-weight: 600;
+}
+#tools,
+#current:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+#tools button {
+  flex: auto;
+}
+#newTask,
+#pin[aria-pressed="true"] {
+  background: #2159b5;
+  color: white;
+}
+#current {
+  padding: 6px 10px;
+  border-bottom: 1px solid #8884;
+}
+#currentName {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#create,
+#picker {
+  padding: 12px 0 0;
+}
+#search,
+select,
+#name {
+  background: Canvas;
+  margin-bottom: 8px;
+}
+select {
+  display: block;
+  width: 100%;
+  font: inherit;
+  padding: 5px;
+  border-radius: 6px;
+  border: 1px solid #8885;
+}
+#hits p {
+  color: var(--muted);
+  text-align: center;
+  padding: 24px 10px;
+  border: 1px dashed #8886;
+  border-radius: 10px;
+}
+#hits button,
+#choices button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+  border-radius: 10px;
+}
+#home button:hover:enabled {
+  background: var(--accent);
+  color: Canvas;
+}
+small {
+  display: block;
+  font-size: 12px;
+}
+button small {
+  font-weight: 400;
+  opacity: 0.8;
+  margin-top: 3px;
+}
+button[data-state] small::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: #8493a8;
+}
+button[data-state="in_progress"] small::before {
+  background: #16ad88;
+}
+button[data-state="needs_review"] small::before {
+  background: #ec991d;
+}
+details {
+  border-top: 1px solid #8884;
+  margin-top: 12px;
+}
+summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-weight: 600;
+}
+
+@media (max-width: 450px) {
+  header:has(#lookup:not([hidden])) strong {
+    display: none;
+  }
+  header button {
+    padding-inline: 5px;
+  }
+  #settings {
+    margin-left: auto;
+  }
 }

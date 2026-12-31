@@ -1,4 +1,5 @@
 import { installGroups } from "./groups.js";
+import { installHome } from "./home.js";
 import { citation, launch } from "./source.js";
 import { pendingVersion } from "./update.js";
 
@@ -16,13 +17,13 @@ function connected(ok) {
     $("#sources").hidePopover();
     selectTask(null);
     $("#tabs").hidden = true;
-    $("section").hidden = true;
+    resetHome();
   }
   for (const button of document.querySelectorAll(
     "header button:not(#settings)",
   ))
     button.disabled = !ok;
-  frame.hidden = !ok;
+  frame.hidden = true;
   form.hidden = ok;
 }
 // 本体が差し替えた新しいファイルは、再読み込みするまで反映されない。自動では再読み込みしない。
@@ -79,6 +80,7 @@ window.addEventListener("message", async (event) => {
     if (data.ok) {
       $("input[type=password]").value = "";
       await chrome.storage.session.set({ launchUrl: frame.src });
+      startHome();
     }
   }
   if (data?.type === "monet:notice") status.textContent = data.message;
@@ -153,6 +155,7 @@ async function capture(mode) {
     status.textContent = "ページが変わりました。取り込み直してください。";
     return;
   }
+  workspace();
   send({ type: "monet:source", text: citation(source) });
   status.textContent =
     "送り先の入力欄で「引用を追加」を押し、内容を確認してください。";
@@ -172,119 +175,11 @@ for (const mode of ["link", "selection", "body"])
         "このページを読み取れません。リンクのみの取り込みもお試しください。";
     });
   };
+const { resetHome, startHome, workspace } = installHome({
+  frame,
+  send,
+  selectTask,
+  getOrigin: () => origin,
+});
 const saved = await chrome.storage.session.get("launchUrl");
 if (saved.launchUrl) connect(saved.launchUrl);
-
-import { related } from "./related.js";
-
-const section = $("section"),
-  hits = $("#hits"),
-  add = $("#add"),
-  auto = $("#auto");
-let selected,
-  active,
-  results,
-  request = 0;
-function updateAdd() {
-  const exists = results?.some(
-    (hit) => hit.kind === "task" && hit.id === selected?.id,
-  );
-  add.disabled = !active || !selected || !!exists || !results;
-  add.textContent = selected
-    ? `「${selected.name}」に${exists ? "登録済み" : "追加"}`
-    : "monet でタスクを選択してください";
-}
-async function refresh() {
-  const id = ++request;
-  active = undefined;
-  results = undefined;
-  hits.textContent = "";
-  updateAdd();
-  if (section.hidden) return;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (id !== request) return;
-  if (
-    !tab?.url ||
-    !/^https?:\/\//.test(tab.url) ||
-    new URL(tab.url).origin === origin
-  ) {
-    hits.textContent = "Web ページを開いてください。";
-    return;
-  }
-  hits.textContent = "照合中…";
-  const found = await related(tab.url).catch(() => null);
-  if (id !== request) return;
-  if (!found) {
-    hits.textContent = "接続を確認して再試行してください。";
-    return;
-  }
-  active = tab;
-  results = found;
-  hits.textContent = found.length ? "" : "関連する記録はありません。";
-  for (const [kind, label] of Object.entries({
-    task: "タスク",
-    chat: "会話",
-    wiki: "ノート",
-  })) {
-    const matches = found.filter((hit) => hit.kind === kind);
-    if (!matches.length) continue;
-    hits.append(label);
-    for (const hit of matches) {
-      const button = document.createElement("button");
-      button.textContent = matches.some(
-        (other) => other !== hit && other.label === hit.label,
-      )
-        ? `${hit.label} · ${hit.id.slice(0, 8)}`
-        : hit.label;
-      button.onclick = () => {
-        send({ type: "monet:open", hit });
-        section.hidden = true;
-      };
-      hits.append(button);
-    }
-  }
-  updateAdd();
-}
-$("#lookup").onclick = () => {
-  section.hidden = !section.hidden;
-  send({ type: "monet:current" });
-  void refresh();
-};
-auto.checked = !!(await chrome.storage.local.get("auto")).auto;
-auto.onchange = () => chrome.storage.local.set({ auto: auto.checked });
-chrome.tabs.onActivated.addListener(refresh);
-chrome.tabs.onUpdated.addListener((id, info, tab) => {
-  if (info.url && tab.active) void refresh();
-});
-add.onclick = async () => {
-  const tab = active,
-    task = selected;
-  add.disabled = true;
-  const [now] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (
-    !tab ||
-    !task ||
-    now?.url !== tab.url ||
-    now?.id !== tab.id ||
-    task !== selected
-  )
-    return refresh();
-  send({
-    type: "monet:add-link",
-    taskId: task.id,
-    url: tab.url,
-    title: tab.title,
-  });
-};
-window.addEventListener("message", (event) => {
-  if (event.source !== frame.contentWindow || event.origin !== origin) return;
-  if (event.data?.type === "monet:selected") {
-    selected = event.data.task;
-    selectTask(selected);
-    updateAdd();
-  }
-  if (event.data?.type === "monet:added") {
-    void chrome.storage.session.set({ refresh: Date.now() });
-    void refresh();
-  }
-});
