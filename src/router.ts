@@ -1882,7 +1882,7 @@ export const router = {
             input.answerId,
           ) ?? false,
       ),
-    /** CoS の回答のタスクへのリンクから開く会話。開ける会話が無ければ null（タスクの画面を開く）。 */
+    /** CoS の回答のタスクへのリンクから開く会話。対応する会話が無い・決まらなければ null（タスクの画面を開く）。 */
     linkTarget: base
       .input(
         chatId.extend({
@@ -1891,6 +1891,7 @@ export const router = {
           chatId: z.string().min(1).optional(),
           near: z.array(z.string().max(1000)).max(8),
           around: z.array(z.string().max(1000)).max(8),
+          bare: z.boolean().default(false),
         }),
       )
       .handler(

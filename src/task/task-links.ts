@@ -87,6 +87,11 @@ export type TaskMention = {
   taskId: string;
   /** リンクに書かれた会話の ID。 */
   chatId?: string;
+  /**
+   * 会話ではなくタスクそのものを指すとみられるリンク。会話の ID が無く、同じ回答のほかのリンクには
+   * 付いているか、「タスク全体」などと書いてある。狭い範囲の文だけを手掛かりにする。
+   */
+  bare?: true;
   /** そのリンクについて述べた範囲。狭い順（節・文・行）。 */
   near: string[];
   /** 項目の親子・見出し・直前の段落。近い順。 */
@@ -117,6 +122,8 @@ const plain = (text: string) =>
 const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text);
 const indentOf = (line: string) => /^\s*/.exec(line)?.[0].length ?? 0;
 const HEADING = /^#{1,6}\s/;
+/** 「タスク全体」「タスクの状態」など、個別の作業ではなくタスクについて述べる言葉。 */
+const WHOLE_TASK = /タスク(?:の)?(?:全体|自体|そのもの|状態)/;
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
 
 /**
@@ -149,7 +156,8 @@ export const taskMentionAt = (
   text: string,
   index: number,
 ): TaskMention | undefined => {
-  const link = linksOf(text)[index];
+  const links = linksOf(text);
+  const link = links[index];
   if (link === undefined) return undefined;
   const lineStart = text.lastIndexOf("\n", link.start - 1) + 1;
   const newline = text.indexOf("\n", link.end);
@@ -199,16 +207,27 @@ export const taskMentionAt = (
   const unique = (values: (string | undefined)[]) => [
     ...new Set(values.map((value) => plain(value ?? "")).filter(hasWords)),
   ];
+  const sentence = text.slice(from, to);
+  const bare =
+    link.chatId === undefined &&
+    (links.some(({ chatId }) => chatId !== undefined) ||
+      WHOLE_TASK.test(sentence));
   const near = unique([
     clauseOf(text, from, to, link),
-    text.slice(from, to),
-    line,
+    sentence,
+    bare ? undefined : line,
   ]);
   return {
     taskId: link.taskId,
     ...(link.chatId === undefined ? {} : { chatId: link.chatId }),
+    ...(bare ? { bare } : {}),
     near,
-    around: unique([children.join("\n"), ...parents, heading, lead])
+    around: unique([
+      children.join("\n"),
+      ...parents,
+      heading,
+      bare ? undefined : lead,
+    ])
       .filter((value) => !near.includes(value))
       .slice(0, 8),
   };

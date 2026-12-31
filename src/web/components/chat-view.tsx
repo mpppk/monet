@@ -3677,7 +3677,7 @@ export const ChatView = ({
       ? messages.at(-1)?.parts.findLast((p) => p.type === "data-retry-notice")
           ?.data
       : null;
-  // CoS の回答のタスクへのリンクは、メインを残して、文脈に合う会話をサイドチャットで開く
+  // CoS の回答のタスクへのリンクは、文脈に合う会話が決まれば、メインを残してサイドチャットで開く
   const openTaskLink =
     !isCos(liveChat) || onOpenSideBranch === undefined
       ? undefined
@@ -3697,6 +3697,7 @@ export const ChatView = ({
               chatId: mention?.chatId,
               near: mention?.near ?? [],
               around: mention?.around ?? [],
+              bare: mention?.bare,
             })
             .catch(() => null);
           // 待つ間に別のリンクを押した・別の画面へ移ったら、あとから開かない

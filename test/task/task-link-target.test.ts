@@ -71,9 +71,9 @@ const setup = () => {
       .where(eq(chatTable.id, id))
       .run();
   const delegate = (
-    chatId: string,
+    chatId: string | null,
     title: string,
-    { questionId = "q", at = tick(), prompt = title } = {},
+    { questionId = "q", at = tick(), prompt = title, to = "" } = {},
   ) => {
     const id = crypto.randomUUID();
     db.insert(cosDelegations)
@@ -90,6 +90,7 @@ const setup = () => {
           completion: "",
           exclusions: "",
           task_id: taskId,
+          ...(to ? { chat_id: to } : {}),
         } satisfies Proposal,
         taskId,
         chatId,
@@ -274,22 +275,108 @@ describe("複数の会話からの選択", () => {
   });
 });
 
-describe("手掛かりが足りないとき", () => {
-  test("回答より前に最後に依頼した会話を開き、更新やあとの依頼で変わらない", () => {
-    const first = s.worker();
-    const second = s.worker();
-    const third = s.worker();
-    s.delegate(first, "あ");
-    s.delegate(second, "い");
-    const messageId = s.say(s.env.cos, "assistant", "進行中です");
-    s.delegate(third, "う", { at: Date.now() + 60_000 });
-    s.touch(first);
-    s.touch(third);
-    expect(s.open("<T>は進行中です。", 0, { messageId })).toBe(second);
+describe("会話が決まらず、タスクの画面を開くとき", () => {
+  /** 依頼した会話と、依頼していない会話。どちらも最初の会話・最後の依頼ではあり得る。 */
+  const two = () => {
+    const icon = s.worker("アイコンの差し替え");
+    const sound = s.worker("通知音の修正");
+    s.delegate(sound, "通知音の修正");
+    return { icon, sound };
+  };
+  const chat = (id: string) => `[会話](task:${s.taskId}?chat=${id})`;
+
+  test("手掛かりが無ければ、最後に依頼した会話も最初の会話も開かない", () => {
+    two();
+    expect(s.open("<T>は進行中です。")).toBeNull();
   });
-  test("依頼も無ければ、タスクで最初に作った会話を開く", () => {
-    const first = s.worker();
-    s.touch(s.worker());
-    expect(s.open("<T>は進行中です。")).toBe(first);
+
+  test("タスク全体を指すリンクは、同じ回答や質問に個別の作業が出てきても開かない", () => {
+    const { icon, sound } = two();
+    s.say(s.env.cos, "user", "アイコンの件だけ教えて");
+    const messageId = s.say(s.env.cos, "assistant", "完了しました");
+    const open = (text: string, index: number) =>
+      s.open(text, index, { messageId });
+    for (const text of [
+      `「アイコンと通知音」の件は、<T>の下の2つのスレッドで進んでいます。\n- ${chat(icon)}\n- ${chat(sound)}`,
+      `<T>の状況です。\n\n| アイコン | ${chat(icon)} |\n| 通知音 | ${chat(sound)} |`,
+      "- **タスクの状態**: <T>は未着手です。このアイコンの作業だけで完了とは言えません。",
+      "タスク全体（<T>）は未着手のままです。",
+    ])
+      expect(open(text, 0)).toBeNull();
+    // 同じ回答で会話の ID を書き漏らしても、すぐ近くに作業の名前があれば開く
+    expect(open(`通知音は${chat(sound)}。アイコンは<T>で完了。`, 1)).toBe(icon);
+  });
+
+  test("状況を読んだだけの会話は、話題とみなさない", () => {
+    const { icon } = two();
+    s.say(s.env.cos, "user", "どう？");
+    const messageId = s.say(s.env.cos, "assistant", "進行中です", [
+      {
+        type: "dynamic-tool",
+        toolName: "mcp__task__cos_tasks",
+        toolCallId: "1",
+        state: "output-available",
+        input: { chat_id: icon },
+        output: "",
+      },
+    ]);
+    expect(s.open("<T>は進行中です。", 0, { messageId })).toBeNull();
+  });
+
+  test("会話の無い提案は、文に名前があっても、その回答で登録しただけでも開かない", () => {
+    const { icon } = two();
+    const questionId = s.say(s.env.cos, "user", "アイコンの横の文字を大きく");
+    const id = s.delegate(null, "設定画面の文字を大きくする", { questionId });
+    const messageId = s.say(s.env.cos, "assistant", "登録しました");
+    for (const text of [
+      "「設定画面の文字を大きくする」を<T>に提案しました。",
+      "- **タスク**: <T>\n- **対象外**: アイコンと通知音",
+      `提案（${id}）は<T>にあります。`,
+    ])
+      expect(s.open(text, 0, { messageId })).toBeNull();
+    expect(s.open("アイコンは<T>で完了しました。", 0, { messageId })).toBe(
+      icon,
+    );
+    // 開始して会話ができれば、同じリンクからその会話を開く
+    const made = s.worker("新しいスレッド");
+    s.db
+      .update(cosDelegations)
+      .set({ chatId: made })
+      .where(eq(cosDelegations.id, id))
+      .run();
+    expect(s.open("- **タスク**: <T>\n- 開始待ち", 0, { messageId })).toBe(
+      made,
+    );
+  });
+
+  test("既存の会話に頼む提案は、始める前でもその会話を開く", () => {
+    const { icon } = two();
+    s.delegate(null, "配色の見直し", { to: icon });
+    expect(s.open("「配色の見直し」を<T>に提案しました。")).toBe(icon);
+  });
+
+  test("会話が 1 つだけのタスクでも、新しい提案ならその会話を開かない", () => {
+    const only = s.worker("アイコンの差し替え");
+    const questionId = s.say(s.env.cos, "user", "お願い");
+    s.delegate(null, "文字を大きくする", { questionId });
+    const messageId = s.say(s.env.cos, "assistant", "登録しました");
+    expect(s.open("<T>に登録しました。", 0, { messageId })).toBeNull();
+    // 提案と関係のない次の回答では、1 つだけの会話を開く
+    s.say(s.env.cos, "user", "全体は？");
+    expect(s.open("タスク全体（<T>）は未着手です。")).toBe(only);
+  });
+
+  test("同じスレッドで分岐した会話しか残らなければ、元の会話を開く", () => {
+    const { icon } = two();
+    const branch = s.worker("アイコンの差し替え");
+    s.db
+      .update(chatTable)
+      .set({ parentId: icon, groupId: icon })
+      .where(eq(chatTable.id, branch))
+      .run();
+    expect(s.open("アイコンの差し替えは<T>で完了しました。")).toBe(icon);
+    // 別のスレッドに同じ名前の会話があれば、決めない
+    s.worker("アイコンの差し替え");
+    expect(s.open("アイコンの差し替えは<T>で完了しました。")).toBeNull();
   });
 });
