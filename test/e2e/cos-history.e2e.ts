@@ -291,6 +291,84 @@ test("足した直後に、ブラウザが一瞬だけ古い位置へ戻して�
   ).toBeLessThanOrEqual(1);
 });
 
+test("前の履歴を取得している間に発言へのリンクを開いても、その発言を表示する", async ({
+  page,
+  workerServer,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "webkit", {
+      value: { messageHandlers: { monet: { postMessage: () => {} } } },
+    });
+  });
+  const { id, all } = await createCos(page, workerServer, 120);
+  const { release, waiting } = await holdOlder(page);
+  await open(page, id);
+  await expectBottom(main(page));
+  await hover(page, main(page));
+  await expect(async () => {
+    await page.mouse.wheel(0, -600);
+    await page.waitForTimeout(80);
+    expect(waiting()).toBe(1);
+  }).toPass();
+  await page.evaluate(
+    (url) =>
+      window.dispatchEvent(
+        new CustomEvent("monet-desktop", { detail: { kind: "link", url } }),
+      ),
+    `monet://thread/${id}/message/${id}-a50`,
+  );
+  await page.waitForTimeout(300);
+  release();
+  await expect(
+    main(page).locator(`[data-message-id="${id}-a50"]`),
+  ).toBeInViewport();
+  const ids = await loadedIds(main(page));
+  expect(ids).toEqual(all.slice(-ids.length));
+});
+
+test("サイドチャットの記録の読み直しに失敗したら、次の確認で読み直す。反映したら繰り返さない", async ({
+  page,
+  workerServer,
+}) => {
+  const { id } = await createCos(page, workerServer, 5);
+  const branchId = crypto.randomUUID();
+  await rpc(page, "chat/branch", {
+    parentId: id,
+    messageId: `${id}-a5`,
+    branchId,
+    selectBranch: false,
+    message: {
+      id: crypto.randomUUID(),
+      role: "user",
+      parts: [{ type: "text", text: "詳しく" }],
+    },
+  });
+  await finish(page, branchId);
+  let added = false;
+  let checks = 0;
+  let reads = 0;
+  await page.route("**/orpc/chats/latestSideChatReceipt", (route) => {
+    if (!added) return route.continue();
+    checks++;
+    return route.fulfill({ json: { json: "new-receipt" } });
+  });
+  await page.route("**/orpc/chats/get", (route) => {
+    const input = route.request().postDataJSON()?.json;
+    if (!added || input?.id !== id) return route.continue();
+    reads++;
+    return reads === 1 ? route.abort() : route.continue();
+  });
+  await open(page, id);
+  await page.waitForTimeout(1_000);
+  added = true;
+  await expect.poll(() => reads, { timeout: 10_000 }).toBe(2);
+  const checked = checks;
+  await expect
+    .poll(() => checks, { timeout: 10_000 })
+    .toBeGreaterThan(checked + 1);
+  expect(reads).toBe(2);
+});
+
 test("前の履歴の取得に失敗したら、再試行できる", async ({
   page,
   workerServer,

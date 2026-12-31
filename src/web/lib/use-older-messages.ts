@@ -91,31 +91,44 @@ export const useOlderMessages = ({
     position: ReturnType<typeof capture>;
     height: number;
   }>(undefined);
-  const loading = useRef<Promise<string | undefined>>(undefined);
+  const loading = useRef<Promise<string | null | undefined>>(undefined);
 
-  /** 前の履歴を足す。through があれば、その発言までさかのぼって足し、この会話での id を返す。 */
+  /**
+   * 前の履歴を足す。through があれば、その発言までさかのぼって足し、この会話での id を返す。
+   * この会話に無ければ null、失敗したら undefined。
+   */
   const load = useCallback(
-    (through?: string): Promise<string | undefined> => {
-      const run = async (): Promise<string | undefined> => {
+    (through?: string): Promise<string | null | undefined> => {
+      const run = async (retries = 3): Promise<string | null | undefined> => {
+        // 待つ間に、前の取得で読み込んでいた
+        if (
+          through !== undefined &&
+          latest.current.messages.some(({ id }) => id === through)
+        )
+          return through;
         const before = first();
         const range = before === undefined ? undefined : ranges.get(before);
         if (before === undefined || range === undefined || range.count === 0)
-          return undefined;
+          return null;
         const result = await api.chats.get({
           id: chatId,
           page: { before, ...(through === undefined ? {} : { through }) },
         });
         const added = result.messages as ChatUIMessage[];
         const start = added[0]?.id;
-        // 待つ間に読み直しで範囲が変わった。今の範囲から取り直すのは、次の確認に任せる
-        if (first() !== before) return undefined;
+        // 待つ間に範囲が変わった（直前の取得の描画も含む）。発言の指定が無ければ、次の確認に任せる
+        if (first() !== before) {
+          if (through === undefined) return undefined;
+          if (retries > 0) return run(retries - 1);
+          throw new Error("画面の範囲が変わり続けています");
+        }
         if (start === undefined || result.page === undefined) {
           onStale();
           throw new Error("画面の範囲が古くなっています");
         }
         // 指定した発言が無ければ、足さずに今の範囲を保つ
         if (through !== undefined && result.page.target === undefined)
-          return undefined;
+          return null;
         ranges.set(start, result.page.older);
         latest.current.onPrepend(added);
         const view = viewport.current;
@@ -134,7 +147,7 @@ export const useOlderMessages = ({
       setStatus("loading");
       const next = (previous ?? Promise.resolve())
         .catch(() => {})
-        .then(run)
+        .then(() => run())
         .then(
           (target) => {
             if (loading.current === next) {
@@ -214,7 +227,6 @@ export const useOlderMessages = ({
     view.style.overflowAnchor = "none";
     if (!place())
       view.scrollTop = kept.position.top + view.scrollHeight - kept.height;
-    const until = performance.now() + SETTLE_MS;
     let top = view.scrollTop;
     const track = () => {
       anchor = capture(view).anchor;
@@ -222,8 +234,7 @@ export const useOlderMessages = ({
     };
     const observer = new (win as Window & typeof globalThis).ResizeObserver(
       () => {
-        if (performance.now() > until || view.clientHeight === 0)
-          return release.current?.();
+        if (view.clientHeight === 0) return release.current?.();
         // 開いた直後は、一番下や戻した位置を保つほうに任せる。引用元への移動などで動いた直後は、
         // scroll イベントがまだ届いていないので、動いた先を新しい基準にする
         if (held.current || Math.abs(view.scrollTop - top) >= 1 || !place())
@@ -233,7 +244,9 @@ export const useOlderMessages = ({
     );
     view.addEventListener("scroll", track, { passive: true });
     observer.observe(contentEl);
+    const timer = setTimeout(() => release.current?.(), SETTLE_MS);
     release.current = () => {
+      clearTimeout(timer);
       observer.disconnect();
       view.removeEventListener("scroll", track);
       view.style.overflowAnchor = "";
@@ -308,7 +321,7 @@ export const useOlderMessages = ({
     olderUsage: older?.usage,
     hasOlder,
     status,
-    /** 指定した発言が画面に無ければ、そこまでさかのぼって足す。この会話に無ければ undefined。 */
+    /** 指定した発言が画面に無ければ、そこまでさかのぼって足す。この会話に無ければ null、失敗したら undefined。 */
     loadThrough: useCallback(
       async (messageId: string) =>
         latest.current.messages.some(({ id }) => id === messageId)

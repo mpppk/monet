@@ -2023,7 +2023,7 @@ export const ChatView = ({
   );
   /** 上の読み直しの残り回数。生成中のまま残った会話（サーバの再起動など）で読み直し続けないよう限る。 */
   const missedStreamResyncs = useRef(MISSED_STREAM_RESYNC_LIMIT);
-  const syncFromServerRef = useRef<() => Promise<void>>(async () => {});
+  const syncFromServerRef = useRef<() => Promise<boolean>>(async () => false);
   const batchAcceptance = useRef<
     { id: string; accept: () => void } | undefined
   >(undefined);
@@ -2326,13 +2326,16 @@ export const ChatView = ({
   const syncing = useRef(false);
   const busyRef = useRef(busy);
   busyRef.current = busy;
-  const syncFromServer = async () => {
-    if (syncing.current) return;
+  /** 返り値は、読み直した内容を画面に反映したか。 */
+  const syncFromServer = async (): Promise<boolean> => {
+    if (syncing.current) return false;
     syncing.current = true;
+    let applied = false;
     try {
       const latest = await refetchMessages();
-      if (busyRef.current) return;
+      if (busyRef.current) return false;
       latest.apply();
+      applied = true;
       onActivity?.();
       if (
         latest.chat.status === "running" ||
@@ -2347,6 +2350,7 @@ export const ChatView = ({
     } finally {
       syncing.current = false;
     }
+    return applied;
   };
   syncFromServerRef.current = syncFromServer;
   const queue = useQueue(api, chat.id, busy, () => void syncFromServer());
@@ -2386,8 +2390,9 @@ export const ChatView = ({
               latest !== latestSideReceipt &&
               latest !== syncedReceipt.current))
         ) {
-          await syncFromServerRef.current?.();
-          syncedReceipt.current = latest ?? undefined;
+          // 反映できなかったら、次の確認でもう一度読み直す
+          if (await syncFromServerRef.current())
+            syncedReceipt.current = latest ?? undefined;
         }
       } catch {
         // 次の確認で追いつく。
@@ -2439,7 +2444,8 @@ export const ChatView = ({
     if (branchFrom === undefined || branchFromLoaded) return;
     let cancelled = false;
     void loadThrough(branchFrom).then((found) => {
-      if (!cancelled && found === undefined) setBranchFrom(undefined);
+      // 通信に失敗しただけなら、起点を残す（送信は起点から分岐する）
+      if (!cancelled && found === null) setBranchFrom(undefined);
     });
     return () => {
       cancelled = true;
@@ -4393,7 +4399,7 @@ export const ChatView = ({
         : forkPointList.find((point) => point.chatIds.includes(fromChatId))
             ?.messageId;
     if (
-      (await loadThrough(quote.sourceMessageId)) === undefined &&
+      typeof (await loadThrough(quote.sourceMessageId)) !== "string" &&
       forked !== undefined
     )
       await loadThrough(forked);
