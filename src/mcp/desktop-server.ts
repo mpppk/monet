@@ -102,6 +102,8 @@ import {
 import { createTaskThreadNoteWriterForDb } from "../task/thread-notes.ts";
 import {
   createTaskToolHandlers,
+  getTaskDescription,
+  getTaskFields,
   linkPageSchema,
   searchLinksDescription,
   taskToolDescription,
@@ -1520,8 +1522,34 @@ const taskThreadsServerFactory = (
             ),
         );
       const handlers = createTaskToolHandlers(
-        { tasks: createTaskRepository(db) },
+        {
+          tasks: createTaskRepository(db),
+          environments: createEnvironmentRepository(db),
+        },
         taskId,
+      );
+      const scoped = (read: () => ReturnType<typeof handlers.getTask>) => {
+        const latest = chats.getChatRow(chatId);
+        if (Result.isFailure(latest) || latest.value.taskId !== taskId)
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text" as const,
+                text: "スレッドの所属を確認できません。",
+              },
+            ],
+          };
+        return toTaskToolResult(read());
+      };
+      server.registerTool(
+        "get_task",
+        {
+          description: getTaskDescription,
+          inputSchema: z.object(getTaskFields),
+          annotations: READ_ONLY,
+        },
+        async (input) => scoped(() => handlers.getTask(input)),
       );
       server.registerTool(
         "search_links",
@@ -1530,17 +1558,7 @@ const taskThreadsServerFactory = (
           inputSchema: z.object(linkPageSchema),
           annotations: READ_ONLY,
         },
-        async (input) => {
-          const latest = chats.getChatRow(chatId);
-          if (Result.isFailure(latest) || latest.value.taskId !== taskId)
-            return {
-              isError: true,
-              content: [
-                { type: "text", text: "スレッドの所属を確認できません。" },
-              ],
-            };
-          return toTaskToolResult(handlers.searchLinks(input));
-        },
+        async (input) => scoped(() => handlers.searchLinks(input)),
       );
     }
     return server;

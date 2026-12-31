@@ -199,7 +199,8 @@ export const createWikiContextBuilder =
           Math.max(0, MAX_RELEVANT_PAGES - pinned.length),
         ),
       ];
-      const reference = buildReferenceText(selected);
+      // 会話では各 AI に CITATION_INSTRUCTIONS を別途渡す。
+      const reference = buildReferenceText(selected, undefined, "system");
       return reference === undefined
         ? undefined
         : {
@@ -261,7 +262,7 @@ export const wikiPageContext = (
   page: WikiPageRow,
   question: string,
 ): WikiContext | undefined => {
-  const reference = buildReferenceText([page], question);
+  const reference = buildReferenceText([page], question, "system");
   if (reference === undefined) return undefined;
   return {
     text: reference.text,

@@ -31,9 +31,19 @@ const line = (value: string): string =>
     .trim();
 
 /** 複数行になりうる値（メモ・説明）。空なら「（なし）」。 */
-const block = (value: string): string => {
-  const trimmed = neutralize(value).trim();
-  return trimmed === "" ? "（なし）" : trimmed;
+const block = (value: string, limit: number, tool: string): string => {
+  const text = neutralize(value.trim());
+  if (!text) return "（なし）";
+  // 長い本文全体を配列にせず、絵文字などのサロゲートペアを途中で切らない。
+  let end = 0;
+  let count = 0;
+  for (const char of text) {
+    if (count === limit)
+      return `${text.slice(0, end)}\n（以下省略。全文は ${tool} で確認できます。）`;
+    end += char.length;
+    count++;
+  }
+  return text;
 };
 
 // listLinks は作成順。全件が収まる場合は従来の順序を維持する。
@@ -81,7 +91,7 @@ export const buildTaskContextText = ({
     `タスク ID: ${line(task.id)}`,
     `状態: ${TASK_STATUS_LABELS[task.status]}`,
     "進捗メモ:",
-    block(task.progressNote),
+    block(task.progressNote, 2000, "get_task"),
     "関連リンク:",
     ...linkLines(links),
     ...(environment === undefined
@@ -89,7 +99,11 @@ export const buildTaskContextText = ({
       : [
           `環境: ${line(environment.name)}`,
           "環境の説明:",
-          block(environment.description),
+          block(
+            environment.description,
+            1000,
+            "get_task（include_environment_description: true）",
+          ),
         ]),
     `</${TAG}>`,
   ].join("\n");

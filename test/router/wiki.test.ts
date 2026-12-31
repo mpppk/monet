@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createRouterClient } from "@orpc/server";
 import { Result } from "@praha/byethrow";
+import { CITATION_INSTRUCTIONS } from "../../src/chat/citations.ts";
 import { VISUALIZATION_SERVER } from "../../src/chat/visualization.ts";
 import { DatabaseError } from "../../src/db/chat-repository.ts";
 import type { TaskRow } from "../../src/db/schema.ts";
@@ -140,6 +141,11 @@ describe("回答時の Wiki 参照", () => {
       const [reference, question] = await textsOf(call.prompt);
       expect(reference).toContain(`<wiki-page id="${page.id}"`);
       expect(reference).toContain("主体・関係・対象の 3 つ組。");
+      expect(reference).not.toContain("[出典](wiki:ページID)");
+      expect(reference).not.toContain("[タイトル](wiki:ページID)");
+      expect(
+        (call.options?.systemPrompt as { append?: string })?.append,
+      ).toContain(CITATION_INSTRUCTIONS);
       expect(question).not.toContain("wiki-page");
     }
 
@@ -235,6 +241,10 @@ describe("Wiki の個別ページからの質問", () => {
     const [firstReference, firstQuestion] = await textsOf(calls[0]?.prompt);
     expect(firstReference).toContain(`<wiki-page id="${page.id}"`);
     expect(firstReference).toContain("委譲の旧ルール");
+    expect(firstReference).not.toContain("[出典](wiki:ページID)");
+    expect(
+      (calls[0]?.options?.systemPrompt as { append?: string })?.append,
+    ).toContain(CITATION_INSTRUCTIONS);
     expect(firstQuestion).toBe("要約して");
 
     await client.wiki.update({

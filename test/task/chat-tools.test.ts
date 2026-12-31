@@ -250,6 +250,25 @@ describe("会話のタスクのツールで、タスクを一覧・作成する�
     expect(byEnvironment).not.toContain(other.id);
   });
 
+  test("get_task は指定時だけ所属する環境の説明を全文返す", async () => {
+    const { deps, environments, task } = setup();
+    const description = "長".repeat(1500) + "末尾";
+    unwrap(
+      environments.updateEnvironment(task.environmentId ?? "", { description }),
+    );
+    const server = createTaskToolServers(deps)({ taskId: task.id }).task;
+    expect(
+      (await callTool(server, "get_task", {})).content[0]?.text,
+    ).not.toContain("末尾");
+    expect(
+      (
+        await callTool(server, "get_task", {
+          include_environment_description: true,
+        })
+      ).content[0]?.text,
+    ).toContain(description);
+  });
+
   test("list_environments は環境の id と名前を返す", () => {
     const { deps, task } = setup();
     const text = unwrap(

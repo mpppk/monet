@@ -17,6 +17,11 @@ import {
   MAX_REFERENCE_CHARS,
 } from "../../src/wiki/reference.ts";
 
+import {
+  restoreWikiReference,
+  wikiReferenceSnapshot,
+} from "../../src/wiki/reference-snapshot.ts";
+
 const page = (
   id: string,
   title: string,
@@ -100,6 +105,23 @@ describe("buildReferenceText", () => {
     expect(result?.text).toContain(
       '<wiki-page id="p1" title="関係タプル" aliases="tuple">\n本文\n</wiki-page>',
     );
+  });
+
+  test("出典の指示を含む旧形式と省いた新形式のどちらも同じ版から復元する", () => {
+    const source = page("p1", "事例", [], "元の本文");
+    for (const mode of ["inline", "system"] as const) {
+      const reference = buildReferenceText([source], undefined, mode);
+      if (!reference) throw Error();
+      const snapshot = wikiReferenceSnapshot(reference, false);
+      expect(restoreWikiReference(snapshot, "質問", () => [source])).toEqual([
+        "元の本文",
+      ]);
+      expect(
+        restoreWikiReference(snapshot, "質問", () => [
+          { ...source, body: "別の版" },
+        ]),
+      ).toBeUndefined();
+    }
   });
 
   test("本文やタイトルで区切りタグを閉じられない", () => {
