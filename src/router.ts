@@ -30,6 +30,7 @@ import {
   geminiQuestionOf,
   isGeminiConversation,
 } from "./chat/gemini-question.ts";
+import type { OlderHistory } from "./chat/history-page.ts";
 import { isSentByUser, withSender } from "./chat/message-sender.ts";
 import { activePromptCaches } from "./chat/prompt-cache-expiry.ts";
 import type { QueueDispatcher } from "./chat/queue-dispatcher.ts";
@@ -589,6 +590,15 @@ const toLiveChatDto = (context: RouterContext, row: ChatRow): ChatDto => {
   return startsAt === undefined
     ? chat
     : { ...chat, autoCompactionStartsAt: startsAt };
+};
+
+/** 履歴の一部だけを返したとき（CoS のスレッド）の、残りの情報。 */
+export type HistoryPageDto = {
+  older: OlderHistory;
+  /** 指定した発言（through）の、この会話での id。無ければ付けない。 */
+  target?: string;
+  /** 引き継いだ範囲を除いた、最初の質問。 */
+  firstQuestion?: MessageDto;
 };
 
 const toMessageDto = (row: MessageRow): MessageDto => ({
@@ -3944,30 +3954,63 @@ export const router = {
       });
     }),
     get: base
-      .input(chatId.extend({ includeWikiUsage: z.boolean().optional() }))
+      .input(
+        chatId.extend({
+          includeWikiUsage: z.boolean().optional(),
+          /** 会話を表示する画面が付ける。CoS のスレッドなら、この範囲だけを返す。ほかは全件を返す。 */
+          page: z
+            .object({
+              before: z.string().min(1).optional(),
+              from: z.string().min(1).optional(),
+              through: z.string().min(1).optional(),
+            })
+            .optional(),
+        }),
+      )
       .handler(async ({ context, input }) => {
-        let { chat, messages } = await unwrapForOrpc(
-          context.chats.getChat(input.id),
-          ERROR_CODES,
-        );
+        let page: HistoryPageDto | undefined;
+        const load = async () => {
+          if (input.page !== undefined) {
+            const row = await unwrapForOrpc(
+              context.chats.getChatRow(input.id),
+              ERROR_CODES,
+            );
+            if (isCos(row)) {
+              const { messages, older, target, firstQuestion } =
+                await unwrapForOrpc(
+                  context.chats.getHistoryPage(row, input.page),
+                  ERROR_CODES,
+                );
+              page = {
+                older,
+                ...(target === undefined ? {} : { target }),
+                ...(firstQuestion === undefined
+                  ? {}
+                  : { firstQuestion: toMessageDto(firstQuestion) }),
+              };
+              return { chat: row, messages };
+            }
+          }
+          return unwrapForOrpc(context.chats.getChat(input.id), ERROR_CODES);
+        };
+        let { chat, messages } = await load();
         const recovery = context.chatService.recoverCodexAnchors(
           chat,
           messages,
         );
         if (recovery !== undefined) {
           await recovery;
-          ({ chat, messages } = await unwrapForOrpc(
-            context.chats.getChat(input.id),
-            ERROR_CODES,
-          ));
+          ({ chat, messages } = await load());
         }
         const result: {
           chat: ChatDto;
           messages: MessageDto[];
+          page?: HistoryPageDto;
           wikiUsage?: SessionWikiNote[];
         } = {
           chat: toChatDto(chat),
           messages: messages.map(toMessageDto),
+          ...(page === undefined ? {} : { page }),
         };
         if (!input.includeWikiUsage) return result;
         const usage = wikiUsesOf(result.messages as ChatUIMessage[]);

@@ -696,6 +696,64 @@ const seedLegacyManagerChat = (taskId: string) => {
   say("user", "[monet:task-event] 以前のイベント");
   say("assistant", "以前のイベントを受け取りました");
 };
+/** 長い会話の履歴を直接書く。3 ターンごとに、自動の報告の知らせ・回答と、記録を挟む。 */
+const seedHistory = (chatId: string, turns: number) => {
+  const save = (
+    id: string,
+    role: "user" | "assistant",
+    parts: unknown[],
+    metadata?: object,
+  ) =>
+    Result.unwrap(
+      chats.saveMessage(chatId, {
+        sdkUuid: metadata === undefined ? null : crypto.randomUUID(),
+        id: `${chatId}-${id}`,
+        role,
+        parts,
+        metadata,
+      }),
+    );
+  const answered = {
+    finishReason: "stop",
+    usage: { inputTokens: 10, outputTokens: 10, totalTokens: 20 },
+    claudeCode: { costUsd: 0.01, durationMs: 1000 },
+  };
+  // 分岐できるよう、セッションがあることにする
+  chats.updateChat(chatId, { sessionId: crypto.randomUUID() });
+  for (let n = 1; n <= turns; n++) {
+    save(`q${n}`, "user", [
+      { type: "data-sender", data: { by: "user" } },
+      { type: "text", text: `質問 ${n} の本文です` },
+    ]);
+    const body = Array.from(
+      { length: 3 + (n % 5) * 4 },
+      (_, i) => `回答 ${n} の段落 ${i + 1}。状況を整理して報告します。`,
+    ).join("\n\n");
+    save(`a${n}`, "assistant", [{ type: "text", text: body }], answered);
+    if (n % 3 !== 0) continue;
+    save(`e${n}`, "user", [
+      { type: "data-sender", data: { by: "event", targets: [] } },
+      { type: "text", text: `担当の状況が変わりました（${n}）` },
+    ]);
+    save(
+      `r${n}`,
+      "assistant",
+      [{ type: "text", text: `自動の報告 ${n}` }],
+      answered,
+    );
+    save(`n${n}`, "assistant", [
+      {
+        type: "data-thread-note",
+        data: {
+          kind: "note",
+          title: "記録",
+          body: `記録 ${n}`,
+          createdAt: new Date(0).toISOString(),
+        },
+      },
+    ]);
+  }
+};
 const preferences = createPreferencesRepository(opened.value.db);
 // タグの自動割り当て（#361）。モックの Claude は、タスク名に含まれるタイトルのタグを選ぶ
 const tagRepository = createTagRepository(opened.value.db);
@@ -1212,6 +1270,13 @@ console.log(`e2e server: ${started.value.url}`);
 
 if (process.env.E2E_NO_AUTH !== "1") {
   process.stdin.on("data", (data) => {
+    const seed = /^seed-history (\{.*\})$/.exec(data.toString().trim())?.[1];
+    if (seed !== undefined) {
+      const { chatId, turns } = JSON.parse(seed);
+      seedHistory(chatId, turns);
+      console.log(`history seeded ${chatId}`);
+      return;
+    }
     if (data.toString().trim() !== "reset-filter") return;
     opened.value.sqlite.run(
       "DELETE FROM app_state WHERE key = 'thread_filter'",

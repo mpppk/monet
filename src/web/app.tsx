@@ -49,6 +49,7 @@ import type { TaskWikiMode } from "../db/schema.ts";
 import type {
   ChatDto,
   EnvironmentDto,
+  HistoryPageDto,
   TaskDto,
   WikiDto,
   WikiPageDto,
@@ -175,6 +176,7 @@ import {
   currentSavedFilterSwitch,
   type SavedFilterSwitchTarget,
 } from "./lib/saved-filter-switch.ts";
+import { pendingAnchor } from "./lib/scroll-memory.ts";
 import {
   type EditableTargetLike,
   hasOpenDialog,
@@ -812,6 +814,7 @@ export const App = ({ api }: { api: ApiClient }) => {
   const [current, setCurrent] = useState<{
     chat: ChatDto;
     messages: ChatUIMessage[];
+    page: HistoryPageDto | undefined;
   }>();
   const [loadError, setLoadError] = useState<string>();
   // 開いている会話の所属タスクが画面の外で変わったら（Claude がスレッドを移したときなど。#494）、
@@ -959,6 +962,8 @@ export const App = ({ api }: { api: ApiClient }) => {
 
   /** 検索結果から開いた発言（#115）。開いた会話でその発言へ移動する。 */
   const [focus, setFocus] = useState<{ chatId: string; messageId: string }>();
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
   /** Wiki 画面から「元のチャットに追加」「元のチャットから分岐」を選んだときの指示（#557）。 */
   const [pendingNoteAsk, setPendingNoteAsk] = useState<NoteAskRequest>();
 
@@ -1075,11 +1080,17 @@ export const App = ({ api }: { api: ApiClient }) => {
       return;
     }
     let cancelled = false;
+    // 履歴の一部だけを読み込む会話でも、これから表示する発言を含める
+    const target = focusRef.current;
+    const through =
+      target?.chatId === chatViewId
+        ? target.messageId
+        : pendingAnchor(pathForChat(chatViewId));
     api.chats
-      .get({ id: chatViewId })
-      .then(({ chat, messages }) => {
+      .get({ id: chatViewId, page: through === undefined ? {} : { through } })
+      .then(({ chat, messages, page }) => {
         if (!cancelled) {
-          setCurrent({ chat, messages: messages as ChatUIMessage[] });
+          setCurrent({ chat, messages: messages as ChatUIMessage[], page });
         }
       })
       .catch(() => {
@@ -2883,6 +2894,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                                   }
                                   chat={workspace.chat}
                                   initialMessages={workspace.messages}
+                                  initialPage={workspace.page}
                                   loading={workspace.chat.id !== chatViewId}
                                   models={models}
                                   cwd={workspace.chat.cwd}

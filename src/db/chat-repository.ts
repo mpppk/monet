@@ -12,6 +12,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   ne,
   or,
@@ -31,6 +32,15 @@ import {
 import type { ChatMessageMetadata } from "../chat/chat-service.ts";
 import { isFastModeAgent } from "../chat/fast-mode.ts";
 import { geminiMessage, geminiQuestionOf } from "../chat/gemini-question.ts";
+import {
+  HISTORY_CONTEXT_SIZE,
+  HISTORY_MIN_ORDINARY,
+  HISTORY_PAGE_EXTRA,
+  HISTORY_PAGE_SIZE,
+  type HistoryPageRequest,
+  isOrdinaryMessage,
+  type OlderHistory,
+} from "../chat/history-page.ts";
 import {
   type AnswerQuote,
   isWikiPageQuote,
@@ -644,6 +654,169 @@ export const createChatRepository = (db: Db) => {
             Result.map((rows) => ({ chat, messages: rows })),
           ),
         ),
+      ),
+
+    /**
+     * 会話の履歴の一部を、古い順に返す（history-page.ts）。範囲の先頭は、なるべく質問にそろえる。
+     * from の発言が無ければ最新の一部を返し、before の発言が無ければ何も返さない（画面の範囲が古い）。
+     */
+    getHistoryPage: (
+      chat: Pick<ChatRow, "id" | "forkMessageId" | "inheritedCount">,
+      request: HistoryPageRequest,
+    ): Result.Result<
+      {
+        messages: MessageRow[];
+        older: OlderHistory;
+        /** through の発言。分岐元の回答を指定したら、この会話に写した回答。無ければ undefined。 */
+        target: string | undefined;
+        /** 引き継いだ範囲を除いた、最初の質問。範囲に入っていなくても返す。 */
+        firstQuestion: MessageRow | undefined;
+      },
+      DatabaseError
+    > =>
+      run(() =>
+        db.transaction((tx) => {
+          const inChat = eq(messages.chatId, chat.id);
+          const seqOf = (id: string | undefined) =>
+            id === undefined
+              ? undefined
+              : tx
+                  .select({ seq: messages.seq })
+                  .from(messages)
+                  .where(and(inChat, eq(messages.id, id)))
+                  .get()?.seq;
+          const end = seqOf(request.before);
+          const beforeEnd = (seq = end) =>
+            seq === undefined ? inChat : and(inChat, lt(messages.seq, seq));
+
+          /** 新しいほうから limit 件。 */
+          const newest = (seq: number | undefined, limit: number) =>
+            tx
+              .select()
+              .from(messages)
+              .where(beforeEnd(seq))
+              .orderBy(desc(messages.seq))
+              .limit(limit)
+              .all();
+          /** 質問の途中で切らないよう、直前の質問までさかのぼる。 */
+          const aligned = (seq: number): number => {
+            const question = tx
+              .select({ seq: messages.seq })
+              .from(messages)
+              .where(
+                and(inChat, lte(messages.seq, seq), eq(messages.role, "user")),
+              )
+              .orderBy(desc(messages.seq))
+              .limit(1)
+              .get()?.seq;
+            return question === undefined || seq - question > HISTORY_PAGE_EXTRA
+              ? seq
+              : question;
+          };
+          const pageStart = (): number | undefined => {
+            const rows = newest(end, HISTORY_PAGE_SIZE);
+            const enough = () =>
+              rows.filter(isOrdinaryMessage).length >= HISTORY_MIN_ORDINARY;
+            // 自動通知が続いても、直近のやり取りを含める
+            while (
+              end === undefined &&
+              !enough() &&
+              rows.length < HISTORY_PAGE_EXTRA
+            ) {
+              const more = newest(rows.at(-1)?.seq, HISTORY_PAGE_SIZE);
+              if (more.length === 0) break;
+              rows.push(...more);
+            }
+            const oldest = rows.at(-1)?.seq;
+            return oldest === undefined ? undefined : aligned(oldest);
+          };
+
+          let target = seqOf(request.through);
+          if (
+            target === undefined &&
+            request.through !== undefined &&
+            request.through === chat.forkMessageId
+          ) {
+            target = tx
+              .select({ seq: messages.seq })
+              .from(messages)
+              .where(inChat)
+              .orderBy(asc(messages.seq))
+              .limit(1)
+              .offset(Math.max(0, chat.inheritedCount - 1))
+              .get()?.seq;
+          }
+          const start = Math.min(
+            seqOf(request.from) ?? pageStart() ?? 0,
+            ...(target === undefined
+              ? []
+              : [aligned(Math.max(0, target - HISTORY_CONTEXT_SIZE))]),
+          );
+          const stale = request.before !== undefined && end === undefined;
+          const rows = stale
+            ? []
+            : tx
+                .select()
+                .from(messages)
+                .where(and(beforeEnd(), gte(messages.seq, start)))
+                .orderBy(asc(messages.seq))
+                .all();
+
+          // 使用量は、画面の合計（web/lib/usage.ts）と同じ数え方にする
+          const sumOf = (path: string) =>
+            sql<
+              number | null
+            >`sum(case when ${messages.role} = 'assistant' then json_extract(${messages.metadata}, ${path}) end)`;
+          const older = tx
+            .select({
+              count: sql<number>`count(*)`,
+              inputTokens: sumOf("$.usage.inputTokens"),
+              outputTokens: sumOf("$.usage.outputTokens"),
+              costUsd: sumOf("$.claudeCode.costUsd"),
+              durationMs: sumOf("$.claudeCode.durationMs"),
+            })
+            .from(messages)
+            .where(and(inChat, lt(messages.seq, start)))
+            .get();
+          const firstQuestion = tx
+            .select()
+            .from(messages)
+            .where(and(inChat, eq(messages.role, "user")))
+            .orderBy(asc(messages.seq))
+            .limit(1)
+            .offset(
+              tx
+                .select({ role: messages.role })
+                .from(messages)
+                .where(inChat)
+                .orderBy(asc(messages.seq))
+                .limit(chat.inheritedCount)
+                .all()
+                .filter(({ role }) => role === "user").length,
+            )
+            .get();
+          return {
+            messages: rows,
+            older: {
+              count: older?.count ?? 0,
+              usage: {
+                inputTokens: older?.inputTokens ?? 0,
+                outputTokens: older?.outputTokens ?? 0,
+                costUsd: older?.costUsd ?? undefined,
+                durationMs: older?.durationMs ?? 0,
+              },
+            },
+            target:
+              target === undefined
+                ? undefined
+                : (tx
+                    .select({ id: messages.id })
+                    .from(messages)
+                    .where(and(inChat, eq(messages.seq, target)))
+                    .get()?.id ?? undefined),
+            firstQuestion,
+          };
+        }),
       ),
 
     updateChat: (

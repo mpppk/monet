@@ -113,7 +113,11 @@ function describeElement(
     };
 }
 
-export function flashDiagram(root: Element, diagram: DiagramQuote) {
+export function flashDiagram(
+  root: Element,
+  diagram: DiagramQuote,
+  behavior: ScrollBehavior = "smooth",
+) {
   // 折りたたみを開いた直後は、表示範囲に入るまで Streamdown が描画を遅延する。
   const find = () => root.querySelectorAll(block)[diagram.figure - 1];
   function reveal() {
@@ -131,7 +135,7 @@ export function flashDiagram(root: Element, diagram: DiagramQuote) {
             );
           });
     if (!target) return;
-    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    target.scrollIntoView({ block: "center", behavior });
     target.setAttribute("data-diagram-flash", "");
     setTimeout(() => target.removeAttribute("data-diagram-flash"), 2500);
     return true;

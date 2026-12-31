@@ -108,6 +108,10 @@ export const restoreScroll = (entry: string, path: string) => {
   if (isRegistered(path)) dropUnusedLater();
 };
 
+/** これから戻す位置の基準の発言。会話の一部だけを読み込むとき、この発言までを含める。 */
+export const pendingAnchor = (key: string): string | undefined =>
+  pending[key]?.anchor?.messageId;
+
 /** 復元が済んだ、または利用者が操作した。 */
 export const finishRestore = (key: string, position: ScrollPosition) => {
   if (pending[key] === position) delete pending[key];
