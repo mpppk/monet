@@ -302,7 +302,7 @@ test("CoS への指示とツールの説明で、委任先の選び方が食い�
     PROPOSE_WORK_START_DESCRIPTION,
   ]) {
     expect(text).toMatch(
-      /独立した新しい作業では、.{0,10}タスクに担当の会話があっても ?chat_id ?を省/,
+      /独立した新しい作業では、.{0,10}タスクに会話があっても ?chat_id ?を省/,
     );
     expect(text).toMatch(/続き.*修正では、その作業をした元の会話の ?chat_id/);
     // 会話があれば必ず使う、という以前の指示を残さない

@@ -92,14 +92,14 @@ export const patrolCos = (
               continue;
             }
             stalled.push(
-              `・${task.name} / ${chat.title || "担当"}（${Math.floor((now - at) / 3600000)}時間更新なし）`,
+              `・${task.name} / ${chat.title || "新しいスレッド"}（${Math.floor((now - at) / 3600000)}時間更新なし）`,
             );
           }
           if (stalled.length) {
             const result = appendThreadNote(tx, id, {
               kind: "watch_routine",
               sourceLabel: "CoSの見回り",
-              title: "更新のない担当があります",
+              title: "更新のない会話があります",
               body: stalled.join("\n"),
               createdAt: new Date(now).toISOString(),
             });

@@ -106,7 +106,7 @@ export const waitForPrerequisites = (
         !destination(tx, env, row.taskId, chatId)
       )
         return reply(
-          "この会話は CoS から依頼を受けた担当ではないため、前提待ちを登録できません。待っていることを回答に書いてください。",
+          "この会話は CoS から依頼を受けていないため、前提待ちを登録できません。待っていることを回答に書いてください。",
           true,
         );
       const { taskId } = row;
@@ -124,7 +124,7 @@ export const waitForPrerequisites = (
       };
       if (!after.length)
         return reply(
-          clear("担当が取り消したため")
+          clear("AI が取り消したため")
             ? "前提待ちを取り消しました。自動では続きを送りません。"
             : "登録済みの前提待ちはありません。",
         );
@@ -157,7 +157,7 @@ export const waitForPrerequisites = (
       );
       for (const j of sent)
         if (j.id !== row.id && j.proposal.waiting)
-          endWaiting(tx, j, "担当が別の依頼で前提待ちを登録し直したため", true);
+          endWaiting(tx, j, "AI が別の依頼で前提待ちを登録し直したため", true);
       const waiting = {
         id: crypto.randomUUID(),
         after,

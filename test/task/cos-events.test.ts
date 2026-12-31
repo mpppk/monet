@@ -176,7 +176,7 @@ test("CoS の依頼に担当が答え終えると 1 回だけ報告し、その�
   s.cosEvents.poll();
   await s.idle(s.cos);
   expect(s.reports()).toEqual([
-    "担当とタスクの状況が変わりました。\n- 「認証」の担当「調べて」: 回答が終わりました",
+    "依頼先の会話とタスクの状況が変わりました。\n- 「認証」の会話「調べて」: 回答が終わりました",
   ]);
   expect(s.state()).toMatchObject({
     pending: [],
@@ -254,7 +254,7 @@ test("委任で始めた担当は報告し、利用者が続けたやり取り�
   expect(s.reports()).toHaveLength(1);
   // 同じ担当の記録は、最新のものにまとめる
   expect(s.records().slice(-1)).toEqual([
-    "「認証」の担当「調査」: 利用者が回答を止めました",
+    "「認証」の会話「調査」: 利用者が回答を止めました",
   ]);
   expect(unread()).toBe(before);
 });
@@ -489,7 +489,7 @@ test("続けて起きた出来事を 1 回にまとめ、上限を超えた分�
   await s.idle(s.worker);
   expect(pending(s)).toEqual([]);
   expect(s.records().at(-1)).toBe(
-    "「認証」の担当「一つ目」: 回答が終わりました",
+    "「認証」の会話「一つ目」: 回答が終わりました",
   );
   unwrap(
     s.tasks.updateProgress(
@@ -924,7 +924,7 @@ test("出来事は起きたときに 1 回だけ記録し、報告を始めた�
   // AI を起動する前から、起きた順に全部読める
   const plain = "「認証」 未着手 → 進行中（カンバン） / 理由: 着手";
   const review = "「認証」 進行中 → 要確認（MCP） / 理由: 二択の仕様";
-  const finished = "「認証」の担当「調べて」: 回答が終わりました";
+  const finished = "「認証」の会話「調べて」: 回答が終わりました";
   expect(s.shown()).toEqual([plain, review, finished]);
   const before = s.rows(s.cos);
   s.cosEvents.poll();
@@ -982,8 +982,8 @@ test("連続する変化は、起動するものとしないものが混ざっ�
   expect(shown.filter((text) => text.startsWith("報告: ")).toSorted()).toEqual(
     [
       "報告: 「認証」 保留 → 要確認（スヌーズの終了）",
-      "報告: 「認証」の担当「一つ目」: 回答が終わりました",
-      "報告: 「認証」の担当「二つ目」: 回答が終わりました",
+      "報告: 「認証」の会話「一つ目」: 回答が終わりました",
+      "報告: 「認証」の会話「二つ目」: 回答が終わりました",
     ].toSorted(),
   );
   // 報告のあとの通常の変更は、起動せずに続きへ残す
@@ -1012,7 +1012,7 @@ test("オフと上限の間も、依頼ごとの結果と要確認を理由付�
   s.claude.fail = false;
   s.cosEvents.poll();
   expect(s.reports()).toEqual([]);
-  const worker = "「認証」の担当「調べて」: ";
+  const worker = "「認証」の会話「調べて」: ";
   expect(s.shown()).toEqual([
     "「認証」 未着手 → 要確認（MCP） / 理由: 確認 / 自動の報告の上限に達しました",
     `${worker}回答が終わりました（自動の報告の上限に達しました）`,
@@ -1028,15 +1028,15 @@ test("報告する前に済んだ待ちも残し、同じ回答の承認の待�
   await until(() => s.approvals.pendingFor(s.worker).length === 1);
   s.cosEvents.onPendingChange(s.worker);
   expect(s.shown()).toEqual([
-    "「認証」の担当「承認して」: ツール実行の承認を待っています",
+    "「認証」の会話「承認して」: ツール実行の承認を待っています",
   ]);
   s.approvals.denyAll(s.worker);
   await s.idle(s.worker);
   s.cosEvents.poll();
   await s.idle(s.cos);
   expect(s.shown()).toEqual([
-    "「認証」の担当「承認して」: ツール実行の承認を待っています（その後に対応が進みました）",
-    "報告: 「認証」の担当「承認して」: 回答が終わりました",
+    "「認証」の会話「承認して」: ツール実行の承認を待っています（その後に対応が進みました）",
+    "報告: 「認証」の会話「承認して」: 回答が終わりました",
   ]);
 });
 
@@ -1046,7 +1046,7 @@ test("送れなかった報告と途切れた報告でも、出来事を欠か�
   await s.idle(s.worker);
   const [event] = s.state()?.pending ?? [];
   if (!event) throw Error("event");
-  const finished = "「認証」の担当「調べて」: 回答が終わりました";
+  const finished = "「認証」の会話「調べて」: 回答が終わりました";
   // 途切れてやり直した分は、はじめの知らせにだけ出す
   s.claude.hold = true;
   s.cosEvents.poll();

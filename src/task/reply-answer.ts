@@ -34,7 +34,7 @@ export function answerReply(
   input: z.infer<typeof replyInput>,
 ): ReplyAnswerResult {
   const stale =
-    "回答済みか、質問が更新されました。担当の会話を確認してください。";
+    "回答済みか、質問が更新されました。依頼先の会話を確認してください。";
   const seenNumbers = new Set<number>();
   for (const entry of input.items) {
     if (seenNumbers.has(entry.number)) return { error: stale };

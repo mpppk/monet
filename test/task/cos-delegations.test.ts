@@ -638,7 +638,7 @@ test("循環・保留・失敗・未完了の項目を区別し、前提を勝�
     .set({ status: "error" })
     .where(eq(chats.id, target.id))
     .run();
-  expect(reason()).toContain("失敗");
+  expect(reason()).toContain("エラー");
   auto.poll();
   db.update(chats).set({ status: "idle" }).where(eq(chats.id, target.id)).run();
   auto.poll();

@@ -114,7 +114,7 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
     await expect(
       report.getByRole("button", { name: /^サイドチャットで開く/ }),
     ).toBeVisible();
-    await expect(report.getByRole("link", { name: /の担当「/ })).toBeVisible();
+    await expect(report.getByRole("link", { name: /の会話「/ })).toBeVisible();
     await expect(
       main.getByRole("button", { name: "回答をコピー" }),
     ).toHaveCount(2);

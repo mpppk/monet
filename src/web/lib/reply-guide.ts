@@ -25,10 +25,10 @@ export const replyGuide = ({
   const own = targets.some((target) => target.chatId === chatId);
   const [title] = workers.values();
   const to =
-    workers.size === 1 ? `担当「${title}」` : `${workers.size}件の担当`;
+    workers.size === 1 ? `会話「${title}」` : `${workers.size}件の会話`;
   if (own)
-    return `${to}とこの会話へ、回答済みの ${count}件を送り先ごとにまとめて送信します。担当への回答は、担当の会話へ直接届きます。${rest}`;
+    return `${to}とこの会話へ、回答済みの ${count}件を送り先ごとにまとめて送信します。依頼先への回答は、その会話へ直接届きます。${rest}`;
   return workers.size === 1
-    ? `${to}の会話へ、回答済みの ${count}件を直接送信します。${rest}`
-    : `${to}の会話へ、回答済みの ${count}件を担当ごとにまとめて直接送信します。${rest}`;
+    ? `${to}へ、回答済みの ${count}件を直接送信します。${rest}`
+    : `${to}へ、回答済みの ${count}件を会話ごとにまとめて直接送信します。${rest}`;
 };

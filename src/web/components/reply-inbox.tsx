@@ -420,7 +420,7 @@ export function ReplyInbox({
           } catch {
             failures.push(
               chatId !== id
-                ? `${group.title}: 送信結果を確認できません。担当の会話を確認してください。`
+                ? `${group.title}: 送信結果を確認できません。依頼先の会話を確認してください。`
                 : "回答を送れませんでした。もう一度お試しください。",
             );
           }
@@ -488,7 +488,7 @@ export function ReplyInbox({
               </span>
               {current.chatId !== id && (
                 <span className="max-w-full truncate text-muted-foreground text-xs">
-                  担当：{current.title}
+                  会話：{current.title}
                 </span>
               )}
             </div>

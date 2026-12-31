@@ -753,10 +753,10 @@ test("環境の設定で worktree を既定にし、選んだ提案を自動委�
       name: "自動委任の同時実行数",
     });
     const standard = dialog.getByRole("checkbox", {
-      name: "新しい担当は別の Git worktree で実装",
+      name: "新しい会話は別の Git worktree で実装",
     });
     const events = dialog.getByRole("checkbox", {
-      name: "担当の状況が変わったら自動で報告",
+      name: "依頼先の会話の状況が変わったら自動で報告",
     });
     const daily = dialog.getByRole("checkbox", {
       name: "変わったタスクを1日1回まとめて報告",
@@ -1012,7 +1012,7 @@ test("CoSの確認事項から担当の承認カードを開き、却下と後�
 
   await inbox.getByRole("button", { name: "確認事項に回答する" }).click();
   const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
-  await expect(dialog).toContainText("担当：認証調査");
+  await expect(dialog).toContainText("会話：認証調査");
   await expect(dialog.getByText("1 / 2")).toBeVisible();
   await dialog.getByRole("button", { name: "後で" }).click();
   await expect(dialog.getByText("1 / 1")).toBeVisible();
@@ -1073,12 +1073,12 @@ test("CoSの確認事項ダイアログで複数担当にまとめて回答し�
   await inbox.getByRole("button", { name: "確認事項に回答する" }).click();
   const dialog = page.getByRole("dialog", { name: "AIからの確認事項" });
   await expect(dialog.getByText("1 / 2")).toBeVisible();
-  await expect(dialog).toContainText("担当：認証調査");
+  await expect(dialog).toContainText("会話：認証調査");
   await expect(dialog).toContainText("認証の移行方法を決める段階です。");
   await dialog.getByRole("radio", { name: "段階移行" }).check();
   await dialog.getByRole("button", { name: "次の質問" }).click();
   await expect(dialog.getByText("2 / 2")).toBeVisible();
-  await expect(dialog).toContainText("担当：CI調査");
+  await expect(dialog).toContainText("会話：CI調査");
   await expect(dialog).toContainText("依頼：CIの再実行を聞く");
   await expect(dialog).not.toContainText("認証の移行方法を決める段階です。");
   await dialog
@@ -1103,7 +1103,7 @@ test("CoSの確認事項ダイアログで複数担当にまとめて回答し�
 
   // 担当が複数でも、直接送ることが送信前に分かる（#1278）
   await expect(dialog).toContainText(
-    "2件の担当の会話へ、回答済みの 2件を担当ごとにまとめて直接送信します。",
+    "2件の会話へ、回答済みの 2件を会話ごとにまとめて直接送信します。",
   );
   await dialog.getByRole("button", { name: "回答を送信" }).click();
   await expect(dialog.getByRole("alert")).toContainText("CI調査:", {
@@ -1197,7 +1197,7 @@ for (const place of ["メイン", "サイドチャット"] as const)
       if (step === 0) {
         // 担当が 1 件でも、直接送ることが分かる
         await expect(dialog).toContainText(
-          `担当「${first ? "認証調査" : "CI調査"}」の会話へ、回答済みの 1件を直接送信します。未回答の 1件はそのまま残ります。`,
+          `会話「${first ? "認証調査" : "CI調査"}」へ、回答済みの 1件を直接送信します。未回答の 1件はそのまま残ります。`,
         );
         await dialog.getByRole("button", { name: "次の質問" }).click();
       }
@@ -1229,7 +1229,7 @@ for (const place of ["メイン", "サイドチャット"] as const)
     await send(pane, "届いた背景記録を教えて");
     await expect(
       pane.getByText(
-        /利用者が担当へ直接回答（送信済み） \/ タスク「認証調査」 \/ 質問「認証は.*回答「段階移行」 \(task_id: .+, chat_id: .+\)/s,
+        /利用者が依頼先の会話へ直接回答（送信済み） \/ タスク「認証調査」 \/ 質問「認証は.*回答「段階移行」 \(task_id: .+, chat_id: .+\)/s,
       ),
     ).toBeVisible({ timeout: 15000 });
     // 答えた会話にだけ残る
@@ -2088,7 +2088,7 @@ test("開始待ちの理由の前提タスク名から、担当の会話をサ�
   });
   await choose.focus();
   await page.keyboard.press("Enter");
-  const options = auth.getByRole("list", { name: "「設計」の担当の会話" });
+  const options = auth.getByRole("list", { name: "「設計」の会話" });
   await expect(options.getByRole("listitem")).toHaveCount(2);
   await options.getByRole("link", { name: "設計の担当B" }).focus();
   await page.keyboard.press("Enter");

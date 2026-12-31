@@ -49,7 +49,7 @@ export const recordReplyNote = (
     Result.andThen((found) => {
       if (found === undefined) return Result.succeed();
       const { task, title } = found;
-      const name = oneLine(task?.name || title || "担当の会話", 100);
+      const name = oneLine(task?.name || title || "新しいスレッド", 100);
       return Result.pipe(
         appendThreadNote(
           db,
@@ -61,7 +61,7 @@ export const recordReplyNote = (
             entries: items.map(({ number, messageId, question, answer }) => ({
               key: `${chatId}:${messageId}:${number}`,
               text: [
-                "利用者が担当へ直接回答（送信済み）",
+                "利用者が依頼先の会話へ直接回答（送信済み）",
                 `${task ? "タスク" : "会話"}「${name}」`,
                 `質問「${oneLine(question, MAX_QUESTION)}」`,
                 `回答「${oneLine(answer, MAX_ANSWER)}」`,

@@ -68,7 +68,7 @@ export const queueResumeRequest = z.strictObject({
   resume_queues: z
     .array(
       z.strictObject({
-        chat_id: z.string().min(1).describe("担当の chat_id"),
+        chat_id: z.string().min(1).describe("予約を再開する会話の chat_id"),
         revision: z
           .string()
           .min(1)
@@ -110,11 +110,11 @@ const PROBLEMS: Record<
   unconfirmed: {
     result: "failed",
     message:
-      "送信済みか確認できない予約があるため、再開していません。利用者が担当の会話で、送るか取り消す必要があります。",
+      "送信済みか確認できない予約があるため、再開していません。利用者がその会話で、送るか取り消す必要があります。",
   },
   still_paused: {
     result: "failed",
-    message: "予約を送れず、一時停止のままです。担当の会話を確認してください。",
+    message: "予約を送れず、一時停止のままです。その会話を確認してください。",
   },
 };
 
@@ -139,7 +139,7 @@ export const createQueueResumer = (deps: {
       return {
         chat_id,
         result: "failed",
-        message: "担当の会話がこの環境に見つかりません。再開していません。",
+        message: "指定した会話がこの環境に見つかりません。再開していません。",
       };
     const target = {
       chat_id,
@@ -166,7 +166,7 @@ export const createQueueResumer = (deps: {
         ...target,
         result: "failed",
         message:
-          "別の環境の CoS などから届いた予約があるため、再開していません。利用者が担当の会話で内容を確かめて再開する必要があります。",
+          "別の環境の CoS などから届いた予約があるため、再開していません。利用者がその会話で内容を確かめて再開する必要があります。",
       };
     const outcome = resumeCheckedQueue(
       deps,
@@ -206,8 +206,8 @@ export const createQueueResumer = (deps: {
       result: "resumed",
       remaining,
       message: started
-        ? `再開し、予約を順に送り始めました。${remaining > 0 ? `残りの ${remaining} 件は、担当の回答が終わるたびに順に送られます。` : ""}`
-        : "再開しました。担当の今の回答が終わるか、同時に生成できる枠が空くと、順に送られます。",
+        ? `再開し、予約を順に送り始めました。${remaining > 0 ? `残りの ${remaining} 件は、回答が終わるたびに順に送られます。` : ""}`
+        : "再開しました。今の回答が終わるか、同時に生成できる枠が空くと、順に送られます。",
     };
   };
   return (request) =>

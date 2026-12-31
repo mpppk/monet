@@ -92,7 +92,7 @@ export const taskToolLabel = (name: string): string | undefined => {
     case TASK_TOOL_NAMES.sendToThread:
       return "スレッドに質問する";
     case TASK_TOOL_NAMES.resumeQueues:
-      return "担当の予約を再開する";
+      return "会話の予約を再開する";
     case TASK_TOOL_NAMES.listSideChats:
       return "サイドチャットを探す";
     case TASK_TOOL_NAMES.readThread:

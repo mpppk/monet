@@ -266,9 +266,9 @@ for (const place of ["メイン", "サイドチャット"])
 
     await send(pane, "CoSの予約の再開テスト 全部再開して");
     const card = pane.getByRole("region", { name: "ツール実行の承認" });
-    await expect(card).toContainText("担当の予約を再開する");
-    await expect(card).toContainText("タスク「認証」の担当");
-    await expect(card).toContainText("タスク「資料」の担当");
+    await expect(card).toContainText("会話の予約を再開する");
+    await expect(card).toContainText("タスク「認証」の会話");
+    await expect(card).toContainText("タスク「資料」の会話");
     await expect(card).not.toContainText("非公開");
     await page.screenshot({ path: testInfo.outputPath("approval.png") });
     expect(await first.paused()).toBe(true);

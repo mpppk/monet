@@ -368,11 +368,11 @@ test("開始済みの行は状態ごとに印の形が変わり、動きを減�
       (await svg.getAttribute("class"))?.match(/lucide-\S+/)?.[0] ?? "",
     );
     await expect(svg).toHaveCSS("animation-name", "none");
-    await expect(row).toContainText(`担当の状態: ${state}`);
+    await expect(row).toContainText(`会話の状態: ${state}`);
     await expect(row).toContainText("タスクの状態: 進行中");
     await expect(mark.first()).toHaveAttribute(
       "title",
-      `担当の状態: ${state}、タスクの状態: 進行中`,
+      `会話の状態: ${state}、タスクの状態: 進行中`,
     );
   }
   expect(shapes.size).toBe(7);
@@ -393,7 +393,7 @@ test("開始済みの行は状態ごとに印の形が変わり、動きを減�
     timeout: 8000,
   });
   // 開いたままの詳細も更新される
-  await expect(detail).toContainText("担当の状態: 中断・予約あり");
+  await expect(detail).toContainText("会話の状態: 中断・予約あり");
   await page.keyboard.press("Escape");
 
   // 待機中の印も止まる
@@ -450,7 +450,7 @@ const expectTransitions = async (
   const taskId = await taskOf(page, chatId);
   await call(page, "tasks/updateProgress", { id: taskId, status: "done" });
   await expect(mark("タスク完了")).toBeVisible({ timeout: 10_000 });
-  await expect(row).toContainText("担当の状態: 中断");
+  await expect(row).toContainText("会話の状態: 中断");
   await expect(row).toContainText("タスクの状態: 完了");
   await expect(listOf(pane).locator("[data-cos-finished]")).toHaveText(
     "「CI調査」のタスクが完了しました。",
@@ -506,7 +506,7 @@ test("前提待ちの印でもタスクの状態が分かり、待ったまま�
   const label = "前提の完了待ち（完了後に自動で再開）";
   await expect(mark(label)).toHaveAttribute(
     "title",
-    `担当の状態: ${label}、タスクの状態: 進行中`,
+    `会話の状態: ${label}、タスクの状態: 進行中`,
     { timeout: 8000 },
   );
   const href = await started(main).getAttribute("href");
@@ -626,7 +626,7 @@ test("担当の予約を止めると、開始済みの行に「要再開」を�
 const expectHelp = async (view: Page, pane: Locator, path: string) => {
   const list = listOf(pane);
   const text =
-    /選んだ提案のみ自動で開始します。\s*全停止すると、担当の前提待ちも取り消します。実行中の作業は続きます。/;
+    /選んだ提案のみ自動で開始します。\s*全停止すると、開始した会話の前提待ちも取り消します。実行中の作業は続きます。/;
   const help = list.getByRole("button", {
     name: "推奨アクションの説明",
     exact: true,
@@ -701,7 +701,7 @@ const expectOpensWorker = async (view: Page, pane: Locator, path: string) => {
   await expect(row.getByRole("menuitem", { name: "詳細" })).toBeFocused();
   await view.keyboard.press("Enter");
   const detail = row.getByRole("dialog", { name: "「CI調査」の詳細" });
-  await expect(detail).toContainText("担当の状態");
+  await expect(detail).toContainText("会話の状態");
   await view.keyboard.press("Escape");
   await expect(detail).toHaveCount(0);
   /** 開いた会話に送った文が、この行の担当の会話に届くか。 */

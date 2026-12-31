@@ -303,7 +303,7 @@ test("作業場所の重複・同時実行の上限・保留などの理由と�
   ctx.setWorker({ status: "running" });
   await blockedBy("同時実行の上限");
   ctx.setWorker({ status: "error" });
-  await blockedBy("担当が失敗しました");
+  await blockedBy("会話でエラーが発生しました");
   ctx.setWorker({ status: "idle" });
   ctx.setTask({ status: "on_hold" });
   await blockedBy("保留中");

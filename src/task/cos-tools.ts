@@ -123,7 +123,7 @@ const inputSchemas = () => {
     ),
   });
   const sendSchema = z.strictObject({
-    chat_id: z.string().min(1).describe("cos_tasks の担当の chat_id"),
+    chat_id: z.string().min(1).describe("cos_tasks で確かめた会話の chat_id"),
     prompt: z.string().trim().min(1).max(12_000).describe("送る本文"),
   });
   const resumeSchema = z.strictObject({
@@ -146,7 +146,7 @@ const NOT_USER_TURN =
 const NO_TASK =
   "タスクがこの環境に見つかりません。cos_tasks で返る task_id を指定してください。何も変更していません。";
 const NO_CHAT =
-  "担当の会話がこの環境に見つかりません。cos_tasks に task_id を指定して、threads の chat_id を確かめてください。送信していません。";
+  "指定した会話がこの環境に見つかりません。cos_tasks に task_id を指定して、threads の chat_id を確かめてください。送信していません。";
 
 /** この回答でそのツールを使えない理由。使えるなら undefined。 */
 export const cosToolRefusal = (
@@ -228,7 +228,7 @@ const workerLabel = ({
   task,
   chat,
 }: NonNullable<ReturnType<typeof workerOf>>) =>
-  `タスク「${task.name}」の担当「${chat.title || "新しいスレッド"}」`;
+  `タスク「${task.name}」の会話「${chat.title || "新しいスレッド"}」`;
 
 const chatIdsOf = (input: Record<string, unknown>): unknown[] => [
   ...new Set(
@@ -351,7 +351,7 @@ export const createCosTools = (
       : [
           define(
             "send_to_thread",
-            "既存の担当の会話に、返答や短い連絡をそのまま送る。生成中・承認待ちなら予約になる。担当の承認や質問への返答は、尋ねている元の会話に、利用者が答えた内容だけを送る。作業の依頼（続き・修正を含む）は propose_work で提案する。",
+            "既存の会話に、返答や短い連絡をそのまま送る。生成中・承認待ちなら予約になる。承認や質問への返答は、尋ねている元の会話に、利用者が答えた内容だけを送る。作業の依頼（続き・修正を含む）は propose_work で提案する。",
             sendSchema,
             { ...WRITE, openWorldHint: true },
             async ({ chat_id, prompt }) => {
@@ -372,15 +372,15 @@ export const createCosTools = (
               if ("error" in sent.value) return fail(sent.value.error);
               const waiting =
                 chat.status === "awaiting_approval"
-                  ? "担当は利用者の承認か回答を待っています。この送信は、その承認・回答の代わりにはなりません。"
+                  ? "送信先の会話は利用者の承認か回答を待っています。この送信は、その承認・回答の代わりにはなりません。"
                   : chat.queuePaused
-                    ? "担当の予約は一時停止中です。再開するまで送られません。利用者が再開を頼んだら resume_queues を使います。"
+                    ? "送信先の会話の予約は一時停止中です。再開するまで送られません。利用者が再開を頼んだら resume_queues を使います。"
                     : "";
               return toCallToolResult(
                 Result.succeed(
                   JSON.stringify({
                     ...sent.value,
-                    message: `${sent.value.queued ? "予約しました。担当の今の回答が終わると送られます。" : "送信しました。"}${waiting}`,
+                    message: `${sent.value.queued ? "予約しました。送信先の会話の今の回答が終わると送られます。" : "送信しました。"}${waiting}`,
                   }),
                 ),
               );
@@ -392,7 +392,7 @@ export const createCosTools = (
       : [
           define(
             "resume_queues",
-            "一時停止中の、担当の予約を再開する。利用者が再開をはっきり頼んだときだけ使う。chat_id と revision は、直前に cos_tasks で確かめたものを渡し、どの会話か決まらなければ先に利用者へ確かめる。会話ごとの結果が返る。",
+            "依頼先の会話の、一時停止中の予約を再開する。利用者が再開をはっきり頼んだときだけ使う。chat_id と revision は、直前に cos_tasks で確かめたものを渡し、どの会話か決まらなければ先に利用者へ確かめる。会話ごとの結果が返る。",
             resumeSchema,
             { ...WRITE, openWorldHint: true },
             async ({ queues }) => {

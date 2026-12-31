@@ -546,7 +546,7 @@ test("承認のカードに、送信先と対象のタスク名を出す", () =>
       { chat_id: worker.id, prompt: "マージする" },
       id,
     ),
-  ).toBe("送信先: タスク「認証」の担当「新しいスレッド」\n本文: マージする");
+  ).toBe("送信先: タスク「認証」の会話「新しいスレッド」\n本文: マージする");
   expect(
     detailOf(TASK_TOOL_NAMES.deleteTask, { task_id: task.id }, id),
   ).toContain("タスク「認証」");
