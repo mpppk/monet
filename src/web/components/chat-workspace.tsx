@@ -29,7 +29,7 @@ import {
 } from "../../chat/quote-batch.ts";
 import type { GroupForkPoint } from "../../db/chat-repository.ts";
 import type { AgentId } from "../../db/schema.ts";
-import type { ChatDto, TaskDto } from "../../router.ts";
+import type { ChatDto, HistoryPageDto, TaskDto } from "../../router.ts";
 import { AgentsContext } from "../lib/agents.ts";
 import {
   ChatDefaultsContext,
@@ -70,6 +70,8 @@ import {
   useNoteQuestionOrigins,
 } from "../lib/note-question-roots.ts";
 import { requestNotificationPermission } from "../lib/notify.ts";
+import { pathForChat } from "../lib/route.ts";
+import { pendingAnchor } from "../lib/scroll-memory.ts";
 import { useSlashCommands } from "../lib/slash-commands.ts";
 import {
   type BranchRequest,
@@ -137,7 +139,23 @@ import { WikiPane } from "./wiki-pane.tsx";
 
 const SHOW_FORK_POINTS_KEY = "monet.conversationGraph.showForkPoints";
 
-type SideConversation = { chat: ChatDto; messages: ChatUIMessage[] };
+type SideConversation = {
+  chat: ChatDto;
+  messages: ChatUIMessage[];
+  /** 履歴の一部だけを読み込んだとき（CoS のスレッド）の、残りの情報。 */
+  page: HistoryPageDto | undefined;
+};
+/** 引き継いだ範囲を除いた、最初の質問。 */
+const firstQuestionOf = ({
+  chat,
+  messages,
+  page,
+}: SideConversation): ChatUIMessage | undefined =>
+  page === undefined
+    ? messages
+        .slice(chat.inheritedCount)
+        .find((message) => message.role === "user")
+    : (page.firstQuestion as ChatUIMessage | undefined);
 /** 分岐した会話、または Wiki ページにひも付く会話をサイドで開く。 */
 export const SideChat = ({
   request,
@@ -368,9 +386,7 @@ export const SideChat = ({
   const [branchRevision, setBranchRevision] = useState(0);
   const [groupBranches, setGroupBranches] = useState<ChatDto[]>([]);
   const receiptParentId =
-    conversation?.messages
-      .slice(conversation.chat.inheritedCount)
-      .find((message) => message.role === "user")?.metadata
+    (conversation == null ? undefined : firstQuestionOf(conversation))?.metadata
       ?.sideDeliveryParentId ??
     (conversation == null ? wiki?.originChatId : undefined);
   const sideActivity = () => {
@@ -385,10 +401,15 @@ export const SideChat = ({
     if (chatId === undefined) return;
     setError(undefined);
     try {
-      const result = await api.chats.get({ id: chatId });
+      const through = pendingAnchor(`side:${pathForChat(chatId)}`);
+      const result = await api.chats.get({
+        id: chatId,
+        page: through === undefined ? {} : { through },
+      });
       setConversation({
         chat: result.chat,
         messages: result.messages as ChatUIMessage[],
+        page: result.page,
       });
       if (submittedId !== undefined) {
         onActivityRef.current?.();
@@ -442,11 +463,9 @@ export const SideChat = ({
         ];
   // 引用や参照資料のパートは含めず、入力された質問だけを経路の名前にする。
   const question =
-    wiki === undefined
+    wiki === undefined || conversation == null
       ? undefined
-      : conversation?.messages
-          .slice(conversation.chat.inheritedCount)
-          .find((message) => message.role === "user")
+      : firstQuestionOf(conversation)
           ?.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))
           .join(" ")
           .trim();
@@ -618,6 +637,7 @@ export const SideChat = ({
           }}
           onBranchCreated={onBranchCreated}
           initialMessages={conversation.messages}
+          initialPage={conversation.page}
           models={models}
           environmentWiki={wiki?.environmentWiki}
           taskWikiId={taskWikiId}

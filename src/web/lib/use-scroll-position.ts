@@ -17,12 +17,26 @@ const TOLERANCE_PX = 2;
 
 const messagesIn = (view: HTMLElement) =>
   view.querySelectorAll<HTMLElement>("[data-message-id]");
-const topIn = (view: HTMLElement, element: HTMLElement) =>
+/** スクロール領域の上端から見た、要素の上端の位置。 */
+export const topIn = (view: HTMLElement, element: HTMLElement) =>
   element.getBoundingClientRect().top - view.getBoundingClientRect().top;
 
-const capture = (view: HTMLElement): ScrollPosition => {
+/** 表示されている発言。 */
+export const messageElement = (
+  view: HTMLElement,
+  messageId: string,
+): HTMLElement | undefined =>
+  [...messagesIn(view)].find(
+    (element) =>
+      element.dataset.messageId === messageId &&
+      element.getClientRects().length > 0,
+  );
+
+export const capture = (view: HTMLElement): ScrollPosition => {
   const { top } = view.getBoundingClientRect();
   for (const message of messagesIn(view)) {
+    // 上端に固定された質問（#853）は、スクロールしても動かないので基準にできない
+    if (message.dataset.stickyQuestion === "true") continue;
     if (message.getBoundingClientRect().bottom <= top) continue;
     if (message.getClientRects().length === 0) continue;
     const messageId = message.dataset.messageId ?? "";
@@ -41,13 +55,7 @@ const place = (view: HTMLElement, position: ScrollPosition | undefined) => {
   }
   const { anchor } = position;
   const message =
-    anchor === undefined
-      ? undefined
-      : [...messagesIn(view)].find(
-          (element) =>
-            element.dataset.messageId === anchor.messageId &&
-            element.getClientRects().length > 0,
-        );
+    anchor === undefined ? undefined : messageElement(view, anchor.messageId);
   if (anchor === undefined || message === undefined)
     view.scrollTop = position.top;
   else view.scrollTop += topIn(view, message) - anchor.offset;
@@ -77,6 +85,7 @@ export const useScrollPosition = <Details = undefined>({
   revision = "",
   details,
   onRestore,
+  held,
 }: {
   /** 位置を覚えるキー。画面の主な領域なら、その画面のパス。undefined の間は覚えない。 */
   memoryKey: string | undefined;
@@ -97,9 +106,12 @@ export const useScrollPosition = <Details = undefined>({
   /** 位置と一緒に覚える表示の状態。 */
   details?: () => Details;
   /** 位置を戻す前に、一緒に覚えた表示の状態を戻す。 */
-  onRestore?: (details: Details) => void;
+  onRestore?: (details: Details, position: ScrollPosition) => void;
+  /** 位置を保っている間だけ true にする。ほかに位置を動かす処理が、譲るために見る。 */
+  held?: RefObject<boolean>;
 }): (() => void) => {
-  const active = useRef(openAtBottom);
+  const ownHeld = useRef(openAtBottom);
+  const active = held ?? ownHeld;
   /** 戻している位置。undefined なら一番下を保つ。 */
   const target = useRef<{ key: string; position: ScrollPosition }>(undefined);
   /** 初めて描画された時刻。 */
@@ -114,7 +126,7 @@ export const useScrollPosition = <Details = undefined>({
     if (target.current === undefined) return;
     finishRestore(target.current.key, target.current.position);
     target.current = undefined;
-  }, []);
+  }, [active]);
 
   useLayoutEffect(() => {
     if (skip) stop();
@@ -215,7 +227,7 @@ export const useScrollPosition = <Details = undefined>({
       listeners.abort();
       release.current = undefined;
     };
-  }, [root, viewport, content, owner, stop, isSeen]);
+  }, [root, viewport, content, owner, stop, isSeen, active]);
 
   useLayoutEffect(() => {
     hold();
@@ -247,11 +259,11 @@ export const useScrollPosition = <Details = undefined>({
         active.current = true;
         shownAt.current = undefined;
         if (position.details !== undefined)
-          latest.current.onRestore?.(position.details as Details);
+          latest.current.onRestore?.(position.details as Details, position);
         hold();
       },
     });
-  }, [memoryKey, viewport, hold, stop]);
+  }, [memoryKey, viewport, hold, stop, active]);
 
   return stop;
 };

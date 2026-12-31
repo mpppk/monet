@@ -93,7 +93,12 @@ import { startsWithUrl } from "../../chat/title.ts";
 import { visualizationOf } from "../../chat/visualization.ts";
 import type { AgentId, RecommendedAction } from "../../db/schema.ts";
 import { parseGitHubItemUrl } from "../../links/github.ts";
-import type { ChatDto, EnvironmentDto, TaskDto } from "../../router.ts";
+import type {
+  ChatDto,
+  EnvironmentDto,
+  HistoryPageDto,
+  TaskDto,
+} from "../../router.ts";
 import { linkTaskMentions } from "../../task/task-links.ts";
 import { TASK_TOOL_NAMES } from "../../task/tool-names.ts";
 import type { NoteTarget } from "../../wiki/page-generation.ts";
@@ -173,7 +178,13 @@ import { measureStickyLastQuestion } from "../lib/sticky-question.ts";
 import { TaskLinksContext } from "../lib/task-links.ts";
 import { collectEditedRelationGraphLinks } from "../lib/tool-display.ts";
 import { useUnreadAnswers } from "../lib/unread-answers.ts";
-import { formatUsage, totalUsage, usageOf } from "../lib/usage.ts";
+import {
+  formatUsage,
+  totalUsage,
+  type UsageSummary,
+  usageOf,
+} from "../lib/usage.ts";
+import { useOlderMessages } from "../lib/use-older-messages.ts";
 import { useScrollPosition } from "../lib/use-scroll-position.ts";
 import { useSessionSync } from "../lib/use-session-sync.ts";
 import { cn } from "../lib/utils.ts";
@@ -1272,8 +1283,28 @@ const folderName = (cwd: string): string =>
     .filter((part) => part !== "")
     .at(-1) ?? cwd;
 
-const UsageTotal = ({ messages }: { messages: ChatUIMessage[] }) => {
-  const total = totalUsage(messages);
+/** 終わった、タスクや Wiki を変更するツールの呼び出し。 */
+const changingToolCalls = (messages: readonly ChatUIMessage[]): string[] =>
+  messages.flatMap((message) =>
+    message.parts.flatMap((part) =>
+      part.type === "dynamic-tool" &&
+      part.state === "output-available" &&
+      (TASK_CHANGING_TOOLS.has(part.toolName) ||
+        WIKI_CHANGING_TOOLS.has(part.toolName))
+        ? [part.toolCallId]
+        : [],
+    ),
+  );
+
+const UsageTotal = ({
+  messages,
+  older,
+}: {
+  messages: ChatUIMessage[];
+  /** 読み込んでいない前の履歴の合計。 */
+  older: UsageSummary | undefined;
+}) => {
+  const total = totalUsage(messages, older);
   if ((total.costUsd ?? 0) === 0 && total.durationMs === 0) {
     return null;
   }
@@ -1703,6 +1734,8 @@ export type ChatViewProps = {
   /** 開いているサイドチャットの、紫の破線の起点とその色（#267）。破線をカラムと同じ色で強調する。 */
   sideQuoteOrigins?: readonly { chatId: string; color: number }[] | undefined;
   initialMessages: ChatUIMessage[];
+  /** initialMessages が履歴の一部のとき（CoS のスレッド）の、残りの情報。 */
+  initialPage?: HistoryPageDto | undefined;
   /** 選べるモデル（system.status から）。 */
   models: ModelInfo[];
   /** 送信・完了など、一覧の表示（タイトル・状態）が変わりうるときに呼ぶ。 */
@@ -1811,6 +1844,7 @@ export const ChatView = ({
   api,
   chat,
   initialMessages,
+  initialPage,
   models,
   onActivity,
   onOpenWikiPage,
@@ -1861,6 +1895,7 @@ export const ChatView = ({
    */
   const fresh =
     initialMessages.every((m) => geminiQuestionOf(m)) &&
+    (initialPage?.older.count ?? 0) === 0 &&
     chat.parentId === null &&
     !chat.hasSession;
   /**
@@ -1995,7 +2030,7 @@ export const ChatView = ({
   );
   /** 上の読み直しの残り回数。生成中のまま残った会話（サーバの再起動など）で読み直し続けないよう限る。 */
   const missedStreamResyncs = useRef(MISSED_STREAM_RESYNC_LIMIT);
-  const syncFromServerRef = useRef<() => Promise<void>>(async () => {});
+  const syncFromServerRef = useRef<() => Promise<boolean>>(async () => false);
   const batchAcceptance = useRef<
     { id: string; accept: () => void } | undefined
   >(undefined);
@@ -2060,20 +2095,52 @@ export const ChatView = ({
     },
   });
   // タスクや Wiki を変更するツールが成功したら、回答の完了を待たずに画面へ反映する（#415・#436・#646）
-  const handledTools = useRef(
-    new Set(
-      initialMessages.flatMap((message) =>
-        message.parts.flatMap((part) =>
-          part.type === "dynamic-tool" &&
-          part.state === "output-available" &&
-          (TASK_CHANGING_TOOLS.has(part.toolName) ||
-            WIKI_CHANGING_TOOLS.has(part.toolName))
-            ? [part.toolCallId]
-            : [],
-        ),
-      ),
-    ),
+  const handledTools = useRef(new Set(changingToolCalls(initialMessages)));
+  const root = useRef<HTMLDivElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
+  const transcriptContent = useRef<HTMLDivElement>(null);
+  const popupDocument = useColumnDocument();
+  /** 開いた直後の位置（一番下か、戻した位置）を保っているか。 */
+  const positionHeld = useRef(true);
+  const onPrependRef = useRef<(added: readonly ChatUIMessage[]) => void>(
+    () => {},
   );
+  const liveChat = branches.find((branch) => branch.id === chat.id) ?? chat;
+  const [totalInherited, setTotalInherited] = useState(liveChat.inheritedCount);
+  useEffect(() => {
+    setTotalInherited(liveChat.inheritedCount);
+  }, [liveChat.inheritedCount]);
+  // 長い CoS のスレッドは最新の一部だけを読み込み、上へスクロールしたら前の履歴を足す
+  const {
+    omitted,
+    olderUsage,
+    hasOlder,
+    status: olderStatus,
+    loadThrough,
+    retry: retryOlder,
+    refetch: refetchMessages,
+    remove: removeMessage,
+  } = useOlderMessages({
+    api,
+    chatId: chat.id,
+    initialPage,
+    messages,
+    setMessages,
+    hiddenCount: side ? totalInherited : 0,
+    viewport: transcript,
+    content: transcriptContent,
+    owner: popupDocument ?? document,
+    held: positionHeld,
+    onStale: useCallback(() => void syncFromServerRef.current(), []),
+    onPrepend: useCallback(
+      (added: readonly ChatUIMessage[]) => onPrependRef.current(added),
+      [],
+    ),
+  });
+  /** 読み込んだ範囲の中の、引き継いだ件数。 */
+  const inheritedCount = Math.max(0, totalInherited - omitted);
+  /** 会話全体の件数。前の履歴を足しても変わらない。 */
+  const messageCount = omitted + messages.length;
   const onActivityRef = useRef(onActivity);
   onActivityRef.current = onActivity;
   const refreshTermsRef = useRef(refreshTerms);
@@ -2102,7 +2169,7 @@ export const ChatView = ({
     if (wikiChanged) void refreshTermsRef.current();
   }, [messages]);
   // 初期値や選べるモデルを読み込み終えたら、送る前の新規スレッドに反映する
-  const unsent = messages.every((m) => geminiQuestionOf(m));
+  const unsent = omitted === 0 && messages.every((m) => geminiQuestionOf(m));
   useEffect(() => {
     if (!fresh || !unsent || pickedSettings.current) return;
     if (
@@ -2203,8 +2270,7 @@ export const ChatView = ({
       setAgent(saved.agent);
       setSettings(nextSettings);
       onChatChange?.(saved);
-      const latest = await api.chats.get({ id: chat.id });
-      setMessages(latest.messages as ChatUIMessage[]);
+      (await refetchMessages()).apply();
       notifyChatUpdated(chat.id);
       onActivity?.();
     } catch (failure) {
@@ -2267,13 +2333,16 @@ export const ChatView = ({
   const syncing = useRef(false);
   const busyRef = useRef(busy);
   busyRef.current = busy;
-  const syncFromServer = async () => {
-    if (syncing.current) return;
+  /** 返り値は、読み直した内容を画面に反映したか。 */
+  const syncFromServer = async (): Promise<boolean> => {
+    if (syncing.current) return false;
     syncing.current = true;
+    let applied = false;
     try {
-      const latest = await api.chats.get({ id: chat.id });
-      if (busyRef.current) return;
-      setMessages(latest.messages as ChatUIMessage[]);
+      const latest = await refetchMessages();
+      if (busyRef.current) return false;
+      latest.apply();
+      applied = true;
       onActivity?.();
       if (
         latest.chat.status === "running" ||
@@ -2288,6 +2357,7 @@ export const ChatView = ({
     } finally {
       syncing.current = false;
     }
+    return applied;
   };
   syncFromServerRef.current = syncFromServer;
   const queue = useQueue(api, chat.id, busy, () => void syncFromServer());
@@ -2298,11 +2368,11 @@ export const ChatView = ({
   );
   const hasSideReceipts = messages.some(
     (message, index) =>
-      index >= chat.inheritedCount &&
+      index >= inheritedCount &&
       branchSummaryOf(message.parts)?.sideChat !== undefined,
   );
   const summarizing = messages.some((message, index) => {
-    if (index < chat.inheritedCount) return false;
+    if (index < inheritedCount) return false;
     const data = branchSummaryOf(message.parts);
     return (
       data?.summaryState === "pending" || data?.preview?.state === "pending"
@@ -2311,6 +2381,8 @@ export const ChatView = ({
   const latestSideReceipt = messages.findLast(
     (message) => branchSummaryOf(message.parts)?.sideChat !== undefined,
   )?.id;
+  /** 読み直しても範囲に無かった（前の履歴にある）記録。同じ記録で読み直し続けない。 */
+  const syncedReceipt = useRef<string>(undefined);
   useEffect(() => {
     if (busy || (!hasSideBranches && !hasSideReceipts && !summarizing)) return;
     let active = true;
@@ -2320,9 +2392,14 @@ export const ChatView = ({
         const latest = await api.chats.latestSideChatReceipt({ id: chat.id });
         if (
           active &&
-          (summarizing || (latest !== null && latest !== latestSideReceipt))
+          (summarizing ||
+            (latest !== null &&
+              latest !== latestSideReceipt &&
+              latest !== syncedReceipt.current))
         ) {
-          await syncFromServerRef.current?.();
+          // 反映できなかったら、次の確認でもう一度読み直す
+          if (await syncFromServerRef.current())
+            syncedReceipt.current = latest ?? undefined;
         }
       } catch {
         // 次の確認で追いつく。
@@ -2358,7 +2435,7 @@ export const ChatView = ({
       (message) =>
         message.id === restoredNoteRef?.branchFrom &&
         message.role === "assistant",
-    )
+    ) || omitted > 0
       ? restoredNoteRef?.branchFrom
       : undefined,
   );
@@ -2367,6 +2444,20 @@ export const ChatView = ({
    * 送ると選んだ回答から分岐した会話をサイドチャットで生成する。入力中に生成が終わっても変えない。
    */
   const [branchToSide, setBranchToSide] = useState(false);
+  // 起点の回答が、まだ読み込んでいない前の履歴にあれば読み込む
+  const branchFromLoaded =
+    branchFrom === undefined || messages.some(({ id }) => id === branchFrom);
+  useEffect(() => {
+    if (branchFrom === undefined || branchFromLoaded) return;
+    let cancelled = false;
+    void loadThrough(branchFrom).then((found) => {
+      // 通信に失敗しただけなら、起点を残す（送信は起点から分岐する）
+      if (!cancelled && found === null) setBranchFrom(undefined);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [branchFrom, branchFromLoaded, loadThrough]);
   const [creatingBranch, setCreatingBranch] = useState(false);
   const [branchError, setBranchError] = useState<string>();
   /**
@@ -2449,10 +2540,6 @@ export const ChatView = ({
         : { note: pendingNoteRef, branchFrom },
     );
   }, [chat.id, pendingNoteRef, branchFrom]);
-  const root = useRef<HTMLDivElement>(null);
-  const transcript = useRef<HTMLDivElement>(null);
-  const transcriptContent = useRef<HTMLDivElement>(null);
-  const popupDocument = useColumnDocument();
   const cancelPositionRestore = useCancelPositionRestore();
   // 回答の選択範囲は、どの会話でも引用して質問できる（#222）
   const selection = useTextSelection(
@@ -2735,7 +2822,6 @@ export const ChatView = ({
   const visibleCount =
     branchIndex < 0 || branchToSide ? messages.length : branchIndex + 1;
   const branchOrigin = branchIndex < 0 ? undefined : messages[branchIndex];
-  const liveChat = branches.find((branch) => branch.id === chat.id) ?? chat;
   // 別スレッドからの記録追記などでサーバ側の更新日時が進んだら、待機中の会話を読み直す（#851）
   const liveUpdatedAtMs = new Date(liveChat.updatedAt).getTime();
   const syncedUpdatedAtRef = useRef(liveUpdatedAtMs);
@@ -2752,10 +2838,6 @@ export const ChatView = ({
       void syncFromServerRef.current();
     }
   }, [busy, liveUpdatedAtMs]);
-  const [inheritedCount, setInheritedCount] = useState(liveChat.inheritedCount);
-  useEffect(() => {
-    setInheritedCount(liveChat.inheritedCount);
-  }, [liveChat.inheritedCount]);
   const firstVisible = side ? inheritedCount : 0;
   /** 表示しているターンのうち、回答を開閉できるもの（質問の ID）。 */
   const toggleableIds = turns
@@ -2777,6 +2859,12 @@ export const ChatView = ({
   const focusMessageId = focusMessage?.messageId;
   const focusIndex = messages.findIndex((m) => m.id === focusMessageId);
   const focusVisible = focusIndex >= 0 && focusIndex < visibleCount;
+  // 開く発言が、まだ読み込んでいない前の履歴にあれば読み込む
+  const focusOmitted = focusIndex < 0 && omitted > 0;
+  useEffect(() => {
+    if (focusMessage !== undefined && focusOmitted)
+      void loadThrough(focusMessage.messageId);
+  }, [focusMessage, focusOmitted, loadThrough]);
   // 会話を開いたら一番下を表示する。検索結果などから発言を開いたときは、その発言を優先する（#1259）
   const lastMessage = messages.at(-1);
   // 戻る・進むで開いたときは、離れたときの位置と、開いていた回答を戻す
@@ -2789,18 +2877,20 @@ export const ChatView = ({
       closed: toggleableIds.filter((id) => !isOpen(id)).slice(-1),
       notices: [...openNotices],
     }),
-    onRestore: ({ open, closed, notices }) => {
+    onRestore: ({ open, closed, notices }, { anchor }) => {
       setMany(open, true);
       setMany(closed, false);
       setOpenNotices(new Set(notices));
+      if (anchor !== undefined) void loadThrough(anchor.messageId);
     },
+    held: positionHeld,
     root,
     viewport: transcript,
     content: transcriptContent,
     owner: popupDocument ?? document,
     skip: focusVisible,
     revision: [
-      messages.length,
+      messageCount,
       lastMessage?.id,
       // ツールの進行など、本文が伸びない変化も含める
       lastMessage?.parts.map((part) => ("state" in part ? part.state : "")),
@@ -2819,11 +2909,21 @@ export const ChatView = ({
     openCount: 0,
     setAll: () => {},
   });
+  /** 「すべての回答を展開」のあとか。あとから足した前の履歴の回答も開く。 */
+  const allOpened = useRef(false);
+  onPrependRef.current = (added) => {
+    for (const id of changingToolCalls(added)) handledTools.current.add(id);
+    if (!allOpened.current) return;
+    const ids = added.flatMap(({ id, role }) => (role === "user" ? [id] : []));
+    for (const id of ids) markAnswerRead(id);
+    setMany(ids, true);
+  };
   answerToggle.current = {
     chatId: liveChat.id,
     total: toggleableIds.length,
     openCount: toggleableIds.filter(isOpen).length,
     setAll: (open) => {
+      allOpened.current = open;
       keepPosition();
       for (const id of toggleableIds) {
         if (isOpen(id) !== open) markAnswerRead(id);
@@ -2841,10 +2941,12 @@ export const ChatView = ({
   const noticeFoldsRef = useRef<ReadonlyMap<string, NoticeFold>>(new Map());
   const setNoticesOpen = useCallback((key: string, open: boolean) => {
     setOpenNotices((current) => {
-      const next = new Set(current);
-      if (open) next.add(key);
-      else next.delete(key);
-      return next;
+      if (open) return new Set(current).add(key);
+      // 前の履歴を足すと、まとまりの key（最初の通知）が変わる。以前の key も外す
+      const folds = noticeFoldsRef.current;
+      return new Set(
+        [...current].filter((id) => (folds.get(id)?.key ?? id) !== key),
+      );
     });
   }, []);
 
@@ -2922,6 +3024,42 @@ export const ChatView = ({
     }
     await queue.refresh();
   };
+
+  /** Gemini に渡す、画面に読み込んでいない前の履歴。firstId は、画面の最初の発言。 */
+  const [geminiOlder, setGeminiOlder] = useState<{
+    firstId: string;
+    messages: ChatUIMessage[];
+  }>();
+  const firstMessageId = messages[0]?.id;
+  const needsGeminiOlder =
+    geminiPicked &&
+    omitted > 0 &&
+    firstMessageId !== undefined &&
+    geminiOlder?.firstId !== firstMessageId;
+  useEffect(() => {
+    if (!needsGeminiOlder || firstMessageId === undefined) return;
+    let cancelled = false;
+    api.chats.get({ id: chat.id }).then(
+      (saved) => {
+        if (cancelled) return;
+        const all = saved.messages as ChatUIMessage[];
+        const end = all.findIndex(({ id }) => id === firstMessageId);
+        setGeminiOlder({
+          firstId: firstMessageId,
+          messages: all.slice(0, Math.max(0, end)),
+        });
+      },
+      () => {
+        if (cancelled) return;
+        // 履歴が欠けたまま渡さない
+        setGemini(false);
+        setAgentError("Gemini に渡す履歴を読み込めませんでした。");
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, chat.id, needsGeminiOlder, firstMessageId]);
 
   /** 次に送るメッセージに添える引用。 */
   const quote: QuoteData | undefined = branchBatchActive
@@ -3099,9 +3237,9 @@ export const ChatView = ({
     });
     if (accepted) return true;
     // 受理前に通信が途切れた場合も、既に保存された発話なら重複送信しない。
-    const latest = await api.chats.get({ id: chat.id }).catch(() => undefined);
+    const latest = await refetchMessages().catch(() => undefined);
     if (latest?.messages.some((message) => message.id === id)) return true;
-    if (latest !== undefined) setMessages(latest.messages as ChatUIMessage[]);
+    latest?.apply();
     return false;
   };
 
@@ -3680,10 +3818,8 @@ export const ChatView = ({
           messageId={message.id}
           data={question}
           onDeleted={(nextInheritedCount) => {
-            setMessages((current) =>
-              current.filter((item) => item.id !== message.id),
-            );
-            setInheritedCount(nextInheritedCount);
+            removeMessage(message.id);
+            setTotalInherited(nextInheritedCount);
             onActivity?.();
           }}
         />
@@ -3986,15 +4122,19 @@ export const ChatView = ({
     }),
   );
   noticeFoldsRef.current = noticeFolds;
+  // 開いたあとに前の履歴を足して key が変わっても、開いたままにする
+  const openFolds = new Set(
+    [...openNotices].map((id) => noticeFolds.get(id)?.key ?? id),
+  );
   /** 折りたたまれている通知か。 */
   const isFolded = (id: string) => {
     const fold = noticeFolds.get(id);
-    return fold !== undefined && !openNotices.has(fold.key);
+    return fold !== undefined && !openFolds.has(fold.key);
   };
   const renderNoticeFold = (id: string) => {
     const fold = noticeFolds.get(id);
     if (fold?.key !== id) return undefined;
-    const open = openNotices.has(id);
+    const open = openFolds.has(id);
     return (
       <NoticeFoldButton
         count={fold.count}
@@ -4155,7 +4295,7 @@ export const ChatView = ({
     branches.length < 2
       ? ""
       : branches.map((branch) => `${branch.id}:${branch.status}`).join(",");
-  const historyKey = `${messages.length}:${busy}`;
+  const historyKey = `${messageCount}:${busy}`;
   useEffect(() => {
     if (historyKey === "") return;
     if (branchKey === "") {
@@ -4206,14 +4346,21 @@ export const ChatView = ({
   const [quoteFlash, setQuoteFlash] = useState<{
     messageId: string;
     quote: AnswerQuote;
+    behavior: ScrollBehavior;
     nonce: number;
   }>();
-  const flashQuote = (messageId: string, quote: AnswerQuote) => {
+  const flashQuote = (
+    messageId: string,
+    quote: AnswerQuote,
+    loaded = false,
+  ) => {
     keepPosition();
     cancelPositionRestore();
     const turn = turns.find((t) => t.answers.some((m) => m.id === messageId));
     if (turn?.question !== undefined) setOpen(turn.question.id, true);
-    setQuoteFlash({ messageId, quote, nonce: Math.random() });
+    // 前の履歴を足すと位置を合わせ直し、スムーズな移動は途中で止まる。足しうるあいだは、すぐに移る
+    const behavior = loaded || hasOlder ? "auto" : "smooth";
+    setQuoteFlash({ messageId, quote, behavior, nonce: Math.random() });
   };
   useEffect(() => {
     if (quoteFlash === undefined) return;
@@ -4225,12 +4372,16 @@ export const ChatView = ({
       );
       if (element == null) return;
       if (quoteFlash.quote.diagram)
-        return flashDiagram(element, quoteFlash.quote.diagram);
+        return flashDiagram(
+          element,
+          quoteFlash.quote.diagram,
+          quoteFlash.behavior,
+        );
       const range =
         findQuoteRange(element, quoteFlash.quote) ?? wholeAnswerRange(element);
       (range?.startContainer.parentElement ?? element).scrollIntoView({
         block: "center",
-        behavior: "smooth",
+        behavior: quoteFlash.behavior,
       });
       if (range !== undefined && "highlights" in view.CSS) {
         view.CSS.highlights.set(
@@ -4248,6 +4399,26 @@ export const ChatView = ({
     };
   }, [quoteFlash]);
 
+  /** quoteSourceIn と同じ。引用元が、まだ読み込んでいない前の履歴にあれば読み込む。 */
+  const loadQuoteSource = async (
+    quote: AnswerQuote,
+    fromChatId?: string,
+  ): Promise<string | undefined> => {
+    const forked =
+      fromChatId === undefined
+        ? undefined
+        : forkPointList.find((point) => point.chatIds.includes(fromChatId))
+            ?.messageId;
+    if (
+      typeof (await loadThrough(quote.sourceMessageId)) !== "string" &&
+      forked !== undefined
+    )
+      await loadThrough(forked);
+    // 足した履歴が描画されるのを待つ
+    await new Promise((resolve) => setTimeout(resolve));
+    return latest.current.quoteSourceIn(quote, fromChatId);
+  };
+
   /** 発話の引用を押したときの動き。示せなければ undefined（ボタンを出さない）。 */
   const quoteLocator = (quote: AnswerQuote): (() => void) | undefined => {
     if (quoteSourceIn(quote) !== undefined) {
@@ -4256,14 +4427,36 @@ export const ChatView = ({
         if (messageId !== undefined) flashQuote(messageId, quote);
       };
     }
-    return onLocateQuoteElsewhere === undefined
-      ? undefined
-      : () => onLocateQuoteElsewhere(quote, chat);
+    const elsewhere =
+      onLocateQuoteElsewhere === undefined
+        ? undefined
+        : () => onLocateQuoteElsewhere(quote, chat);
+    if (!hasOlder) return elsewhere;
+    return () =>
+      void loadQuoteSource(quote).then((messageId) => {
+        if (messageId === undefined) elsewhere?.();
+        else latest.current.flashQuote(messageId, quote, true);
+      });
   };
 
   // サイドチャットで引用元を示すよう頼まれたら、この会話の中で探す（#239）
-  const latest = useRef({ quoteSourceIn, flashQuote, onQuoteFocusResult });
-  latest.current = { quoteSourceIn, flashQuote, onQuoteFocusResult };
+  /** 引用元が、まだ読み込んでいない前の履歴にあるかもしれないか。 */
+  const maybeOlder = (quote: AnswerQuote) =>
+    hasOlder && !messages.some(({ id }) => id === quote.sourceMessageId);
+  const latest = useRef({
+    maybeOlder,
+    quoteSourceIn,
+    loadQuoteSource,
+    flashQuote,
+    onQuoteFocusResult,
+  });
+  latest.current = {
+    maybeOlder,
+    quoteSourceIn,
+    loadQuoteSource,
+    flashQuote,
+    onQuoteFocusResult,
+  };
   const handledFocus = useRef<number>(undefined);
   useEffect(() => {
     if (
@@ -4274,17 +4467,19 @@ export const ChatView = ({
       return;
     }
     handledFocus.current = quoteFocus.nonce;
-    const messageId = latest.current.quoteSourceIn(
-      quoteFocus.quote,
-      quoteFocus.chatId,
-    );
-    if (messageId !== undefined) {
-      latest.current.flashQuote(messageId, quoteFocus.quote);
-    }
-    latest.current.onQuoteFocusResult?.(
-      quoteFocus.nonce,
-      messageId !== undefined,
-    );
+    const { quote, chatId, nonce } = quoteFocus;
+    const show = (messageId: string | undefined, loaded = false) => {
+      if (messageId !== undefined)
+        latest.current.flashQuote(messageId, quote, loaded);
+      latest.current.onQuoteFocusResult?.(nonce, messageId !== undefined);
+    };
+    // 読み込んでいない引用元の代わりに、分岐点の回答を示さない
+    if (!latest.current.maybeOlder(quote))
+      show(latest.current.quoteSourceIn(quote, chatId));
+    else
+      void latest.current
+        .loadQuoteSource(quote, chatId)
+        .then((messageId) => show(messageId, true));
   }, [quoteFocus, forkPointsReady]);
 
   // サイドチャットで質問した箇所に、紫の破線の下線を引く（メインのチャットだけ。#239）
@@ -4385,12 +4580,11 @@ export const ChatView = ({
     )
       return;
     let cancelled = false;
-    void api.chats
-      .get({ id: chat.id })
+    void refetchMessages()
       .then((result) => {
         if (cancelled) return;
         const saved = new Map(
-          (result.messages as ChatUIMessage[]).map((message) => [
+          result.messages.map((message) => [
             message.id,
             message.metadata?.automaticCompaction,
           ]),
@@ -4412,7 +4606,7 @@ export const ChatView = ({
     return () => {
       cancelled = true;
     };
-  }, [api, chat.id, latestCompaction, setMessages]);
+  }, [refetchMessages, latestCompaction, setMessages]);
   const chatBusy =
     busy ||
     liveChat.status === "running" ||
@@ -4763,6 +4957,28 @@ export const ChatView = ({
             ref={transcriptContent}
             className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6"
           >
+            {hasOlder && (
+              <div className="flex h-7 items-center justify-center gap-2 text-muted-foreground text-xs">
+                {olderStatus === "failed" ? (
+                  <>
+                    <span role="alert" className="text-destructive">
+                      前のメッセージを読み込めませんでした。
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      onClick={retryOlder}
+                    >
+                      再試行
+                    </Button>
+                  </>
+                ) : (
+                  <span role="status">前のメッセージを読み込み中…</span>
+                )}
+              </div>
+            )}
             {!side && chat.wikiPageId !== null && (
               <WikiSourceNote
                 api={api}
@@ -5011,7 +5227,7 @@ export const ChatView = ({
                 basis={JSON.stringify([
                   chat.id,
                   messages.at(-1)?.id ?? null,
-                  messages.length,
+                  messageCount,
                   liveChat.status,
                   liveChat.updatedAt,
                   liveChat.taskId,
@@ -5310,7 +5526,12 @@ export const ChatView = ({
             }}
             busy={busy}
             sendWhileBusy={branchFrom !== undefined && branchToSide}
-            pending={creatingBranch || switchingAgent || batchSending}
+            pending={
+              creatingBranch ||
+              switchingAgent ||
+              batchSending ||
+              needsGeminiOlder
+            }
             quoteBatch={
               batchActive
                 ? {
@@ -5357,7 +5578,10 @@ export const ChatView = ({
             geminiContext={
               gemini && !unsent
                 ? {
-                    history: geminiHistory(messages.slice(0, visibleCount)),
+                    history: geminiHistory([
+                      ...(omitted > 0 ? (geminiOlder?.messages ?? []) : []),
+                      ...messages.slice(0, visibleCount),
+                    ]),
                     summarize: () =>
                       api.chat.summarizeForGemini({
                         chatId: chat.id,
@@ -5517,13 +5741,13 @@ export const ChatView = ({
                 key={`computer-use-${chat.id}`}
                 api={api}
                 chatId={chat.id}
-                activity={`${messages.length}:${status}`}
+                activity={`${messageCount}:${status}`}
               />
               {showRateLimit && !gemini && (
                 <RateLimitBadge
                   api={api}
                   agent={agent}
-                  activity={`${messages.length}:${status}`}
+                  activity={`${messageCount}:${status}`}
                 />
               )}
               <PromptCacheTimer
@@ -5536,7 +5760,7 @@ export const ChatView = ({
                   autoCompact ? liveChat.autoCompactionStartsAt : undefined
                 }
               />
-              <UsageTotal messages={messages} />
+              <UsageTotal messages={messages} older={olderUsage} />
             </span>
           </div>
         </div>

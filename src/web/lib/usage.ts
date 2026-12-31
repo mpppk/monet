@@ -26,25 +26,30 @@ export const usageOf = (message: ChatUIMessage): UsageSummary | undefined => {
   };
 };
 
-/** 会話全体の合計。 */
-export const totalUsage = (messages: readonly ChatUIMessage[]): UsageSummary =>
-  messages.reduce<UsageSummary>(
-    (total, message) => {
-      const usage = usageOf(message);
-      return usage === undefined
-        ? total
-        : {
-            inputTokens: total.inputTokens + usage.inputTokens,
-            outputTokens: total.outputTokens + usage.outputTokens,
-            costUsd:
-              total.costUsd === undefined && usage.costUsd === undefined
-                ? undefined
-                : (total.costUsd ?? 0) + (usage.costUsd ?? 0),
-            durationMs: total.durationMs + usage.durationMs,
-          };
-    },
-    { inputTokens: 0, outputTokens: 0, costUsd: undefined, durationMs: 0 },
-  );
+/** 会話全体の合計。before は、画面に読み込んでいない前の履歴の合計。 */
+export const totalUsage = (
+  messages: readonly ChatUIMessage[],
+  before: UsageSummary = {
+    inputTokens: 0,
+    outputTokens: 0,
+    costUsd: undefined,
+    durationMs: 0,
+  },
+): UsageSummary =>
+  messages.reduce<UsageSummary>((total, message) => {
+    const usage = usageOf(message);
+    return usage === undefined
+      ? total
+      : {
+          inputTokens: total.inputTokens + usage.inputTokens,
+          outputTokens: total.outputTokens + usage.outputTokens,
+          costUsd:
+            total.costUsd === undefined && usage.costUsd === undefined
+              ? undefined
+              : (total.costUsd ?? 0) + (usage.costUsd ?? 0),
+          durationMs: total.durationMs + usage.durationMs,
+        };
+  }, before);
 
 /** 例: 「$0.0012・2.1 秒」。入出力トークン数は表示しない（#184）。 */
 export const formatUsage = (usage: UsageSummary): string =>
