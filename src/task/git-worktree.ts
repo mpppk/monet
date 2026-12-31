@@ -1,4 +1,8 @@
-import { execFile, execFileSync } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  type PromiseWithChild,
+} from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -13,15 +17,43 @@ export class WorktreeError extends ErrorFactory({
 }) {}
 
 const execute = promisify(execFile);
+
+// execFile の timeout は子プロセスを停止するだけで、close が届かないと
+// Promise は解決しない。Git の呼び出しごとに待機も打ち切り、後続の操作に進ませない。
+export async function waitForGit(
+  command: PromiseWithChild<{ stdout: string }>,
+  timeoutMs: number,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new WorktreeError({ reason: "Git の実行が時間切れになりました。" }),
+      );
+      const { child } = command;
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([command, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const git = async (cwd: string, ...args: string[]) =>
   (
-    await execute("git", args, {
-      cwd,
-      timeout: 30000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    })
+    await waitForGit(
+      execute("git", args, {
+        cwd,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      }),
+      30000,
+    )
   ).stdout.trimEnd();
-const failure = (reason: string) => () => new WorktreeError({ reason });
+const failure = (reason: string) => (cause: unknown) =>
+  cause instanceof WorktreeError ? cause : new WorktreeError({ reason, cause });
 export type Base = { root: string; ref: string; commit: string };
 export const worktreeBase = (cwd: string) =>
   Result.try({
@@ -172,8 +204,23 @@ async function reuseUnused(root: string, path: string, commit: string) {
   if (moving) await git(path, "reset", "--keep", commit);
 }
 
-// 同じ依頼の worktree を、手動の開始と自動委任で同時に作らない。
 const preparing = new Map<string, Promise<unknown>>();
+const adding = new Map<string, Promise<unknown>>();
+
+async function inOrder<T>(
+  queue: Map<string, Promise<unknown>>,
+  key: string,
+  run: () => Promise<T>,
+) {
+  // 先行する処理が失敗しても、次の依頼は独立して試す。
+  const current = (queue.get(key) ?? Promise.resolve()).then(run, run);
+  queue.set(key, current);
+  try {
+    return await current;
+  } finally {
+    if (queue.get(key) === current) queue.delete(key);
+  }
+}
 
 /**
  * 依頼専用の worktree を、始まる時点の基点から作る。
@@ -184,17 +231,8 @@ export async function prepareWorktree(
   id: string,
   needed: () => boolean = () => true,
 ) {
-  const previous = preparing.get(id);
-  const current = (async () => {
-    await previous;
-    return createWorktree(cwd, id, needed);
-  })();
-  preparing.set(id, current);
-  try {
-    return await current;
-  } finally {
-    if (preparing.get(id) === current) preparing.delete(id);
-  }
+  // 同じ依頼の worktree を、手動の開始と自動委任で同時に作らない。
+  return inOrder(preparing, id, () => createWorktree(cwd, id, needed));
 }
 
 async function createWorktree(cwd: string, id: string, needed: () => boolean) {
@@ -216,7 +254,15 @@ async function createWorktree(cwd: string, id: string, needed: () => boolean) {
       // 作成中の停止や終了で使われずに残った、この依頼の worktree だけを引き継ぐ。
       if (existsSync(path) && matchesWorktree(path, branch))
         await reuseUnused(root, path, commit);
-      else await git(root, "worktree", "add", "-b", branch, path, commit);
+      else {
+        // 同じリポジトリで add が重なると、別の add が作成途中の commondir を読むことがある。
+        const directory = await commonDirectory(root);
+        await inOrder(adding, directory, async () => {
+          if (!needed())
+            throw new WorktreeError({ reason: "依頼が変更されました。" });
+          await git(root, "worktree", "add", "-b", branch, path, commit);
+        });
+      }
       return { path, branch, root, ref, commit };
     },
     catch: failure(
