@@ -74,6 +74,7 @@ import {
 import { queueRevision } from "./queue-revision.ts";
 import { type OpenReplies, openReplies } from "./reply-inbox.ts";
 import { toOffsetIso } from "./snooze.ts";
+import { type LinkMention, linkTargetOf } from "./task-link-target.ts";
 import { appendThreadNote } from "./thread-notes.ts";
 import type { createThreadSubmit } from "./thread-requests.ts";
 
@@ -252,9 +253,9 @@ export const sourceOf = (db: Db, id: string) => {
     ? row.environmentId
     : null;
 };
-const activeTask = (env: string) =>
+export const activeTask = (env: string) =>
   and(eq(tasks.environmentId, env), isNull(tasks.archivedAt));
-const worker = and(
+export const worker = and(
   isNull(chats.managesTaskId),
   isNull(chats.wikiPageId),
   isNull(chats.archivedAt),
@@ -544,7 +545,7 @@ const workerState = (
 };
 
 /** monet が会話の末尾に足す記録（発言でも回答でもない）を除く条件。 */
-const spoken = sql`NOT EXISTS (
+export const spoken = sql`NOT EXISTS (
   SELECT 1 FROM json_each(${messages.parts}) AS part
   WHERE json_extract(part.value, '$.type') IN (${THREAD_NOTE_PART}, ${BRANCH_SUMMARY_PART}, ${MERGE_RECEIPT_PART}))`;
 
@@ -2080,6 +2081,10 @@ export const createCosDelegations = (
       .get()?.directories[0];
   };
   return {
+    linkTarget: (sourceId: string, mention: LinkMention) => {
+      const env = sourceOf(db, sourceId);
+      return env ? linkTargetOf(db, env, sourceId, mention) : null;
+    },
     saveProgress: (sourceId: string, requestId: string, answerId: string) =>
       db.transaction(
         (tx) => {

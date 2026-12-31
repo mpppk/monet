@@ -28,7 +28,7 @@ import {
 import type { CodexDirectiveBlock } from "../../chat/codex-directives.ts";
 import { chromeLinkUrl } from "../../chrome-link.ts";
 import { parseGitHubItemUrl } from "../../links/github.ts";
-import { taskIdFromHref } from "../../task/task-links.ts";
+import { taskLinkFromHref } from "../../task/task-links.ts";
 import { pageIdFromHref, sectionFromHref } from "../../wiki/citations.ts";
 import { decodeSection, sectionLinkOf } from "../../wiki/sections.ts";
 import type { TermMatch } from "../../wiki/term-matcher.ts";
@@ -356,6 +356,8 @@ export const Markdown = ({
         : { text, blocks: new Map<string, CodexDirectiveBlock>() },
     [text, nonce, hasCodexDirectives],
   );
+  const sourceRef = useRef(marked.text);
+  sourceRef.current = marked.text;
   const directiveContext = useMemo(
     () => ({ nonce, blocks: marked.blocks, streaming: directivesStreaming }),
     [nonce, marked, directivesStreaming],
@@ -403,8 +405,9 @@ export const Markdown = ({
             />
           );
         }
-        const taskId = taskIdFromHref(props.href);
-        if (taskId !== undefined) {
+        const taskLink = taskLinkFromHref(props.href);
+        if (taskLink !== undefined) {
+          const { taskId, index } = taskLink;
           const tasks = taskLinksRef.current;
           if (tasks === undefined) return props.children;
           return (
@@ -424,7 +427,16 @@ export const Markdown = ({
                   return;
                 }
                 event.preventDefault();
-                taskLinksRef.current?.onOpen(taskId);
+                taskLinksRef.current?.onOpen(
+                  taskId,
+                  index === undefined
+                    ? undefined
+                    : {
+                        source: sourceRef.current,
+                        index,
+                        element: event.currentTarget,
+                      },
+                );
               }}
             >
               {props.children}

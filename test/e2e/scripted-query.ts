@@ -31,6 +31,7 @@ const LONG_QUESTION = `既存の設定ファイルを読み込んで集計する
  * - 選択範囲からのページ生成（<wiki-page-generation>）: 1 秒待ってから「<語句> は…」の本文を返す。
  *   語句に「失敗」を含むと空の本文を返す（生成の失敗）
  * - Wiki の参照資料付き: 「参照: [出典](wiki:ID)…」と、渡していないページへの偽の引用を返す
+ * - 「CoSの回答の本文: 」を含む: 続きの文をそのまま返す
  * - 「タスクへのリンク」を含む: 参照情報のタスクへのリンク（`[名前](task:<ID>)`）と、存在しない
  *   タスクへのリンク、コードの中の書き方の例を返す（#363）
  * - 関連リンクの表示名（<link-labeling>。#400）: 1 秒待ってから、ページのタイトル（「 - 」より前）か、
@@ -1590,6 +1591,8 @@ export const createScriptedQuery = (
           ],
           0,
         );
+      } else if (text.includes("CoSの回答の本文: ")) {
+        yield* textMessage([text.split("CoSの回答の本文: ").at(-1) ?? ""], 0);
       } else if (text.includes("CoSの操作テスト")) {
         // 本文の JSON（[ツール名, 引数] の配列）を、承認を求めてから順に呼ぶ（#1237）
         const calls = JSON.parse(/\[\[.*\]\]/s.exec(text)?.[0] ?? "[]") as [
