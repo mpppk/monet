@@ -1990,23 +1990,22 @@ export const App = ({ api }: { api: ApiClient }) => {
     label: "CoSを開く",
     keywords: ["chief of staff", "環境", "窓口"],
     icon: <Sparkles />,
-    ...(cosEnvironment
-      ? {
-          detail: cosEnvironment.name,
-          run: () => void openCos(cosEnvironment.id),
-        }
-      : {
-          submenu: {
-            placeholder: "環境を選択",
-            items: environments.map((e) => ({
-              id: `cos:${e.id}`,
-              keywords: ["CoS"],
-              label: e.name,
-              icon: <Sparkles />,
-              run: () => void openCos(e.id),
-            })),
-          },
-        }),
+    submenu: {
+      placeholder: "CoSを開く環境を選択",
+      // 現在の環境を先頭に置き、残りは元の並びを保つ。keywords は付けない
+      // （環境名だけで絞り込み、一致する限り現在の環境が先頭に残るようにする）
+      items: [
+        ...environments.filter((e) => e.id === cosEnvironment?.id),
+        ...environments.filter((e) => e.id !== cosEnvironment?.id),
+      ].map((e) => ({
+        id: `cos:${e.id}`,
+        keywords: [],
+        label: e.name,
+        ...(e.id === cosEnvironment?.id ? { detail: "現在の環境" } : {}),
+        icon: <Sparkles />,
+        run: () => void openCos(e.id),
+      })),
+    },
   };
   const commands: CommandItem[] = [
     ...(palette.chatPopouts ?? []).map((target) => ({
