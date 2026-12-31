@@ -56,7 +56,10 @@ describe("buildTaskContextText（#186）", () => {
         { url: "https://example.com/design", label: "設計資料" },
         { url: "https://example.com/raw", label: null },
       ],
-      environment: { name: "業務", description: "社内システムの検討" },
+      environment: {
+        name: "業務",
+        description: "社内システムの検討",
+      },
     });
     expect(text).toContain("ユーザーの発言ではありません");
     expect(text).toContain("リンク先の本文は取得していません");
@@ -77,6 +80,33 @@ describe("buildTaskContextText（#186）", () => {
         "</task-context>",
       ].join("\n"),
     );
+  });
+
+  test("進捗メモと環境の説明を別々に制限し、省略時だけ全文の取得方法を示す", () => {
+    const build = (progressNote: string, description: string) =>
+      buildTaskContextText({
+        task: { id: "task", name: "検証", status: "in_progress", progressNote },
+        links: [],
+        environment: { name: "業務", description },
+      });
+    const note = "あ".repeat(1999);
+    const description = "い".repeat(999);
+    for (const suffix of ["", "🌸"]) {
+      const text = build(note + suffix, description + suffix);
+      expect(text).toContain(note + suffix + "\n関連リンク:");
+      expect(text).toContain(description + suffix + "\n</task-context>");
+      expect(text).not.toContain("以下省略");
+    }
+    const longNote = build(note + "🌸末", description);
+    expect(longNote).toContain(note + "🌸\n（以下省略。全文は get_task");
+    expect(longNote).not.toContain("include_environment_description");
+    const longEnvironment = build(note, description + "🌸末");
+    expect(longEnvironment).toContain(
+      description +
+        "🌸\n（以下省略。全文は get_task（include_environment_description: true）",
+    );
+    expect(longEnvironment.match(/以下省略/g)).toHaveLength(1);
+    expect(longEnvironment).not.toContain("末");
   });
 
   test("300件でもピン留めと新しいリンクを優先し、長すぎる行を飛ばす", () => {

@@ -129,6 +129,7 @@ test("会話から起動した stdio MCP には作業サマリとスレッド操
       ["list_side_chats", true],
       ["read_thread", true],
       ["wait_thread", true],
+      ["get_task", true],
       ["search_links", true],
     ]);
     unwrap(
@@ -138,6 +139,18 @@ test("会話から起動した stdio MCP には作業サマリとスレッド操
         url: "https://example.com/stdio",
       }),
     );
+    const description = "環".repeat(1500) + "末尾";
+    unwrap(
+      createEnvironmentRepository(db).updateEnvironment(
+        task.environmentId ?? "",
+        { description },
+      ),
+    );
+    const detail = (await client.callTool({
+      name: "get_task",
+      arguments: { include_environment_description: true },
+    })) as CallResult;
+    expect(detail.content[0]?.text).toContain(description);
     const page = (await client.callTool({
       name: "search_links",
       arguments: { query: "確認用" },
@@ -157,6 +170,13 @@ test("会話から起動した stdio MCP には作業サマリとスレッド操
         },
       ],
     });
+    unwrap(chats.setTask(viewer.id, null));
+    const moved = (await client.callTool({
+      name: "get_task",
+      arguments: { include_environment_description: true },
+    })) as CallResult;
+    expect(moved.isError).toBe(true);
+    expect(moved.content[0]?.text).not.toContain(description);
   } finally {
     await client.close();
     sqlite.close();

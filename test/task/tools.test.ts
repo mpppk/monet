@@ -84,6 +84,13 @@ describe("タスクのツール（#187）", () => {
     );
   });
 
+  test("get_task は会話に添える上限を超える進捗メモも全文を返す", () => {
+    const { tasks, task, handlers } = setup();
+    const progressNote = "進".repeat(2000) + "末尾";
+    unwrap(tasks.updateProgress(task.id, { progressNote }));
+    expect(unwrap(handlers.getTask())).toContain(progressNote);
+  });
+
   test("指定した項目だけを更新し、変更内容を返す", () => {
     const { tasks, task, handlers } = setup();
     unwrap(

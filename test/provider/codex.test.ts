@@ -232,7 +232,9 @@ describe("Codex の LanguageModel（#265）", () => {
       return undefined;
     });
     const parts = await collect(
-      createCodex({ spawn: server.spawn })("gpt-test"),
+      createCodex({ spawn: server.spawn, appendSystemPrompt: "出典の指示" })(
+        "gpt-test",
+      ),
       {
         cwd: "/work",
         context: "参照資料",
@@ -264,7 +266,11 @@ describe("Codex の LanguageModel（#265）", () => {
       },
     });
     const start = server.requests.find((r) => r.method === "thread/start");
-    expect(start?.params).toMatchObject({ model: "gpt-test", cwd: "/work" });
+    expect(start?.params).toMatchObject({
+      model: "gpt-test",
+      cwd: "/work",
+      developerInstructions: "出典の指示",
+    });
     const turn = server.requests.find((r) => r.method === "turn/start");
     expect(turn?.params.input[0].text).toBe("参照資料\n\nこんにちは");
   });

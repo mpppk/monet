@@ -39,11 +39,15 @@ export const restoreWikiReference = (
     if (version === undefined) return undefined;
     pages.push({ ...version, id: page.id, sourceLabel: page.sourceLabel });
   }
-  const reference = buildReferenceText(
-    pages,
-    snapshot.questionExcerpt ? question : undefined,
-  );
-  return reference !== undefined && hash(reference.text) === snapshot.hash
-    ? reference.excerpts
-    : undefined;
+  // #1220 より前の会話は、出典の指示を含む参照資料のハッシュを保存している。
+  for (const mode of ["system", "inline"] as const) {
+    const reference = buildReferenceText(
+      pages,
+      snapshot.questionExcerpt ? question : undefined,
+      mode,
+    );
+    if (reference && hash(reference.text) === snapshot.hash)
+      return reference.excerpts;
+  }
+  return undefined;
 };

@@ -252,6 +252,7 @@ describe("CopilotLanguageModel の設定検出と Connectors 同期", () => {
     });
 
     const languageModel = new CopilotLanguageModel("gpt-5", {
+      appendSystemPrompt: "出典の指示",
       createClient: () => connection,
       mcpServers: {
         monet: {
@@ -268,6 +269,10 @@ describe("CopilotLanguageModel の設定検出と Connectors 同期", () => {
     });
 
     expect(result.content).toEqual([{ type: "text", text: "ok" }]);
+    expect(capturedConfig?.systemMessage).toEqual({
+      mode: "append",
+      content: "出典の指示",
+    });
     expect(capturedConfig?.enableConfigDiscovery).toBe(true);
     expect(capturedConfig?.experiments).toEqual({
       flags: { MANAGED_MCP_SERVERS: true },
