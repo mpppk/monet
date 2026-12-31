@@ -45,6 +45,11 @@ type State = {
 const prefix = "reply-inbox:";
 const chatBucketPrefix = "chat:";
 
+/** 質問の有無を確かめられなかったときに、確かめ直すまでの間隔。失敗が続くと、上限まで倍にする。 */
+const RETRY_MS = 60_000;
+const RETRY_MAX_MS = 30 * 60_000;
+export type QuestionCheck = "checked" | "checking" | "failed";
+
 const scope = (db: Db, id: string) => {
   const chat = db.select().from(chats).where(eq(chats.id, id)).get();
   if (!chat || chat.archivedAt || chat.branchArchivedAt) return;
@@ -419,12 +424,30 @@ export const createReplyInbox = (
       : active(origin.bucket, id);
   };
 
+  // 質問の有無を確かめた・確かめられなかった会話と、そのときの最後のメッセージ。
+  // 再起動すると消えるので、前提待ちの会話は再開の前に確かめ直す。
+  const verified = new Map<string, string>();
+  const unverified = new Map<
+    string,
+    { messageId: string; count: number; retryAt: number }
+  >();
+  /** 取り出せた質問（無ければ空）を登録し、その回答を確かめ終えたことにする。 */
+  const settle = (
+    id: string,
+    messageId: string,
+    questions: ClarificationQuestion[],
+  ) => {
+    register(id, messageId, questions);
+    verified.set(id, messageId);
+    unverified.delete(id);
+  };
+
   // 担当を開いていないときも、回答終了時に既存の確認事項抽出を一度だけ実行する。
   const extractQuestions = async (
     id: string,
     repo: ChatRepository,
     extract: ClarificationQuestionExtractor,
-  ) => {
+  ): Promise<"verified" | "unverified" | undefined> => {
     const origin = scope(db, id);
     if (
       !origin?.env ||
@@ -442,17 +465,19 @@ export const createReplyInbox = (
     )
       return;
     const result = repo.getChat(id);
-    if (Result.isFailure(result)) return;
+    if (Result.isFailure(result)) return "unverified";
     const { chat, messages: history } = result.value;
     const message = history.at(-1);
     if (message?.role !== "assistant") return;
     const questions = await extract(chat, history, message.id);
-    if (scope(db, id)?.env === origin.env) register(id, message.id, questions);
+    if (Result.isFailure(questions)) return "unverified";
+    if (scope(db, id)?.env !== origin.env) return;
+    settle(id, message.id, questions.value);
+    return "verified";
   };
 
-  // 最後の回答の質問を確かめ終えた・確かめている会話と、そのときの最後のメッセージ。
-  const checkedAt = new Map<string, string | undefined>();
   const checking = new Map<string, Promise<void>>();
+  /** 最後の回答の質問を取り出して登録する。確かめられなかったら、質問なしとは扱わずに残す。 */
   const collect = (
     id: string,
     repo: ChatRepository,
@@ -463,13 +488,46 @@ export const createReplyInbox = (
     const running = checking.get(key);
     if (running) return running;
     const started = extractQuestions(id, repo, extract)
-      // 取り出せなかったときも、質問が無いときと同じように扱う（取り出す側の失敗と同じ）
-      .finally(() => {
+      .catch((error) => {
+        console.warn("担当の回答の質問を確認できませんでした", error);
+        return "unverified" as const;
+      })
+      .then((result) => {
         checking.delete(key);
-        checkedAt.set(id, messageId);
+        if (!messageId || result !== "unverified") return;
+        const before = unverified.get(id);
+        const count = before?.messageId === messageId ? before.count + 1 : 1;
+        unverified.set(id, {
+          messageId,
+          count,
+          retryAt:
+            Date.now() + Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (count - 1)),
+        });
       });
     checking.set(key, started);
     return started;
+  };
+  /** 最後の回答に、利用者への質問が無いかを確かめた結果。failed は確かめられず、あとで確かめ直すもの。 */
+  const questionCheck = (id: string): QuestionCheck => {
+    const messageId = last(db, id)?.id;
+    if (messageId !== undefined && verified.get(id) === messageId)
+      return "checked";
+    return messageId !== undefined &&
+      unverified.get(id)?.messageId === messageId
+      ? "failed"
+      : "checking";
+  };
+  /** まだ確かめていない回答を確かめる。失敗したあとは、間隔を空けて確かめ直す。 */
+  const recheck = async (
+    id: string,
+    repo: ChatRepository,
+    extract: ClarificationQuestionExtractor,
+  ) => {
+    const state = questionCheck(id);
+    if (state === "checked") return;
+    if (state === "failed" && Date.now() < (unverified.get(id)?.retryAt ?? 0))
+      return;
+    await collect(id, repo, extract);
   };
 
   return {
@@ -570,9 +628,9 @@ export const createReplyInbox = (
         return state.items.length !== before;
       });
     },
+    settle,
     collect,
-    /** 最後の回答に、利用者への質問が無いかを確かめ終えたか。 */
-    checked: (id: string) =>
-      checkedAt.has(id) && checkedAt.get(id) === last(db, id)?.id,
+    questionCheck,
+    recheck,
   };
 };

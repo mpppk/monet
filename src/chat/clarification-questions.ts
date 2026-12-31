@@ -1,3 +1,5 @@
+import { Result } from "@praha/byethrow";
+import { ErrorFactory } from "@praha/error-factory";
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
@@ -19,6 +21,15 @@ export const CLARIFICATION_QUESTION_SETTINGS = {
   ].join("\n"),
   ...backgroundSettings(),
 };
+
+/** 回答に質問があるかを判定できなかった。質問が無いこととは区別する。 */
+export class ClarificationExtractionError extends ErrorFactory({
+  name: "ClarificationExtractionError",
+  message: ({ reason }) => reason,
+  fields: ErrorFactory.fields<{ reason: string }>(),
+}) {}
+const unverified = (reason: string, cause?: unknown) =>
+  Result.fail(new ClarificationExtractionError({ reason, cause }));
 
 const output = z.object({
   questions: z.array(
@@ -82,13 +93,36 @@ export const normalizeInlineMarkdown = (value: string) => {
   return parts.join("").replace(/\s+/g, " ").trim();
 };
 
-export const parseClarificationQuestions = (raw: string, answer: string) => {
-  const json = raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
-  const parsed = output.safeParse(JSON.parse(json));
-  if (!parsed.success) return [];
+const readJson = Result.fn({
+  try: (raw: string): unknown =>
+    JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")),
+  catch: (cause) =>
+    new ClarificationExtractionError({
+      reason: "質問の抽出結果を読み取れませんでした。",
+      cause,
+    }),
+});
+
+export const parseClarificationQuestions = (
+  raw: string,
+  answer: string,
+): Result.Result<ClarificationQuestion[], ClarificationExtractionError> => {
+  const json = readJson(raw);
+  if (Result.isFailure(json)) return json;
+  const parsed = output.safeParse(json.value);
+  if (!parsed.success)
+    return unverified("質問の抽出結果の形式が違います。", parsed.error);
+  const questions = matchQuestions(parsed.data, answer);
+  // 質問があると判定したのに回答と照合できなければ、質問なしとは言い切れない
+  return parsed.data.questions.length > 0 && questions.length === 0
+    ? unverified("抽出した質問が回答の本文に見つかりません。")
+    : Result.succeed(questions);
+};
+
+const matchQuestions = (data: z.output<typeof output>, answer: string) => {
   const source = normalizeInlineMarkdown(answer);
   const seen = new Set<string>();
-  return parsed.data.questions.flatMap(
+  return data.questions.flatMap(
     ({ question, context, options, multiSelect }) => {
       const normalizedQuestion = normalizeInlineMarkdown(question);
       if (
@@ -124,9 +158,7 @@ export const parseClarificationQuestions = (raw: string, answer: string) => {
   );
 };
 
-export type ClarificationQuestion = ReturnType<
-  typeof parseClarificationQuestions
->[number];
+export type ClarificationQuestion = ReturnType<typeof matchQuestions>[number];
 
 export const clarificationText = (message: Pick<MessageRow, "parts">) =>
   message.parts
@@ -149,18 +181,28 @@ export const createClarificationQuestionExtractor = (
     string,
     {
       prompt: string;
-      questions: Promise<ClarificationQuestion[]>;
+      questions: Result.ResultAsync<
+        ClarificationQuestion[],
+        ClarificationExtractionError
+      >;
     }
   >();
 
-  return (chat: ChatRow, messages: readonly MessageRow[], answerId: string) => {
+  return async (
+    chat: ChatRow,
+    messages: readonly MessageRow[],
+    answerId: string,
+  ): Result.ResultAsync<
+    ClarificationQuestion[],
+    ClarificationExtractionError
+  > => {
     const last = messages.at(-1);
     if (
       !canAnswerClarification(chat) ||
       last?.id !== answerId ||
       last.role !== "assistant"
     )
-      return [];
+      return unverified("会話が進んだため、質問を確認できませんでした。");
 
     const parts: string[] = [];
     let start = messages.length;
@@ -171,7 +213,7 @@ export const createClarificationQuestionExtractor = (
       const text = clarificationText(message);
       if (text.trim() !== "") parts.unshift(text);
     }
-    if (parts.length === 0) return [];
+    if (parts.length === 0) return Result.succeed([]);
     const answer = parts.join("\n\n");
     const history = messages
       .slice(Math.max(0, start - 6), start)
@@ -184,8 +226,16 @@ export const createClarificationQuestionExtractor = (
     if (existing?.prompt === prompt) return existing.questions;
     const questions = generate(prompt, { chatId: chat.id, taskId: chat.taskId })
       .then((raw) => parseClarificationQuestions(raw, answer))
-      .catch(() => []);
+      .catch((cause) => unverified("質問の抽出に失敗しました。", cause));
     cached.set(answerId, { prompt, questions });
+    // 失敗は残さず、次に呼ばれたときに判定し直す
+    void questions.then((result) => {
+      if (
+        Result.isFailure(result) &&
+        cached.get(answerId)?.questions === questions
+      )
+        cached.delete(answerId);
+    });
     if (cached.size > 128) {
       const oldest = cached.keys().next();
       if (!oldest.done) cached.delete(oldest.value);

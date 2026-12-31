@@ -1323,10 +1323,10 @@ export const serve = async (
         process.cwd(),
         (reserved) => registry.hasCapacity(reserved),
         {
-          checked: replyInbox.checked,
+          state: replyInbox.questionCheck,
           check: (chatId) =>
             void replyInbox
-              .collect(chatId, chats, clarificationQuestions)
+              .recheck(chatId, chats, clarificationQuestions)
               .catch(() => console.warn("返事待ちを取得できませんでした")),
         },
       );

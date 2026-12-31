@@ -1,7 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { and, eq } from "drizzle-orm";
-import type { ClarificationQuestionExtractor } from "../../src/chat/clarification-questions.ts";
+import {
+  type ClarificationQuestionExtractor,
+  createClarificationQuestionExtractor,
+} from "../../src/chat/clarification-questions.ts";
 import { cosChatId } from "../../src/chat/cos.ts";
 import { threadNoteOf } from "../../src/chat/thread-note.ts";
 import { createRateLimitRepository } from "../../src/db/rate-limit-repository.ts";
@@ -86,17 +89,19 @@ function setup() {
   /** 担当の最後の回答の質問を確かめる処理も、本物でつなぐ。 */
   const startWithInbox = (extract: ClarificationQuestionExtractor) => {
     const inbox = createReplyInbox(db, { pendingFor: () => [] });
-    const collect = (chatId: string) =>
-      inbox.collect(chatId, ctx.chats, extract);
-    return createCosAuto(
+    const auto = createCosAuto(
       db,
       service,
       context.preferences,
       limits,
       "/tmp",
       () => true,
-      { checked: inbox.checked, check: (chatId) => void collect(chatId) },
+      {
+        state: inbox.questionCheck,
+        check: (chatId) => void inbox.recheck(chatId, ctx.chats, extract),
+      },
     );
+    return { ...auto, inbox };
   };
   const auto = start();
   const tools = cosTools(db, id);
@@ -676,7 +681,9 @@ test("担当の回答に質問が無いかを確かめ終えるまで、再起�
     ctx.answer();
     let calls = 0;
     const extraction =
-      Promise.withResolvers<{ question: string; options: [] }[]>();
+      Promise.withResolvers<
+        Result.Result<{ question: string; options: [] }[], never>
+      >();
     // 作り直した直後は、どの回答も確かめていない
     const auto = ctx.startWithInbox((() => {
       calls++;
@@ -690,7 +697,9 @@ test("担当の回答に質問が無いかを確かめ終えるまで、再起�
       "質問が無いかを確認",
     );
     extraction.resolve(
-      asks ? [{ question: "公開してよいですか", options: [] }] : [],
+      Result.succeed(
+        asks ? [{ question: "公開してよいですか", options: [] }] : [],
+      ),
     );
     await Bun.sleep(0);
     await auto.poll();
@@ -756,4 +765,112 @@ test("同じ担当の別の依頼で待ち直したら、先の前提待ちを�
   const { text } = ctx.wait(questionId, [b.id]);
   expect(text).toContain("「リリース」（待っていたタスク: 「設計」）");
   expect(ctx.resumes().map((r) => r.after)).toEqual([[b.id]]);
+});
+
+/** 抽出の出力を順に返す。null は失敗。 */
+const scripted = (outputs: (string[] | null)[]) => {
+  const state = { calls: 0 };
+  const extract = createClarificationQuestionExtractor(async () => {
+    const questions = outputs[state.calls++];
+    if (!questions) throw Error("抽出失敗");
+    return JSON.stringify({
+      questions: questions.map((question) => ({ question })),
+    });
+  });
+  return { state, extract };
+};
+
+test("質問の抽出に失敗したら再開を保留し、間隔を空けて確かめ直して、質問なしと分かったときだけ一度再開する", async () => {
+  const { a, set, queued, ...ctx } = setup();
+  await ctx.waiting([a.id]);
+  ctx.answer();
+  const { state, extract } = scripted([null, null, []]);
+  const auto = ctx.startWithInbox(extract);
+  const poll = async () => {
+    await auto.poll();
+    await Bun.sleep(1);
+    await auto.poll();
+  };
+  const resume = () => auto.status(ctx.id)?.resumes[0];
+  try {
+    // 前提がそろうまでは、確かめ直しも始めない
+    await poll();
+    expect(state.calls).toBe(0);
+    set(a.id, "done");
+    const start = Date.now();
+    await poll();
+    await poll();
+    expect(state.calls).toBe(1);
+    expect(resume()).toMatchObject({ unverified: true, failed: false });
+    expect(resume()?.reason).toContain("確認できなかったため、再開を保留");
+    // 1 回目は 1 分後、2 回目はその 2 分後
+    setSystemTime(start + 65_000);
+    await poll();
+    expect(state.calls).toBe(2);
+    setSystemTime(start + 150_000);
+    await poll();
+    expect(state.calls).toBe(2);
+    expect(queued()).toHaveLength(0);
+    expect(ctx.row().proposal.waiting).toBeDefined();
+    setSystemTime(start + 200_000);
+    await poll();
+    await poll();
+    expect(state.calls).toBe(3);
+    expect(queued()).toHaveLength(1);
+    expect(ctx.row().proposal.waiting).toBeUndefined();
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("確かめ直して質問が見つかったら、利用者が答えるまで待ち、既存の条件がそろってから一度だけ再開する", async () => {
+  const { db, a, set, queued, target, task, ...ctx } = setup();
+  await ctx.waiting([a.id]);
+  // answer() の本文を質問とみなす
+  ctx.answer();
+  set(a.id, "done");
+  const { state, extract } = scripted([null, ["前提を待ちます"], []]);
+  const auto = ctx.startWithInbox(extract);
+  const poll = async () => {
+    await auto.poll();
+    await Bun.sleep(1);
+    await auto.poll();
+  };
+  const reason = () => auto.status(ctx.id)?.resumes[0]?.reason;
+  await poll();
+  expect(reason()).toContain("再開を保留");
+  // 担当の会話を開いたときなど、間隔を待たずに確かめ直した
+  await auto.inbox.collect(target.id, ctx.chats, extract);
+  await poll();
+  expect(reason()).toBe("依頼先の会話が利用者の回答を待っています");
+  expect(queued()).toHaveLength(0);
+  // 利用者が答え、担当がもう一度答えた。新しい回答も確かめ、要確認の間は再開しない
+  unwrap(
+    ctx.chats.saveMessage(target.id, { id: "reply", role: "user", parts: [] }),
+  );
+  ctx.answer();
+  set(task.id, "needs_review");
+  await poll();
+  expect(state.calls).toBe(3);
+  expect(reason()).toContain("確認待ち");
+  expect(queued()).toHaveLength(0);
+  set(task.id, "in_progress");
+  await Promise.all([poll(), poll()]);
+  expect(queued()).toHaveLength(1);
+});
+
+test("質問を確かめられないまま再起動しても、質問なしとは扱わない", async () => {
+  const { a, set, queued, ...ctx } = setup();
+  await ctx.waiting([a.id]);
+  ctx.answer();
+  set(a.id, "done");
+  for (let i = 0; i < 2; i++) {
+    const auto = ctx.startWithInbox(scripted([null]).extract);
+    auto.recover();
+    await auto.poll();
+    await Bun.sleep(1);
+    await auto.poll();
+    expect(queued()).toHaveLength(0);
+    expect(auto.status(ctx.id)?.resumes[0]?.unverified).toBe(true);
+  }
 });
