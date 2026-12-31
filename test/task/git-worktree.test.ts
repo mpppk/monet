@@ -84,3 +84,44 @@ test("Git の終了通知が欠けても待機を打ち切り、実行中のプ�
   await expect(waitForGit(running, 50)).rejects.toBeInstanceOf(WorktreeError);
   expect(running.child.killed).toBe(true);
 });
+
+test("同じリポジトリへの worktree add は別の依頼でも重ねない", async () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "monet-add-")));
+  const root = join(tmp, "source");
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main", root]);
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "base",
+      ],
+      { cwd: root },
+    );
+    mkdirSync(join(root, ".git/hooks"), { recursive: true });
+    // 別の add のフックがまだ動いていれば失敗させる。
+    writeFileSync(
+      join(root, ".git/hooks/post-checkout"),
+      `#!/bin/sh
+mkdir ../adding || exit 1
+sleep 0.2
+rmdir ../adding
+`,
+      { mode: 0o755 },
+    );
+    const results = await Promise.all(
+      Array.from({ length: 3 }, () =>
+        prepareWorktree(root, crypto.randomUUID()),
+      ),
+    );
+    expect(new Set(results.map((result) => unwrap(result).path)).size).toBe(3);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -52,7 +52,8 @@ const git = async (cwd: string, ...args: string[]) =>
       30000,
     )
   ).stdout.trimEnd();
-const failure = (reason: string) => () => new WorktreeError({ reason });
+const failure = (reason: string) => (cause: unknown) =>
+  cause instanceof WorktreeError ? cause : new WorktreeError({ reason, cause });
 export type Base = { root: string; ref: string; commit: string };
 export const worktreeBase = (cwd: string) =>
   Result.try({
@@ -203,8 +204,23 @@ async function reuseUnused(root: string, path: string, commit: string) {
   if (moving) await git(path, "reset", "--keep", commit);
 }
 
-// 同じ依頼の worktree を、手動の開始と自動委任で同時に作らない。
 const preparing = new Map<string, Promise<unknown>>();
+const adding = new Map<string, Promise<unknown>>();
+
+async function inOrder<T>(
+  queue: Map<string, Promise<unknown>>,
+  key: string,
+  run: () => Promise<T>,
+) {
+  // 先行する処理が失敗しても、次の依頼は独立して試す。
+  const current = (queue.get(key) ?? Promise.resolve()).then(run, run);
+  queue.set(key, current);
+  try {
+    return await current;
+  } finally {
+    if (queue.get(key) === current) queue.delete(key);
+  }
+}
 
 /**
  * 依頼専用の worktree を、始まる時点の基点から作る。
@@ -215,17 +231,8 @@ export async function prepareWorktree(
   id: string,
   needed: () => boolean = () => true,
 ) {
-  const previous = preparing.get(id);
-  const current = (async () => {
-    await previous;
-    return createWorktree(cwd, id, needed);
-  })();
-  preparing.set(id, current);
-  try {
-    return await current;
-  } finally {
-    if (preparing.get(id) === current) preparing.delete(id);
-  }
+  // 同じ依頼の worktree を、手動の開始と自動委任で同時に作らない。
+  return inOrder(preparing, id, () => createWorktree(cwd, id, needed));
 }
 
 async function createWorktree(cwd: string, id: string, needed: () => boolean) {
@@ -247,7 +254,15 @@ async function createWorktree(cwd: string, id: string, needed: () => boolean) {
       // 作成中の停止や終了で使われずに残った、この依頼の worktree だけを引き継ぐ。
       if (existsSync(path) && matchesWorktree(path, branch))
         await reuseUnused(root, path, commit);
-      else await git(root, "worktree", "add", "-b", branch, path, commit);
+      else {
+        // 同じリポジトリで add が重なると、別の add が作成途中の commondir を読むことがある。
+        const directory = await commonDirectory(root);
+        await inOrder(adding, directory, async () => {
+          if (!needed())
+            throw new WorktreeError({ reason: "依頼が変更されました。" });
+          await git(root, "worktree", "add", "-b", branch, path, commit);
+        });
+      }
       return { path, branch, root, ref, commit };
     },
     catch: failure(
