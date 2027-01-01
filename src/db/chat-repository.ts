@@ -50,6 +50,11 @@ import {
 } from "../chat/quote.ts";
 import type { AnswerSaveFailure } from "../chat/save-answer.ts";
 import { canDeliverSideResult } from "../chat/side-delivery.ts";
+import {
+  VISUALIZATION_WIRE_NAME,
+  type Visualization,
+  visualizationsIn,
+} from "../chat/visualization.ts";
 import type { CodexTurnAnchor } from "../provider/codex/turn-anchor.ts";
 import type { PromptCacheObservation } from "../provider/map-stream.ts";
 import type { ProviderPromptCacheObservation } from "../provider/prompt-cache.ts";
@@ -120,6 +125,17 @@ export type ForkPoint = {
     range?: QuoteRange;
     question: string;
   }[];
+};
+
+/** タスクの会話で作った図と、作った会話・回答。 */
+export type TaskVisualization = {
+  chatId: string;
+  title: string;
+  branchTitle: string;
+  messageId: string;
+  toolCallId: string;
+  createdAt: Date;
+  data: Visualization;
 };
 
 /** スレッド全体の分岐・経路グラフに出す分岐点の情報（#644）。 */
@@ -818,6 +834,67 @@ export const createChatRepository = (db: Db) => {
           };
         }),
       ),
+
+    /**
+     * タスクの全スレッド（分岐・アーカイブ済み・タスク管理スレッドを含む）の会話で作った図。新しい順。
+     * 分岐が引き継いだ写しは除く。ただし、元の回答が再生成などで消えていれば、残っている写しを 1 件だけ返す。
+     */
+    listTaskVisualizations: (
+      taskId: string,
+    ): Result.Result<TaskVisualization[], DatabaseError> =>
+      run(() => {
+        const items = db
+          .select({
+            chatId: chats.id,
+            groupId: chats.groupId,
+            title: chats.title,
+            branchTitle: chats.branchTitle,
+            messageId: messages.id,
+            sdkUuid: messages.sdkUuid,
+            createdAt: messages.createdAt,
+            parts: messages.parts,
+            inherited: sql<number>`(select count(*) from ${messages} prev where prev.chat_id = ${chats.id} and prev.seq < ${messages.seq}) < ${chats.inheritedCount}`,
+          })
+          .from(messages)
+          .innerJoin(chats, eq(chats.id, messages.chatId))
+          .where(
+            and(
+              eq(chats.taskId, taskId),
+              eq(messages.role, "assistant"),
+              sql`instr(${messages.parts}, ${VISUALIZATION_WIRE_NAME}) > 0`,
+            ),
+          )
+          .orderBy(
+            desc(messages.createdAt),
+            asc(chats.createdAt),
+            asc(chats.id),
+            asc(messages.seq),
+          )
+          .all()
+          .flatMap(({ parts, groupId, sdkUuid, inherited, ...row }) =>
+            visualizationsIn(parts).map((visual) => ({
+              inherited: inherited !== 0,
+              // 写しはメッセージの id だけが変わる
+              origin: JSON.stringify([
+                groupId,
+                sdkUuid,
+                row.createdAt.getTime(),
+                visual.toolCallId,
+              ]),
+              item: { ...row, ...visual },
+            })),
+          );
+        const shown = new Set(
+          items.filter((row) => !row.inherited).map((row) => row.origin),
+        );
+        return items.flatMap(({ inherited, origin, item }) => {
+          if (inherited) {
+            if (shown.has(origin)) return [];
+            shown.add(origin);
+          }
+          return [item];
+        });
+      }),
 
     updateChat: (
       chatId: string,

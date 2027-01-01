@@ -292,6 +292,7 @@ export function RelationFlowCanvas({
   selected,
   readOnly,
   compact = false,
+  thumbnail = false,
   onSelect,
   onMove,
   onConnect,
@@ -301,6 +302,8 @@ export function RelationFlowCanvas({
   selected?: string | undefined;
   readOnly: boolean;
   compact?: boolean | undefined;
+  /** 図の一覧の縮小表示。操作を出さず、大きな図も全体が入るまで縮める。 */
+  thumbnail?: boolean | undefined;
   onSelect: (id: string | undefined) => void;
   onMove: (positions: Record<string, { x: number; y: number }>) => void;
   onConnect: (connection: Connection) => void;
@@ -334,8 +337,8 @@ export function RelationFlowCanvas({
           edgeTypes={edgeTypes}
           elevateEdgesOnSelect={false}
           fitView
-          fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
-          minZoom={0.15}
+          fitViewOptions={{ padding: thumbnail ? "8px" : "28px", maxZoom: 1.2 }}
+          minZoom={thumbnail ? 0.005 : 0.15}
           maxZoom={2.5}
           nodesDraggable={!readOnly}
           nodesConnectable={!readOnly}
@@ -389,12 +392,16 @@ export function RelationFlowCanvas({
           {...(readOnly ? {} : { onConnect })}
           selectionOnDrag={false}
         >
-          <Background gap={24} size={1} />
-          <Controls
-            showInteractive={false}
-            fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
-            aria-label="拡大縮小と全体表示"
-          />
+          {!thumbnail && (
+            <>
+              <Background gap={24} size={1} />
+              <Controls
+                showInteractive={false}
+                fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
+                aria-label="拡大縮小と全体表示"
+              />
+            </>
+          )}
           {!compact && miniMap && (
             <MiniMap
               pannable

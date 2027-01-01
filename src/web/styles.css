@@ -489,3 +489,32 @@ svg.flowchart
   stroke: #0284c7 !important;
   stroke-width: 4px !important;
 }
+
+/* 図の一覧のサムネイル。Mermaid の枠と操作を消し、図の全体を縮めて収める。 */
+[data-visualization-thumbnail] {
+  [data-streamdown="mermaid-block"] {
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+  }
+  [data-streamdown="mermaid-block"] > :not(:last-child),
+  [data-streamdown="mermaid"] div:has(> button) {
+    display: none;
+  }
+  [data-streamdown="mermaid-block"] > :last-child {
+    border: 0;
+    background: none;
+  }
+  /* 大きさと位置は Streamdown と Mermaid が style 属性で付ける */
+  [data-streamdown="mermaid"] div {
+    width: 100%;
+    height: 9rem !important;
+    min-height: 0;
+    transform: none !important;
+  }
+  svg.flowchart {
+    width: 100% !important;
+    height: 100% !important;
+  }
+}

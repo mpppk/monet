@@ -60,6 +60,11 @@ import { TaskLinks } from "./task-links.tsx";
 import { TaskNotes, useTaskNotes } from "./task-notes.tsx";
 import { TaskPriorityIcon } from "./task-priority-icon.tsx";
 import { TaskDescription, TaskProgress } from "./task-progress.tsx";
+import {
+  type TaskTab,
+  TaskTabs,
+  TaskVisualizations,
+} from "./task-visualizations.tsx";
 import { Button } from "./ui/button.tsx";
 import { DropdownMenu } from "./ui/dropdown-menu.tsx";
 import { WikiPane } from "./wiki-pane.tsx";
@@ -98,6 +103,7 @@ export const TaskOverview = ({
   notice,
   onDismissNotice,
   onOpenChat,
+  onOpenMessage,
   onAskInSourceChat,
   onOpenTask,
   taskContextFor,
@@ -145,6 +151,8 @@ export const TaskOverview = ({
   notice?: string | undefined;
   onDismissNotice?: (() => void) | undefined;
   onOpenChat: (chatId: string) => void;
+  /** 会話を開き、そのメッセージまでスクロールする。 */
+  onOpenMessage: (chatId: string, messageId: string) => void;
   onAskInSourceChat?: ((request: NoteAskRequest) => void) | undefined;
   onOpenTask?: ((taskId: string) => void) | undefined;
   taskContextFor?: ConversationContextFor | undefined;
@@ -216,6 +224,9 @@ export const TaskOverview = ({
   const notes = useTaskNotes(api, task.id);
   const workspace = `task:${task.id}`;
   const stack = useColumns<NoteColumn>(workspace);
+  // 図から会話を開いて戻ったときに、同じタブを出す
+  const [tabs, setTabs] = useColumnData<TaskTab>(workspace, "tab");
+  const tab = tabs.current ?? "overview";
   type SideNoteSource = NoteColumnSource;
   const [paneSources, setPaneSources] = useColumnData<SideNoteSource>(
     workspace,
@@ -527,116 +538,153 @@ export const TaskOverview = ({
           )}
         </header>
 
-        <TaskTags
-          api={api}
-          task={task}
-          onChanged={onChanged}
-          onManageTags={onManageTags}
+        <TaskTabs
+          value={tab}
+          onChange={(current) => setTabs(() => ({ current }))}
         />
 
-        {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
-        <TaskDescription
-          key={`description:${task.id}`}
-          api={api}
-          task={task}
-          onChanged={onChanged}
-        />
-
-        <TaskProgress api={api} task={task} onChanged={onChanged} />
-
-        {/* チェックリスト（#501）は閲覧モードでもその場で操作できる */}
-        <TaskChecklist
-          key={`checklist:${task.id}`}
-          api={api}
-          taskId={task.id}
-          revision={`${task.checklist.total}:${String(task.checklist.updatedAt)}`}
-          onChanged={onChanged}
-        />
-
-        {/* 推奨アクション（#437）は閲覧モードだけに出す。候補が無ければ欄ごと出さない */}
-        {!editing && (
-          <RecommendedActions
-            key={`recommendations:${task.id}`}
-            api={api}
-            taskId={task.id}
-            basis={JSON.stringify([
-              task.name,
-              task.description,
-              task.status,
-              task.progressNote,
-              threads[0]?.primary.updatedAt ?? null,
-            ])}
-            models={models}
-            onStarted={onStarted}
-            targets={sendTargets}
-          />
+        {tab === "visualizations" && (
+          <div
+            role="tabpanel"
+            id="task-panel-visualizations"
+            aria-labelledby="task-tab-visualizations"
+          >
+            <TaskVisualizations
+              api={api}
+              taskId={task.id}
+              revision={JSON.stringify([
+                threads.flatMap(({ branches }) =>
+                  branches.map((chat) => [chat.id, chat.updatedAt]),
+                ),
+                managerChat?.updatedAt,
+              ])}
+              onOpen={onOpenMessage}
+            />
+          </div>
         )}
 
-        <TaskLinks
-          key={`links:${task.id}`}
-          patterns={relatedLinkPatterns}
-          api={api}
-          taskId={task.id}
-          revision={`${String(task.updatedAt)}:${task.urlDraft?.status ?? ""}`}
-        />
-
-        <section aria-labelledby="task-threads" className="flex flex-col gap-3">
-          <h2
-            id="task-threads"
-            className="flex items-center gap-2 font-semibold text-base"
-          >
-            <MessageSquare className="size-4" />
-            最近のスレッド
-          </h2>
-          {recentThreads.length === 0 ? (
-            <p className="text-muted-foreground text-sm">
-              まだスレッドがありません。
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-1">
-              {recentThreads.map(({ groupId, chat, unread }) => (
-                <li key={groupId}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
-                    onClick={() => onOpenChat(chat.id)}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      {unread && <SidebarActivityDot />}
-                      <span className="truncate">
-                        {chat.title === "" ? "新しいスレッド" : chat.title}
-                      </span>
-                      {chat.archivedAt !== null && (
-                        <span className="shrink-0 text-muted-foreground text-xs">
-                          アーカイブ済み
-                        </span>
-                      )}
-                    </span>
-                    <span className="shrink-0 text-muted-foreground text-xs">
-                      {new Date(chat.updatedAt).toLocaleString("ja-JP")}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        {onOpenCloudThreads && (
-          <CloudThreadTaskList
+        {/* 編集中の入力を失わないよう、「図」を開いている間も外さずに隠す */}
+        <div
+          role="tabpanel"
+          id="task-panel-overview"
+          aria-labelledby="task-tab-overview"
+          hidden={tab !== "overview"}
+          className={tab === "overview" ? "flex flex-col gap-8" : undefined}
+        >
+          <TaskTags
             api={api}
             task={task}
-            refresh={cloudThreadsRevision}
-            onOpen={onOpenCloudThreads}
+            onChanged={onChanged}
+            onManageTags={onManageTags}
           />
-        )}
-        <TaskNotes
-          pages={notes}
-          openPageIds={stack.columns.flatMap((column) =>
-            column.kind === "page" ? [column.pageId] : [],
+
+          {/* 兄弟の key は重ねない（同じ key だと、タスクを切り替えたときに説明欄が 2 つ残る） */}
+          <TaskDescription
+            key={`description:${task.id}`}
+            api={api}
+            task={task}
+            onChanged={onChanged}
+          />
+
+          <TaskProgress api={api} task={task} onChanged={onChanged} />
+
+          {/* チェックリスト（#501）は閲覧モードでもその場で操作できる */}
+          <TaskChecklist
+            key={`checklist:${task.id}`}
+            api={api}
+            taskId={task.id}
+            revision={`${task.checklist.total}:${String(task.checklist.updatedAt)}`}
+            onChanged={onChanged}
+          />
+
+          {/* 推奨アクション（#437）は閲覧モードだけに出す。候補が無ければ欄ごと出さない */}
+          {!editing && (
+            <RecommendedActions
+              key={`recommendations:${task.id}`}
+              api={api}
+              taskId={task.id}
+              basis={JSON.stringify([
+                task.name,
+                task.description,
+                task.status,
+                task.progressNote,
+                threads[0]?.primary.updatedAt ?? null,
+              ])}
+              models={models}
+              onStarted={onStarted}
+              targets={sendTargets}
+            />
           )}
-          onOpen={(pageId) => openNote(pageId, MAIN_COLUMN)}
-        />
+
+          <TaskLinks
+            key={`links:${task.id}`}
+            patterns={relatedLinkPatterns}
+            api={api}
+            taskId={task.id}
+            revision={`${String(task.updatedAt)}:${task.urlDraft?.status ?? ""}`}
+          />
+
+          <section
+            aria-labelledby="task-threads"
+            className="flex flex-col gap-3"
+          >
+            <h2
+              id="task-threads"
+              className="flex items-center gap-2 font-semibold text-base"
+            >
+              <MessageSquare className="size-4" />
+              最近のスレッド
+            </h2>
+            {recentThreads.length === 0 ? (
+              <p className="text-muted-foreground text-sm">
+                まだスレッドがありません。
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-1">
+                {recentThreads.map(({ groupId, chat, unread }) => (
+                  <li key={groupId}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+                      onClick={() => onOpenChat(chat.id)}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        {unread && <SidebarActivityDot />}
+                        <span className="truncate">
+                          {chat.title === "" ? "新しいスレッド" : chat.title}
+                        </span>
+                        {chat.archivedAt !== null && (
+                          <span className="shrink-0 text-muted-foreground text-xs">
+                            アーカイブ済み
+                          </span>
+                        )}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground text-xs">
+                        {new Date(chat.updatedAt).toLocaleString("ja-JP")}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {onOpenCloudThreads && (
+            <CloudThreadTaskList
+              api={api}
+              task={task}
+              refresh={cloudThreadsRevision}
+              onOpen={onOpenCloudThreads}
+            />
+          )}
+          <TaskNotes
+            pages={notes}
+            openPageIds={stack.columns.flatMap((column) =>
+              column.kind === "page" ? [column.pageId] : [],
+            )}
+            onOpen={(pageId) => openNote(pageId, MAIN_COLUMN)}
+          />
+        </div>
       </div>
     </div>
   );
