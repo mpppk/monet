@@ -1613,7 +1613,7 @@ test("Desktop の関係図ツールの削除は利用者への確認を通る", 
   let prompts = 0;
   client.setRequestHandler("elicitation/create", ({ params }) => {
     expect(params).toMatchObject({
-      message: "関係図「対象図」を削除します。元に戻せません。",
+      message: "図「対象図」を削除します。元に戻せません。",
     });
     prompts++;
     return accept
@@ -1625,37 +1625,42 @@ test("Desktop の関係図ツールの削除は利用者への確認を通る", 
     await client.connect(clientTransport);
     const { tools } = await client.listTools();
     expect(
-      tools.find(({ name }) => name === "delete_relation_graph")?.annotations
+      tools.find(({ name }) => name === "delete_visualization")?.annotations
         ?.destructiveHint,
     ).toBe(true);
     const created = (await client.callTool({
-      name: "create_relation_graph",
+      name: "create_visualization",
       arguments: {
         task_id: task.id,
-        title: "対象図",
+        noteId: note.id,
         sources: [{ noteId: note.id }],
-        items: [
-          {
-            kind: "node",
-            id: "n",
-            label: "手元で決めたノード",
-            evidence: [{ noteId: note.id, quote: "根拠" }],
-            inferred: false,
-          },
-        ],
+        data: {
+          kind: "relation",
+          title: "対象図",
+          nodes: [
+            {
+              id: "n",
+              label: "手元で決めたノード",
+              evidence: [{ noteId: note.id, quote: "根拠" }],
+              inferred: false,
+            },
+          ],
+          edges: [],
+        },
       },
     })) as CallResult;
     expect(created.isError).not.toBe(true);
     const row = JSON.parse(created.content[0]?.text ?? "{}");
-    expect(row.items?.[0]?.label).toBe("手元で決めたノード");
+    expect(row.data?.nodes?.[0]?.label).toBe("手元で決めたノード");
     const remove = () =>
       client.callTool({
-        name: "delete_relation_graph",
+        name: "delete_visualization",
         arguments: {
           task_id: task.id,
+          noteId: note.id,
           id: row.id,
           title: row.title,
-          revision: row.revision,
+          expectedRevision: row.revision,
         },
       });
     expect(await remove()).toHaveProperty("isError", true);

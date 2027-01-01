@@ -176,3 +176,95 @@ test("フロー図を全画面から引用し、線と文章の質問をまと�
   await page.getByRole("button", { name: "引用元を表示" }).nth(1).click();
   await expect(chart.locator(".edgePaths [data-diagram-flash]")).toHaveCount(1);
 });
+
+test("visualize ツールで関係図を表示し、ノートに保存して関係図エディタで開ける", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  const api = async <T>(path: string, json: Record<string, unknown>) => {
+    const r = await page.request.post(`/orpc/${path}`, {
+      headers: { Authorization: "Bearer e2e-token" },
+      data: { json },
+    });
+    expect(r.ok(), await r.text()).toBe(true);
+    return ((await r.json()) as { json: T }).json;
+  };
+  await page.goto("/#token=e2e-token");
+  await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
+  const task = await api<{ id: string }>("tasks/create", {
+    name: "関係図 visualize 確認",
+  });
+  const note = await api<{ id: string }>("wiki/create", {
+    taskId: task.id,
+    title: "構成メモ",
+    aliases: [],
+    body: "概要",
+  });
+  const chat = await api<{ id: string }>("chats/create", {
+    taskId: task.id,
+    agent: "claude-code",
+  });
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
+  const composer = page.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("可視化の確認: 関係図");
+  await composer.press("Enter");
+  const figure = page.getByRole("figure", { name: "サービス構成図" });
+  await expect(figure).toBeVisible();
+  const chatWeb = figure.getByRole("button", { name: "Web UI" });
+  const chatApi = figure.getByRole("button", { name: "API サーバ" });
+  await expect(chatWeb).toBeVisible();
+  await expect(chatApi).toBeVisible();
+  await expect(figure.locator(".react-flow__edges path").first()).toBeVisible();
+  const chatWebBox = await chatWeb.boundingBox();
+  const chatApiBox = await chatApi.boundingBox();
+  expect(chatWebBox).not.toBeNull();
+  expect(chatApiBox).not.toBeNull();
+  if (chatWebBox && chatApiBox) {
+    expect(Math.abs(chatWebBox.x - chatApiBox.x)).toBeGreaterThan(100);
+  }
+  await figure.getByText("データを表示").click();
+  await expect(figure.getByRole("cell", { name: "oRPC で呼ぶ" })).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("relation-chat.png"),
+  });
+
+  await page.getByRole("button", { name: "図をノートに保存" }).click();
+  await page
+    .getByRole("combobox", { name: "保存先のノート" })
+    .selectOption(note.id);
+  await page.getByRole("button", { name: "ノートに追加", exact: true }).click();
+  await expect(page.getByText("ノートに追加しました。")).toBeVisible();
+
+  await page.goto(`/t/${task.id}/wiki/${note.id}#token=e2e-token`);
+  const embedded = page.getByRole("figure", { name: "サービス構成図" });
+  await expect(embedded).toBeVisible();
+  await expect(
+    embedded.locator(".react-flow__edges path").first(),
+  ).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("relation-note.png"),
+  });
+  await page.getByRole("button", { name: "関係図エディタで開く" }).click();
+  const editor = page.getByRole("region", { name: "ノートの関係図" });
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("textbox", { name: "図の名前" })).toHaveValue(
+    "サービス構成図",
+  );
+  const editorWeb = editor.getByRole("button", { name: "Web UI" });
+  const editorApi = editor.getByRole("button", { name: "API サーバ" });
+  await expect(editorWeb).toBeVisible();
+  await expect(editorApi).toBeVisible();
+  const editorWebBox = await editorWeb.boundingBox();
+  const editorApiBox = await editorApi.boundingBox();
+  expect(editorWebBox).not.toBeNull();
+  expect(editorApiBox).not.toBeNull();
+  if (editorWebBox && editorApiBox) {
+    expect(Math.abs(editorWebBox.x - editorApiBox.x)).toBeGreaterThan(100);
+  }
+  await page.screenshot({
+    path: testInfo.outputPath("relation-editor.png"),
+  });
+});

@@ -1,5 +1,9 @@
 import { TASK_TOOL_NAMES, taskToolLabel } from "../../task/tool-names.ts";
-import { WIKI_TOOL_NAMES, wikiToolLabel } from "../../wiki/tool-names.ts";
+import {
+  LEGACY_RELATION_GRAPH_TOOL_NAMES,
+  WIKI_TOOL_NAMES,
+  wikiToolLabel,
+} from "../../wiki/tool-names.ts";
 import { formatSuggestedTime } from "./date-time.ts";
 import { TASK_STATUS_LABELS } from "./task-status.ts";
 
@@ -42,6 +46,13 @@ export const summarizeToolInput = (
     }
     return "";
   };
+  const nestedTitle = () =>
+    typeof record.data === "object" &&
+    record.data !== null &&
+    "title" in record.data &&
+    typeof record.data.title === "string"
+      ? record.data.title
+      : "";
   switch (toolName) {
     case "Bash":
       return pick("command");
@@ -76,14 +87,19 @@ export const summarizeToolInput = (
     }
     case WIKI_TOOL_NAMES.updatePage:
       return pick("title", "id");
-    case WIKI_TOOL_NAMES.listGraphs:
+    case WIKI_TOOL_NAMES.listVisualizations:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.listGraphs:
       return pick("noteId");
-    case WIKI_TOOL_NAMES.readGraph:
+    case WIKI_TOOL_NAMES.readVisualization:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.readGraph:
       return pick("id");
-    case WIKI_TOOL_NAMES.createGraph:
-    case WIKI_TOOL_NAMES.editGraph:
-    case WIKI_TOOL_NAMES.deleteGraph:
-      return pick("title", "id");
+    case WIKI_TOOL_NAMES.createVisualization:
+    case WIKI_TOOL_NAMES.updateVisualization:
+    case WIKI_TOOL_NAMES.deleteVisualization:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.createGraph:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.editGraph:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.deleteGraph:
+      return pick("title") || nestedTitle() || pick("id");
     default:
       return pick("description", "file_path", "command", "url", "query");
   }
@@ -133,12 +149,22 @@ const RELATION_GRAPH_URL_RE =
   /^\/t\/[^/\s]+\/(?:wiki|environment-wiki)\/[^?\s]+\?graph=[^&\s#]+$/;
 
 const RELATION_GRAPH_LINK_TOOLS = new Set<string>([
-  WIKI_TOOL_NAMES.createGraph,
-  WIKI_TOOL_NAMES.editGraph,
-  WIKI_TOOL_NAMES.readGraph,
+  WIKI_TOOL_NAMES.createVisualization,
+  WIKI_TOOL_NAMES.updateVisualization,
+  WIKI_TOOL_NAMES.readVisualization,
+  LEGACY_RELATION_GRAPH_TOOL_NAMES.createGraph,
+  LEGACY_RELATION_GRAPH_TOOL_NAMES.editGraph,
+  LEGACY_RELATION_GRAPH_TOOL_NAMES.readGraph,
 ]);
 
-/** 関係図ツールの出力 JSON から、対象の関係図を開く内部リンクを取り出す。 */
+const RELATION_GRAPH_EDITED_TOOLS = new Set<string>([
+  WIKI_TOOL_NAMES.createVisualization,
+  WIKI_TOOL_NAMES.updateVisualization,
+  LEGACY_RELATION_GRAPH_TOOL_NAMES.createGraph,
+  LEGACY_RELATION_GRAPH_TOOL_NAMES.editGraph,
+]);
+
+/** 図ツールの出力 JSON から、対象の関係図を開く内部リンクを取り出す。 */
 export const extractRelationGraphLink = (
   toolName: string,
   output: unknown,
@@ -201,8 +227,8 @@ export const collectEditedRelationGraphLinks = (
     if (
       part.type !== "dynamic-tool" ||
       part.state !== "output-available" ||
-      (part.toolName !== WIKI_TOOL_NAMES.createGraph &&
-        part.toolName !== WIKI_TOOL_NAMES.editGraph)
+      part.toolName === undefined ||
+      !RELATION_GRAPH_EDITED_TOOLS.has(part.toolName)
     ) {
       continue;
     }

@@ -1,8 +1,15 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: Recorded chart data is immutable and can contain repeated labels.
-import { useId, useState } from "react";
-import { flowMermaid, type Visualization } from "../../chat/visualization.ts";
+import { useId, useMemo, useState } from "react";
+import {
+  flowMermaid,
+  type RelationVisualization,
+  relationToGraphItems,
+  type Visualization,
+} from "../../chat/visualization.ts";
+import { graphLayout } from "../../wiki/relation-graph.ts";
 import { originalFlowNodes } from "../lib/diagram-quote.ts";
 import { Markdown } from "./markdown.tsx";
+import { RelationFlowCanvas } from "./relation-flow-canvas.tsx";
 
 const colors = [
   "#2563eb",
@@ -17,6 +24,111 @@ const formatAxis = new Intl.NumberFormat("ja", {
   notation: "compact",
   maximumSignificantDigits: 3,
 });
+const noop = () => {};
+
+function RelationChart({ data }: { data: RelationVisualization }) {
+  const serialized = JSON.stringify(data);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: data の内容が同じなら再描画で React Flow の配置計測をリセットしない
+  const items = useMemo(() => {
+    const raw = relationToGraphItems(data);
+    const needsLayout = raw.some(
+      (item) =>
+        item.kind === "node" && (item.x === undefined || item.y === undefined),
+    );
+    if (!needsLayout) return raw;
+    const laidOut = new Map(
+      graphLayout(raw)
+        .filter((item) => item.kind === "node")
+        .map((item) => [item.id, item]),
+    );
+    return raw.map((item) => {
+      if (
+        item.kind !== "node" ||
+        (item.x !== undefined && item.y !== undefined)
+      )
+        return item;
+      const fallback = laidOut.get(item.id);
+      return fallback?.kind === "node"
+        ? { ...item, x: item.x ?? fallback.x, y: item.y ?? fallback.y }
+        : item;
+    });
+  }, [serialized]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: serialized で同一性を比較する
+  const nodeLabel = useMemo(
+    () => new Map(data.nodes.map((node) => [node.id, node.label])),
+    [serialized],
+  );
+  return (
+    <div className="space-y-2">
+      <div className="h-80 w-full overflow-hidden rounded border">
+        <RelationFlowCanvas
+          items={items}
+          readOnly
+          compact
+          onSelect={noop}
+          onMove={noop}
+          onConnect={noop}
+          onSelection={noop}
+        />
+      </div>
+      <details className="text-xs">
+        <summary className="cursor-pointer">データを表示</summary>
+        <div className="mt-1 space-y-2 overflow-x-auto">
+          <table className="w-full text-left">
+            <thead>
+              <tr>
+                <th scope="col">ノード</th>
+                <th scope="col" className="px-2">
+                  ID
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.nodes.map((node) => (
+                <tr key={node.id}>
+                  <th scope="row" className="font-normal">
+                    {node.label}
+                    {node.inferred ? "（推定）" : ""}
+                  </th>
+                  <td className="px-2 font-mono">{node.id}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {data.edges.length > 0 && (
+            <table className="w-full text-left">
+              <thead>
+                <tr>
+                  <th scope="col">起点</th>
+                  <th scope="col" className="px-2">
+                    関係
+                  </th>
+                  <th scope="col" className="px-2">
+                    終点
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.edges.map((edge, index) => (
+                  <tr key={edge.id ?? `${edge.from}-${edge.to}-${index}`}>
+                    <td>{nodeLabel.get(edge.from) ?? edge.from}</td>
+                    <td className="px-2">
+                      {edge.label || "→"}
+                      {edge.inferred ? "（推定）" : ""}
+                    </td>
+                    <td className="px-2">
+                      {nodeLabel.get(edge.to) ?? edge.to}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </details>
+    </div>
+  );
+}
 
 export function VisualizationCard({ data }: { data: Visualization }) {
   const titleId = useId();
@@ -35,6 +147,8 @@ export function VisualizationCard({ data }: { data: Visualization }) {
       </figcaption>
       {data.kind === "flow" ? (
         <Markdown text={`\`\`\`mermaid\n${flowMermaid(data)}\n\`\`\``} />
+      ) : data.kind === "relation" ? (
+        <RelationChart data={data} />
       ) : (
         <NumericChart data={data} />
       )}
@@ -45,7 +159,7 @@ export function VisualizationCard({ data }: { data: Visualization }) {
 function NumericChart({
   data,
 }: {
-  data: Exclude<Visualization, { kind: "flow" }>;
+  data: Exclude<Visualization, { kind: "flow" | "relation" }>;
 }) {
   const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
   const shown = data.series

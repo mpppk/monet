@@ -77,6 +77,7 @@ function resolve(db: QueryDb, wikiId: string, id: string, revision?: number) {
     deleted: resource.deleted,
     data: parsed.data,
     schemaVersion: version.schemaVersion,
+    relationSync: resource.relationSync ?? null,
     createdAt: resource.createdAt,
     updatedAt: resource.updatedAt,
   };

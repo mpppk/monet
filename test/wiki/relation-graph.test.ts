@@ -1,6 +1,10 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import { openDatabase } from "../../src/db/index.ts";
+import { MIGRATIONS, runMigrations } from "../../src/db/migrate.ts";
+import * as schema from "../../src/db/schema.ts";
 import {
   createTaskRepository,
   requireWikiId,
@@ -14,7 +18,7 @@ import {
   sourceRange,
 } from "../../src/wiki/relation-graph.ts";
 import { createRelationGraphService } from "../../src/wiki/relation-graph-service.ts";
-import { makeGraphToolHandlers } from "../../src/wiki/relation-graph-tools.ts";
+import { createWikiToolHandlers } from "../../src/wiki/tools.ts";
 
 const get = <T>(result: Result.Result<T, unknown>): T => {
   if (Result.isFailure(result)) throw result.error;
@@ -24,9 +28,8 @@ const setup = () => {
   const { db } = get(openDatabase(":memory:"));
   const wiki = createWikiRepository(db);
   const tasks = createTaskRepository(db);
-  const wikiId = get(
-    requireWikiId(get(tasks.createTask({ name: "図のテスト" }))),
-  );
+  const task = get(tasks.createTask({ name: "図のテスト" }));
+  const wikiId = get(requireWikiId(task));
   const a = get(
     wiki.createPage({
       wikiId,
@@ -99,6 +102,8 @@ const setup = () => {
     c,
     db,
     wiki,
+    tasks,
+    taskId: task.id,
     allowed,
     history,
     target,
@@ -367,29 +372,32 @@ test("会話の構成を保存し、位置を保って差分編集する。古�
 test("削除は確認を必須にし、確認中に図が変われば失敗する", async () => {
   const s = setup();
   const graph = await s.create();
-  const input = { id: graph.id, title: graph.title, revision: graph.revision };
+  const input = {
+    noteId: s.a.id,
+    id: graph.id,
+    title: graph.title,
+    expectedRevision: graph.revision,
+  };
   const signal = new AbortController().signal;
   const deps = {
-    service: s.service,
-    getAllowed: () => Result.succeed(s.allowed),
-    taskId: "test",
+    wiki: s.wiki,
+    tasks: s.tasks,
+    relationGraphs: s.service,
   };
-  const withoutConfirm = makeGraphToolHandlers(deps);
-  expect(await withoutConfirm.deleteGraph(input, signal)).toHaveProperty(
-    "isError",
-    true,
-  );
-  const declined = makeGraphToolHandlers({
-    ...deps,
-    confirm: async () => false,
+  const withoutConfirm = createWikiToolHandlers(deps, { taskId: s.taskId });
+  expect(
+    Result.isFailure(await withoutConfirm.deleteVisualization(input, signal)),
+  ).toBe(true);
+  const declined = createWikiToolHandlers(deps, {
+    taskId: s.taskId,
+    confirmVisualizationDelete: async () => false,
   });
-  expect(await declined.deleteGraph(input, signal)).toHaveProperty(
-    "isError",
-    true,
-  );
-  const racing = makeGraphToolHandlers({
-    ...deps,
-    confirm: async () => {
+  expect(
+    Result.isFailure(await declined.deleteVisualization(input, signal)),
+  ).toBe(true);
+  const racing = createWikiToolHandlers(deps, {
+    taskId: s.taskId,
+    confirmVisualizationDelete: async () => {
       get(
         s.service.edit(
           graph.id,
@@ -402,20 +410,29 @@ test("削除は確認を必須にし、確認中に図が変われば失敗す�
       return true;
     },
   });
-  expect(await racing.deleteGraph(input, signal)).toHaveProperty(
-    "isError",
-    true,
-  );
-  const allowed = makeGraphToolHandlers({ ...deps, confirm: async () => true });
   expect(
-    await allowed.deleteGraph(
-      { ...input, title: "違う名前", revision: 2 },
-      signal,
+    Result.isFailure(await racing.deleteVisualization(input, signal)),
+  ).toBe(true);
+  const allowed = createWikiToolHandlers(deps, {
+    taskId: s.taskId,
+    confirmVisualizationDelete: async () => true,
+  });
+  expect(
+    Result.isFailure(
+      await allowed.deleteVisualization(
+        { ...input, title: "違う名前", expectedRevision: 2 },
+        signal,
+      ),
     ),
-  ).toHaveProperty("isError", true);
+  ).toBe(true);
   expect(
-    await allowed.deleteGraph({ ...input, revision: 2 }, signal),
-  ).not.toHaveProperty("isError");
+    Result.isSuccess(
+      await allowed.deleteVisualization(
+        { ...input, expectedRevision: 2 },
+        signal,
+      ),
+    ),
+  ).toBe(true);
   expect(get(s.service.list(s.a.id, s.allowed))).toEqual([]);
   expect(get(s.service.list(s.b.id, s.allowed))).toEqual([]);
   expect(get(s.wiki.getPage(s.a.id)).body).toBe(s.a.body);
@@ -447,4 +464,112 @@ test("マージ元を参照する関係図は元の根拠を保持し、転送�
       await s.service.preview(graph.id, graph.revision, "notes", s.allowed),
     ),
   ).toBe(true);
+});
+
+test("0085 マイグレーションで既存の note_relation_graphs が visualization_resources へ移行される", () => {
+  const sqlite = new Database(":memory:");
+  try {
+    sqlite.exec("PRAGMA foreign_keys = ON;");
+    const before = MIGRATIONS.filter(
+      (m) => m.name !== "0085_unify_relation_visualizations",
+    );
+    runMigrations(sqlite, before);
+    const now = Date.now();
+    sqlite
+      .query("INSERT INTO wikis (id, name, created_at) VALUES (?, ?, ?)")
+      .run("w1", "Wiki", now);
+    sqlite
+      .query(
+        "INSERT INTO wiki_pages (id, wiki_id, title, aliases, body, origin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run("p1", "w1", "目標", "[]", "登録率30%", "manual", now, now);
+    const graphId = crypto.randomUUID();
+    const legacyState = {
+      sources: [{ noteId: "p1" }],
+      items: [
+        {
+          kind: "node",
+          id: "n1",
+          label: "登録率30%",
+          x: 16,
+          y: 18,
+          evidence: [{ noteId: "p1", quote: "登録率30%" }],
+          inferred: false,
+        },
+        {
+          kind: "node",
+          id: "n2",
+          label: "改善施策",
+          x: 336,
+          y: 18,
+          evidence: [],
+          inferred: true,
+        },
+        {
+          kind: "edge",
+          id: "e1",
+          from: "n2",
+          to: "n1",
+          label: "改善する",
+          evidence: [],
+          inferred: true,
+        },
+      ],
+      baseline: [],
+      reviewedVersions: { p1: "hash-1" },
+    };
+    sqlite
+      .query(
+        "INSERT INTO note_relation_graphs (id, title, revision, state) VALUES (?, ?, ?, ?)",
+      )
+      .run(graphId, "移行対象の関係図", 2, JSON.stringify(legacyState));
+
+    const applied = runMigrations(sqlite);
+    expect(applied).toEqual(["0085_unify_relation_visualizations"]);
+
+    const db = drizzle(sqlite, { schema });
+    const wiki = createWikiRepository(db);
+    const visual = get(wiki.getVisualization("w1", graphId));
+    expect(visual.revision).toBe(2);
+    expect(visual.data).toEqual({
+      kind: "relation",
+      title: "移行対象の関係図",
+      nodes: [
+        {
+          id: "n1",
+          label: "登録率30%",
+          x: 16,
+          y: 18,
+          evidence: [{ noteId: "p1", quote: "登録率30%" }],
+          inferred: false,
+        },
+        {
+          id: "n2",
+          label: "改善施策",
+          x: 336,
+          y: 18,
+          evidence: [],
+          inferred: true,
+        },
+      ],
+      edges: [
+        {
+          id: "e1",
+          from: "n2",
+          to: "n1",
+          label: "改善する",
+          evidence: [],
+          inferred: true,
+        },
+      ],
+    });
+    expect(visual.relationSync?.sources).toEqual([{ noteId: "p1" }]);
+    const service = createRelationGraphService(db, async () => "[]");
+    const loaded = get(service.get(graphId, new Set(["p1"])));
+    expect(loaded.title).toBe("移行対象の関係図");
+    expect(loaded.revision).toBe(2);
+    expect(loaded.state.items).toHaveLength(3);
+  } finally {
+    sqlite.close();
+  }
 });

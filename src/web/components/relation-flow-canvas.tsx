@@ -13,6 +13,7 @@ import {
   type NodeProps,
   Position,
   ReactFlow,
+  ReactFlowProvider,
 } from "@xyflow/react";
 import { useMemo, useState } from "react";
 import type { GraphItem } from "../../wiki/relation-graph.ts";
@@ -290,6 +291,7 @@ export function RelationFlowCanvas({
   items,
   selected,
   readOnly,
+  compact = false,
   onSelect,
   onMove,
   onConnect,
@@ -298,13 +300,14 @@ export function RelationFlowCanvas({
   items: GraphItem[];
   selected?: string | undefined;
   readOnly: boolean;
+  compact?: boolean | undefined;
   onSelect: (id: string | undefined) => void;
   onMove: (positions: Record<string, { x: number; y: number }>) => void;
   onConnect: (connection: Connection) => void;
   onSelection: (ids: string[]) => void;
 }) {
   const [multi, setMulti] = useState<Set<string>>(new Set());
-  const [miniMap, setMiniMap] = useState(true);
+  const [miniMap, setMiniMap] = useState(!compact);
   const selection = useMemo(() => {
     const ids = new Set(multi);
     if (selected !== undefined) ids.add(selected);
@@ -319,95 +322,99 @@ export function RelationFlowCanvas({
     [items, selection],
   );
   return (
-    <section
-      className="relative min-h-0 h-full w-full min-w-0 bg-background relation-flow-canvas"
-      aria-label="関係図キャンバス"
-    >
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
-        elevateEdgesOnSelect={false}
-        fitView
-        fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
-        minZoom={0.15}
-        maxZoom={2.5}
-        nodesDraggable={!readOnly}
-        nodesConnectable={!readOnly}
-        deleteKeyCode={null}
-        multiSelectionKeyCode="Shift"
-        selectionKeyCode="Shift"
-        onNodeClick={(_, node) => onSelect(node.id)}
-        onSelectionChange={({ nodes, edges }) =>
-          onSelection([...nodes, ...edges].map((element) => element.id))
-        }
-        onEdgeClick={(_, edge) => onSelect(edge.id)}
-        onPaneClick={() => {
-          setMulti(new Set());
-          onSelect(undefined);
-        }}
-        onNodesChange={(changes) => {
-          const positions: Record<string, { x: number; y: number }> = {};
-          const selectedChanges = changes.getByType("select");
-          if (selectedChanges.length)
-            setMulti((previous) => {
-              const next = new Set(previous);
-              for (const change of selectedChanges) {
-                if (change.selected) next.add(change.id);
-                else next.delete(change.id);
-              }
-              return next;
-            });
-          if (!readOnly) {
-            for (const change of changes)
-              if (change.type === "position" && change.position) {
-                positions[change.id] = {
-                  x: boundedPosition(change.position.x),
-                  y: boundedPosition(change.position.y),
-                };
-              }
-            if (Object.keys(positions).length) onMove(positions);
-          }
-        }}
-        onEdgesChange={(changes) => {
-          const selectedChanges = changes.getByType("select");
-          if (selectedChanges.length)
-            setMulti((previous) => {
-              const next = new Set(previous);
-              for (const change of selectedChanges) {
-                if (change.selected) next.add(change.id);
-                else next.delete(change.id);
-              }
-              return next;
-            });
-        }}
-        {...(readOnly ? {} : { onConnect })}
-        selectionOnDrag={false}
+    <ReactFlowProvider>
+      <section
+        className="relative min-h-0 h-full w-full min-w-0 bg-background relation-flow-canvas"
+        aria-label="関係図キャンバス"
       >
-        <Background gap={24} size={1} />
-        <Controls
-          showInteractive={false}
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          elevateEdgesOnSelect={false}
+          fitView
           fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
-          aria-label="拡大縮小と全体表示"
-        />
-        {miniMap && (
-          <MiniMap
-            pannable
-            zoomable
-            style={{ width: 140, height: 90 }}
-            className="!rounded-md !border !border-border !shadow-sm max-md:!hidden"
+          minZoom={0.15}
+          maxZoom={2.5}
+          nodesDraggable={!readOnly}
+          nodesConnectable={!readOnly}
+          deleteKeyCode={null}
+          multiSelectionKeyCode="Shift"
+          selectionKeyCode="Shift"
+          onNodeClick={(_, node) => onSelect(node.id)}
+          onSelectionChange={({ nodes, edges }) =>
+            onSelection([...nodes, ...edges].map((element) => element.id))
+          }
+          onEdgeClick={(_, edge) => onSelect(edge.id)}
+          onPaneClick={() => {
+            setMulti(new Set());
+            onSelect(undefined);
+          }}
+          onNodesChange={(changes) => {
+            const positions: Record<string, { x: number; y: number }> = {};
+            const selectedChanges = changes.getByType("select");
+            if (selectedChanges.length)
+              setMulti((previous) => {
+                const next = new Set(previous);
+                for (const change of selectedChanges) {
+                  if (change.selected) next.add(change.id);
+                  else next.delete(change.id);
+                }
+                return next;
+              });
+            if (!readOnly) {
+              for (const change of changes)
+                if (change.type === "position" && change.position) {
+                  positions[change.id] = {
+                    x: boundedPosition(change.position.x),
+                    y: boundedPosition(change.position.y),
+                  };
+                }
+              if (Object.keys(positions).length) onMove(positions);
+            }
+          }}
+          onEdgesChange={(changes) => {
+            const selectedChanges = changes.getByType("select");
+            if (selectedChanges.length)
+              setMulti((previous) => {
+                const next = new Set(previous);
+                for (const change of selectedChanges) {
+                  if (change.selected) next.add(change.id);
+                  else next.delete(change.id);
+                }
+                return next;
+              });
+          }}
+          {...(readOnly ? {} : { onConnect })}
+          selectionOnDrag={false}
+        >
+          <Background gap={24} size={1} />
+          <Controls
+            showInteractive={false}
+            fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
+            aria-label="拡大縮小と全体表示"
           />
+          {!compact && miniMap && (
+            <MiniMap
+              pannable
+              zoomable
+              style={{ width: 140, height: 90 }}
+              className="!rounded-md !border !border-border !shadow-sm max-md:!hidden"
+            />
+          )}
+        </ReactFlow>
+        {!compact && (
+          <button
+            type="button"
+            className="absolute top-2 right-2 z-10 rounded-md border bg-card px-2 py-1 text-xs shadow-sm"
+            aria-pressed={miniMap}
+            onClick={() => setMiniMap(!miniMap)}
+          >
+            {miniMap ? "ミニマップを隠す" : "ミニマップを表示"}
+          </button>
         )}
-      </ReactFlow>
-      <button
-        type="button"
-        className="absolute top-2 right-2 z-10 rounded-md border bg-card px-2 py-1 text-xs shadow-sm"
-        aria-pressed={miniMap}
-        onClick={() => setMiniMap(!miniMap)}
-      >
-        {miniMap ? "ミニマップを隠す" : "ミニマップを表示"}
-      </button>
-    </section>
+      </section>
+    </ReactFlowProvider>
   );
 }

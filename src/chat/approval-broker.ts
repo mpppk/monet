@@ -323,7 +323,7 @@ export const createApprovalBroker = (
         // Claude in Chrome の添付は、外のファイルがあれば自動で許可しない（ツールの側で断られるため。#513）
         const autoAllowed =
           toolName !== ELICITATION_TOOL &&
-          toolName !== WIKI_TOOL_NAMES.deleteGraph &&
+          toolName !== WIKI_TOOL_NAMES.deleteVisualization &&
           options.autoAllow?.(chatId, toolName, input) === true &&
           !(toolName === CHROME_FILE_UPLOAD_TOOL && grantable.length > 0);
         if (autoAllowed) {

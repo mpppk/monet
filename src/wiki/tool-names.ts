@@ -18,6 +18,11 @@ export const WIKI_TOOL_NAMES = {
   readVisualization: toolName("read_visualization"),
   createVisualization: toolName("create_visualization"),
   updateVisualization: toolName("update_visualization"),
+  deleteVisualization: toolName("delete_visualization"),
+} as const;
+
+/** 旧バージョンの会話履歴に残る関係図ツール名（表示互換のためだけに残す）。 */
+export const LEGACY_RELATION_GRAPH_TOOL_NAMES = {
   listGraphs: toolName("list_relation_graphs"),
   readGraph: toolName("read_relation_graph"),
   createGraph: toolName("create_relation_graph"),
@@ -31,8 +36,6 @@ export const WIKI_READ_TOOL_NAMES: readonly string[] = [
   WIKI_TOOL_NAMES.readPage,
   WIKI_TOOL_NAMES.listVisualizations,
   WIKI_TOOL_NAMES.readVisualization,
-  WIKI_TOOL_NAMES.listGraphs,
-  WIKI_TOOL_NAMES.readGraph,
 ];
 
 /** ノートを作成・更新・編集するツール。完了時に開いているノートへ即座に反映する（#646）。 */
@@ -63,15 +66,17 @@ export const wikiToolLabel = (name: string): string | undefined => {
       return "Wiki: 図を新規保存";
     case WIKI_TOOL_NAMES.updateVisualization:
       return "Wiki: 図を更新";
-    case WIKI_TOOL_NAMES.listGraphs:
+    case WIKI_TOOL_NAMES.deleteVisualization:
+      return "Wiki: 図を削除";
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.listGraphs:
       return "Wiki: 関係図の一覧";
-    case WIKI_TOOL_NAMES.readGraph:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.readGraph:
       return "Wiki: 関係図を読む";
-    case WIKI_TOOL_NAMES.createGraph:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.createGraph:
       return "Wiki: 関係図を作成";
-    case WIKI_TOOL_NAMES.editGraph:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.editGraph:
       return "Wiki: 関係図を編集";
-    case WIKI_TOOL_NAMES.deleteGraph:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.deleteGraph:
       return "Wiki: 関係図を削除";
     default:
       return undefined;

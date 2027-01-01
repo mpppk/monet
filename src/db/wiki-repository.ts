@@ -11,7 +11,7 @@ import type { VisualizationExport } from "../wiki/visualization-export.ts";
 import { DatabaseError } from "./chat-repository.ts";
 import type { Db } from "./index.ts";
 import {
-  noteRelationGraphs,
+  visualizationResources,
   type WikiPageQaRow,
   type WikiPageRow,
   type WikiScope,
@@ -140,11 +140,17 @@ const mergePlan = (
     );
   const sourceIds = new Set(activeNoteIds(db, source.id));
   const graphCount = db
-    .select()
-    .from(noteRelationGraphs)
+    .select({
+      deleted: visualizationResources.deleted,
+      relationSync: visualizationResources.relationSync,
+    })
+    .from(visualizationResources)
     .all()
-    .filter(({ state }) =>
-      state.sources.some(({ noteId }) => sourceIds.has(noteId)),
+    .filter(
+      ({ deleted, relationSync }) =>
+        !deleted &&
+        relationSync != null &&
+        relationSync.sources.some(({ noteId }) => sourceIds.has(noteId)),
     ).length;
   return {
     source,

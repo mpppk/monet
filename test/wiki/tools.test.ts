@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { createApprovalBroker } from "../../src/chat/approval-broker.ts";
+import { createRelationGraphService } from "../../src/wiki/relation-graph-service.ts";
 import { WIKI_TOOL_NAMES, wikiToolLabel } from "../../src/wiki/tool-names.ts";
 import {
   createWikiToolHandlers,
@@ -320,4 +321,113 @@ test("AI はノートの所属内で図リソースを新規作成し、版を�
   ).toBe("AIの図");
   Result.unwrap(handlers.updatePage({ id: page.id, body: created.markdown }));
   expect(Result.unwrap(wiki.getPage(page.id)).body).toBe(created.markdown);
+});
+
+test("AI は create_visualization / update_visualization で出典付き関係図を作成・差分更新できる", async () => {
+  const ctx = createTestContext();
+  const task = Result.unwrap(ctx.tasks.createTask({ name: "関係図統合" }));
+  const wikiId = task.wikiId ?? task.id;
+  const page = Result.unwrap(
+    ctx.wiki.createPage({
+      wikiId,
+      title: "決済設計",
+      aliases: [],
+      body: "決済 API は冪等性キーで重複実行を防ぐ。",
+    }),
+  );
+  const relationGraphs = createRelationGraphService(ctx.db, async () => "[]");
+  const handlers = createWikiToolHandlers(
+    { wiki: ctx.wiki, tasks: ctx.tasks, relationGraphs },
+    { taskId: task.id, confirmVisualizationDelete: async () => true },
+  );
+  const created = JSON.parse(
+    Result.unwrap(
+      handlers.createVisualization({
+        noteId: page.id,
+        sources: [{ noteId: page.id }],
+        data: {
+          kind: "relation",
+          title: "決済の関係図",
+          nodes: [
+            {
+              id: "api",
+              label: "決済 API",
+              evidence: [{ noteId: page.id, quote: "決済 API" }],
+            },
+            {
+              id: "key",
+              label: "冪等性キー",
+              evidence: [{ noteId: page.id, quote: "冪等性キー" }],
+            },
+          ],
+          edges: [{ id: "e1", from: "api", to: "key", label: "利用する" }],
+        },
+      }),
+    ),
+  );
+  expect(created.markdown).toContain("monet:visualization/");
+  expect(created.url).toContain(`?graph=${created.id}`);
+  expect(created.sources).toHaveLength(1);
+
+  const updated = JSON.parse(
+    Result.unwrap(
+      handlers.updateVisualization({
+        noteId: page.id,
+        id: created.id,
+        expectedRevision: created.revision,
+        title: "決済の関係図（更新）",
+        changes: [
+          {
+            op: "put",
+            item: {
+              kind: "node",
+              id: "api",
+              label: "決済 API v2",
+              evidence: [{ noteId: page.id, quote: "決済 API" }],
+              inferred: false,
+            },
+          },
+        ],
+      }),
+    ),
+  );
+  expect(updated.revision).toBe(2);
+  expect(updated.title).toBe("決済の関係図（更新）");
+  expect(updated.data.nodes[0]?.label).toBe("決済 API v2");
+
+  const listed = JSON.parse(
+    Result.unwrap(handlers.listVisualizations({ noteId: page.id })),
+  );
+  expect(listed).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: created.id,
+        kind: "relation",
+        title: "決済の関係図（更新）",
+      }),
+    ]),
+  );
+
+  const read = JSON.parse(
+    Result.unwrap(
+      handlers.readVisualization({ noteId: page.id, id: created.id }),
+    ),
+  );
+  expect(read.url).toContain(`?graph=${created.id}`);
+  expect(read.graphChanged).toBe(true);
+
+  const deleted = JSON.parse(
+    Result.unwrap(
+      await handlers.deleteVisualization(
+        {
+          noteId: page.id,
+          id: created.id,
+          expectedRevision: updated.revision,
+          title: updated.title,
+        },
+        new AbortController().signal,
+      ),
+    ),
+  );
+  expect(deleted.id).toBe(created.id);
 });

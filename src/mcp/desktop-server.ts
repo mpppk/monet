@@ -23,13 +23,13 @@ import {
   type RelationGraphService,
 } from "../wiki/relation-graph-service.ts";
 import {
-  graphCreateInput,
-  graphDeleteInput,
-  graphEditInput,
-  graphListInput,
-  graphReadInput,
-} from "../wiki/relation-graph-tools.ts";
-import { createWikiToolHandlers } from "../wiki/tools.ts";
+  createWikiToolHandlers,
+  visualizationCreateInput,
+  visualizationDeleteInput,
+  visualizationListInput,
+  visualizationReadInput,
+  visualizationUpdateInput,
+} from "../wiki/tools.ts";
 /**
  * Claude Desktop がローカル MCP サーバとして起動する、monet の stdio の入口（`monet mcp`、#212）。
  * monet の通常起動と同じ DB を開き、Wiki とタスクのツールを公開する。Web UI を開いていなくても、
@@ -1162,7 +1162,7 @@ export const createDesktopMcpServer = (
   );
   if (deps.relationGraphs !== undefined) {
     const relationGraphs = deps.relationGraphs;
-    const graphs = (
+    const visuals = (
       id: string,
       elicitInput = server.server.elicitInput.bind(server.server),
     ) =>
@@ -1171,18 +1171,18 @@ export const createDesktopMcpServer = (
         {
           taskId: id,
           actor: "claude_desktop",
-          confirmGraphDelete: async (input, signal) => {
+          confirmVisualizationDelete: async (input, signal) => {
             try {
               const response = await elicitInput(
                 {
                   mode: "form",
-                  message: `関係図「${input.title}」を削除します。元に戻せません。`,
+                  message: `図「${input.title}」を削除します。元に戻せません。`,
                   requestedSchema: {
                     type: "object",
                     properties: {
                       confirm: {
                         type: "boolean",
-                        title: "この関係図を削除する",
+                        title: "この図を削除する",
                       },
                     },
                     required: ["confirm"],
@@ -1202,62 +1202,69 @@ export const createDesktopMcpServer = (
         },
       );
     server.registerTool(
-      "list_relation_graphs",
+      "list_visualizations",
       {
-        description: "タスクから参照できるノートの関係図を一覧する。",
+        description:
+          "指定ノートの所属Wikiに保存された図（棒・折れ線・フロー・関係図）を一覧する。",
         inputSchema: z.object({
           task_id: z.string().min(1),
-          ...graphListInput,
+          ...visualizationListInput,
         }),
         annotations: READ_ONLY,
       },
-      ({ task_id, ...input }) => graphs(task_id).listGraphs(input),
+      ({ task_id, ...input }) =>
+        toResult(visuals(task_id).listVisualizations(input)),
     );
     server.registerTool(
-      "read_relation_graph",
+      "read_visualization",
       {
-        description: "関係図のノード、線、根拠、版を読む。",
+        description:
+          "保存済みの図（棒・折れ線・フロー・関係図のノード・線・根拠・版）を読む。",
         inputSchema: z.object({
           task_id: z.string().min(1),
-          ...graphReadInput,
+          ...visualizationReadInput,
         }),
         annotations: READ_ONLY,
       },
-      ({ task_id, ...input }) => graphs(task_id).readGraph(input),
+      ({ task_id, ...input }) =>
+        toResult(visuals(task_id).readVisualization(input)),
     );
     server.registerTool(
-      "create_relation_graph",
+      "create_visualization",
       {
         description:
-          "参照するノートとノード・線を指定して関係図を保存する。会話内だけなら visualize を使う。",
+          "独立した図リソース（棒・折れ線・フロー・関係図）を新規保存する。関係図で出典ノートと連携するときは sources を指定する。",
         inputSchema: z.object({
           task_id: z.string().min(1),
-          ...graphCreateInput,
+          ...visualizationCreateInput,
         }),
         annotations: WRITE,
       },
-      ({ task_id, ...input }) => graphs(task_id).createGraph(input),
+      ({ task_id, ...input }) =>
+        toResult(visuals(task_id).createVisualization(input)),
     );
     server.registerTool(
-      "edit_relation_graph",
+      "update_visualization",
       {
-        description: "最新版の関係図を読み、差分だけを更新する。",
+        description:
+          "最新版を読み、data で全体更新、または関係図では changes（put/remove の差分）で図を更新する。",
         inputSchema: z.object({
           task_id: z.string().min(1),
-          ...graphEditInput,
+          ...visualizationUpdateInput,
         }),
         annotations: WRITE,
       },
-      ({ task_id, ...input }) => graphs(task_id).editGraph(input),
+      ({ task_id, ...input }) =>
+        toResult(visuals(task_id).updateVisualization(input)),
     );
     server.registerTool(
-      "delete_relation_graph",
+      "delete_visualization",
       {
         description:
-          "利用者が依頼したときのみ関係図の削除を確認する。元に戻せない。",
+          "利用者が依頼したときのみ図の削除を確認する。元に戻せない。",
         inputSchema: z.object({
           task_id: z.string().min(1),
-          ...graphDeleteInput,
+          ...visualizationDeleteInput,
         }),
         annotations: {
           readOnlyHint: false,
@@ -1265,10 +1272,12 @@ export const createDesktopMcpServer = (
           openWorldHint: false,
         },
       },
-      ({ task_id, ...input }, context) =>
-        graphs(task_id, context.mcpReq.elicitInput).deleteGraph(
-          input,
-          context.mcpReq.signal,
+      async ({ task_id, ...input }, context) =>
+        toResult(
+          await visuals(
+            task_id,
+            context.mcpReq.elicitInput,
+          ).deleteVisualization(input, context.mcpReq.signal),
         ),
     );
   }

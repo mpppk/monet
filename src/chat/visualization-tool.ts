@@ -15,9 +15,9 @@ export const createVisualizationServer = () =>
     tools: [
       tool(
         VISUALIZATION_TOOL,
-        "Show an inline visual only when the user explicitly asks for a chart, diagram, or visualization. Give a brief introduction, call this tool, then explain the result. Use bar or line with categories, series {name, values}, and optional unit, or flow with nodes {id, label} and edges {from, to}. Do not invent values.",
+        "Show an inline visual only when the user explicitly asks for a chart, diagram, relation graph, or visualization. Give a brief introduction, call this tool, then explain the result. Use bar or line with categories, series {name, values}, and optional unit; flow with nodes {id, label} and edges {from, to}; or relation with nodes {id, label, x?, y?, evidence?, inferred?} and edges {id?, from, to, label?, evidence?, inferred?} for interactive relationship or architecture diagrams. Do not invent values.",
         {
-          kind: z.enum(["bar", "line", "flow"]),
+          kind: z.enum(["bar", "line", "flow", "relation"]),
           title: z.string(),
           categories: z.array(z.string()).optional(),
           series: z
@@ -25,10 +25,32 @@ export const createVisualizationServer = () =>
             .optional(),
           unit: z.string().optional(),
           nodes: z
-            .array(z.object({ id: z.string(), label: z.string() }))
+            .array(
+              z.object({
+                id: z.string(),
+                label: z.string(),
+                x: z.number().optional(),
+                y: z.number().optional(),
+                evidence: z
+                  .array(z.object({ noteId: z.string(), quote: z.string() }))
+                  .optional(),
+                inferred: z.boolean().optional(),
+              }),
+            )
             .optional(),
           edges: z
-            .array(z.object({ from: z.string(), to: z.string() }))
+            .array(
+              z.object({
+                id: z.string().optional(),
+                from: z.string(),
+                to: z.string(),
+                label: z.string().optional(),
+                evidence: z
+                  .array(z.object({ noteId: z.string(), quote: z.string() }))
+                  .optional(),
+                inferred: z.boolean().optional(),
+              }),
+            )
             .optional(),
         },
         async (input) => {

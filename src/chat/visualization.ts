@@ -6,6 +6,29 @@ export const VISUALIZATION_WIRE_NAME = `mcp__${VISUALIZATION_SERVER}__${VISUALIZ
 export const VISUALIZATION_OK = "monet-visualization:v1";
 
 const label = z.string().trim().min(1).max(120);
+const relationTitle = z.string().trim().min(1).max(200);
+const relationId = z.string().min(1).max(100);
+const relationCoordinate = z.number().int().min(0).max(12_000);
+const relationCitationSchema = z.strictObject({
+  noteId: relationId,
+  quote: z.string().min(1).max(2000),
+});
+export const relationNodeSchema = z.strictObject({
+  id: relationId,
+  label: z.string().trim().min(1).max(200),
+  x: relationCoordinate.optional(),
+  y: relationCoordinate.optional(),
+  evidence: z.array(relationCitationSchema).max(8).optional(),
+  inferred: z.boolean().optional(),
+});
+export const relationEdgeSchema = z.strictObject({
+  id: relationId.optional(),
+  from: relationId,
+  to: relationId,
+  label: z.string().max(200).optional(),
+  evidence: z.array(relationCitationSchema).max(8).optional(),
+  inferred: z.boolean().optional(),
+});
 const chartFields = {
   categories: z.array(label).min(1).max(40),
   series: z
@@ -33,6 +56,12 @@ export const visualizationSchema = z
         .max(30),
       edges: z.array(z.strictObject({ from: label, to: label })).max(60),
     }),
+    z.strictObject({
+      kind: z.literal("relation"),
+      title: relationTitle,
+      nodes: z.array(relationNodeSchema).min(1).max(150),
+      edges: z.array(relationEdgeSchema).max(150),
+    }),
   ])
   .refine(
     (data) => {
@@ -43,17 +72,132 @@ export const visualizationSchema = z
           data.edges.every((edge) => ids.has(edge.from) && ids.has(edge.to))
         );
       }
+      if (data.kind === "relation") {
+        if (data.nodes.length + data.edges.length > 150) return false;
+        const nodeIds = new Set(data.nodes.map((node) => node.id));
+        if (nodeIds.size !== data.nodes.length) return false;
+        const allIds = new Set(nodeIds);
+        for (const edge of data.edges) {
+          if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) return false;
+          if (edge.id !== undefined) {
+            if (allIds.has(edge.id)) return false;
+            allIds.add(edge.id);
+          }
+        }
+        return true;
+      }
       return data.series.every(
         (series) => series.values.length === data.categories.length,
       );
     },
     {
       message:
-        "系列の値とカテゴリの数を揃え、辺には存在するノードIDを指定してください。",
+        "系列の値とカテゴリの数を揃え、辺には存在するノードIDと重複しない要素IDを指定してください。",
     },
   );
 
 export type Visualization = z.infer<typeof visualizationSchema>;
+export type RelationVisualization = Extract<
+  Visualization,
+  { kind: "relation" }
+>;
+export type RelationCitation = z.infer<typeof relationCitationSchema>;
+export type RelationItem =
+  | {
+      kind: "node";
+      id: string;
+      label: string;
+      evidence: RelationCitation[];
+      inferred: boolean;
+      x?: number | undefined;
+      y?: number | undefined;
+    }
+  | {
+      kind: "edge";
+      id: string;
+      label: string;
+      from: string;
+      to: string;
+      evidence: RelationCitation[];
+      inferred: boolean;
+    };
+
+/** relation 形式の図データを関係図キャンバスの要素配列へ変換する。 */
+export const relationToGraphItems = (
+  data: RelationVisualization,
+): RelationItem[] => {
+  const usedIds = new Set<string>();
+  const nodes: RelationItem[] = data.nodes.map((node) => {
+    usedIds.add(node.id);
+    return {
+      kind: "node",
+      id: node.id,
+      label: node.label,
+      evidence: node.evidence ?? [],
+      inferred: node.inferred ?? false,
+      ...(node.x !== undefined ? { x: node.x } : {}),
+      ...(node.y !== undefined ? { y: node.y } : {}),
+    };
+  });
+  for (const edge of data.edges) {
+    if (edge.id !== undefined) usedIds.add(edge.id);
+  }
+  let autoIndex = 0;
+  const nextEdgeId = () => {
+    while (usedIds.has(`e${autoIndex}`)) autoIndex += 1;
+    const id = `e${autoIndex}`;
+    usedIds.add(id);
+    autoIndex += 1;
+    return id;
+  };
+  const edges: RelationItem[] = data.edges.map((edge) => ({
+    kind: "edge",
+    id: edge.id ?? nextEdgeId(),
+    from: edge.from,
+    to: edge.to,
+    label: edge.label ?? "",
+    evidence: edge.evidence ?? [],
+    inferred: edge.inferred ?? false,
+  }));
+  return [...nodes, ...edges];
+};
+
+/** 関係図キャンバスの要素配列を relation 形式の図データへ変換する。 */
+export const graphItemsToRelation = (
+  title: string,
+  items: readonly RelationItem[],
+): RelationVisualization => ({
+  kind: "relation",
+  title,
+  nodes: items.flatMap((item) =>
+    item.kind === "node"
+      ? [
+          {
+            id: item.id,
+            label: item.label,
+            ...(item.x !== undefined ? { x: item.x } : {}),
+            ...(item.y !== undefined ? { y: item.y } : {}),
+            ...(item.evidence.length > 0 ? { evidence: item.evidence } : {}),
+            ...(item.inferred ? { inferred: true } : {}),
+          },
+        ]
+      : [],
+  ),
+  edges: items.flatMap((item) =>
+    item.kind === "edge"
+      ? [
+          {
+            id: item.id,
+            from: item.from,
+            to: item.to,
+            ...(item.label !== "" ? { label: item.label } : {}),
+            ...(item.evidence.length > 0 ? { evidence: item.evidence } : {}),
+            ...(item.inferred ? { inferred: true } : {}),
+          },
+        ]
+      : [],
+  ),
+});
 
 export const visualizationOf = (part: {
   toolName: string;
