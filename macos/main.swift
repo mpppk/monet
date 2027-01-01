@@ -526,6 +526,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         return false
     }
 
+    // 閉じたあともウィンドウやページがしばらく残ることがある。ページも閉じて、開いた側に伝える。
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing !== window,
+              let page = closing.contentView as? WKWebView else { return }
+        closing.contentView = nil
+        page.evaluateJavaScript("window.close()")
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     @objc func showMainWindow() {
@@ -758,6 +766,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         popup.uiDelegate = self
         let child = NSWindow(contentRect: NSMakeRect(0, 0, 880, 760), styleMask: window.styleMask,
                              backing: .buffered, defer: false)
+        // 既定の true だと、閉じたときの解放が ARC の解放と重なってクラッシュする。
+        child.isReleasedWhenClosed = false
+        child.delegate = self
         child.contentView = popup
         child.center()
         child.makeKeyAndOrderFront(nil)
