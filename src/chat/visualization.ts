@@ -199,6 +199,15 @@ export const graphItemsToRelation = (
   ),
 });
 
+const visualizationPartSchema = z.object({
+  type: z.literal("dynamic-tool"),
+  toolCallId: z.string(),
+  toolName: z.string(),
+  state: z.string(),
+  input: z.unknown(),
+  output: z.unknown(),
+});
+
 export const visualizationOf = (part: {
   toolName: string;
   state: string;
@@ -214,6 +223,19 @@ export const visualizationOf = (part: {
   const result = visualizationSchema.safeParse(part.input);
   return result.success ? result.data : undefined;
 };
+
+/** メッセージの parts から、会話に表示している図を順に取り出す。 */
+export const visualizationsIn = (
+  parts: readonly unknown[],
+): { toolCallId: string; data: Visualization }[] =>
+  parts.flatMap((part) => {
+    const parsed = visualizationPartSchema.safeParse(part);
+    if (!parsed.success) return [];
+    const data = visualizationOf(parsed.data);
+    return data === undefined
+      ? []
+      : [{ toolCallId: parsed.data.toolCallId, data }];
+  });
 
 /** Mermaid にモデルが選んだ構文は渡さず、ノードの文言だけを文字参照にする。 */
 export const flowMermaid = (flow: Extract<Visualization, { kind: "flow" }>) => {

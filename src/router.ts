@@ -43,7 +43,7 @@ import {
 import { threadPreviewOf } from "./chat/thread-preview.ts";
 import type { ThreadRetitler } from "./chat/thread-title.ts";
 import { makeTitle } from "./chat/title.ts";
-import { visualizationOf, visualizationSchema } from "./chat/visualization.ts";
+import { visualizationSchema, visualizationsIn } from "./chat/visualization.ts";
 import { workspaceFiles } from "./chat/workspace-files.ts";
 import type { ChromeExtension } from "./chrome-extension.ts";
 import { chromeLinkUrl } from "./chrome-link.ts";
@@ -2862,6 +2862,16 @@ export const router = {
       }),
   },
   visualization: {
+    /** タスクの全スレッドの会話で作った図。Wiki に保存していない図も含む。 */
+    listByTask: base
+      .input(z.object({ taskId: z.string().min(1) }))
+      .handler(async ({ context, input }) => {
+        await unwrapForOrpc(requireTask(context, input.taskId), ERROR_CODES);
+        return unwrapForOrpc(
+          context.chats.listTaskVisualizations(input.taskId),
+          ERROR_CODES,
+        );
+      }),
     list: base.input(relationScope).handler(async ({ context, input }) => {
       const page = await visualizationWiki(context, input);
       return unwrapForOrpc(
@@ -3015,21 +3025,9 @@ export const router = {
         const message = messages.find(
           (row) => row.id === input.messageId && row.role === "assistant",
         );
-        const toolPart = z.object({
-          type: z.literal("dynamic-tool"),
-          toolCallId: z.string(),
-          toolName: z.string(),
-          state: z.string(),
-          input: z.unknown(),
-          output: z.unknown(),
-        });
-        const part = message?.parts
-          .flatMap((part) => {
-            const parsed = toolPart.safeParse(part);
-            return parsed.success ? [parsed.data] : [];
-          })
-          .find((part) => part.toolCallId === input.toolCallId);
-        const data = part === undefined ? undefined : visualizationOf(part);
+        const data = visualizationsIn(message?.parts ?? []).find(
+          (item) => item.toolCallId === input.toolCallId,
+        )?.data;
         if (!data)
           throw new ORPCError("BAD_REQUEST", {
             message: "保存済みの正しい図が見つかりません。",

@@ -3252,6 +3252,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                                   setCreateNotice(undefined)
                                 }
                                 onOpenChat={select}
+                                onOpenMessage={openSearchHit}
                                 onOpenTask={(id) => navigate(pathForTask(id))}
                                 taskContextFor={taskContextFor}
                                 onChangeTask={openMoveThread}

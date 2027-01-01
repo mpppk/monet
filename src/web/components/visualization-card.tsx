@@ -8,6 +8,7 @@ import {
 } from "../../chat/visualization.ts";
 import { graphLayout } from "../../wiki/relation-graph.ts";
 import { originalFlowNodes } from "../lib/diagram-quote.ts";
+import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
 import { RelationFlowCanvas } from "./relation-flow-canvas.tsx";
 
@@ -26,7 +27,13 @@ const formatAxis = new Intl.NumberFormat("ja", {
 });
 const noop = () => {};
 
-function RelationChart({ data }: { data: RelationVisualization }) {
+function RelationChart({
+  data,
+  thumbnail,
+}: {
+  data: RelationVisualization;
+  thumbnail: boolean;
+}) {
   const serialized = JSON.stringify(data);
   // biome-ignore lint/correctness/useExhaustiveDependencies: data の内容が同じなら再描画で React Flow の配置計測をリセットしない
   const items = useMemo(() => {
@@ -60,97 +67,119 @@ function RelationChart({ data }: { data: RelationVisualization }) {
   );
   return (
     <div className="space-y-2">
-      <div className="h-80 w-full overflow-hidden rounded border">
+      <div
+        className={cn(
+          "w-full overflow-hidden",
+          thumbnail ? "h-36" : "h-80 rounded border",
+        )}
+      >
         <RelationFlowCanvas
           items={items}
           readOnly
           compact
+          thumbnail={thumbnail}
           onSelect={noop}
           onMove={noop}
           onConnect={noop}
           onSelection={noop}
         />
       </div>
-      <details className="text-xs">
-        <summary className="cursor-pointer">データを表示</summary>
-        <div className="mt-1 space-y-2 overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr>
-                <th scope="col">ノード</th>
-                <th scope="col" className="px-2">
-                  ID
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.nodes.map((node) => (
-                <tr key={node.id}>
-                  <th scope="row" className="font-normal">
-                    {node.label}
-                    {node.inferred ? "（推定）" : ""}
-                  </th>
-                  <td className="px-2 font-mono">{node.id}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {data.edges.length > 0 && (
+      {!thumbnail && (
+        <details className="text-xs">
+          <summary className="cursor-pointer">データを表示</summary>
+          <div className="mt-1 space-y-2 overflow-x-auto">
             <table className="w-full text-left">
               <thead>
                 <tr>
-                  <th scope="col">起点</th>
+                  <th scope="col">ノード</th>
                   <th scope="col" className="px-2">
-                    関係
-                  </th>
-                  <th scope="col" className="px-2">
-                    終点
+                    ID
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {data.edges.map((edge, index) => (
-                  <tr key={edge.id ?? `${edge.from}-${edge.to}-${index}`}>
-                    <td>{nodeLabel.get(edge.from) ?? edge.from}</td>
-                    <td className="px-2">
-                      {edge.label || "→"}
-                      {edge.inferred ? "（推定）" : ""}
-                    </td>
-                    <td className="px-2">
-                      {nodeLabel.get(edge.to) ?? edge.to}
-                    </td>
+                {data.nodes.map((node) => (
+                  <tr key={node.id}>
+                    <th scope="row" className="font-normal">
+                      {node.label}
+                      {node.inferred ? "（推定）" : ""}
+                    </th>
+                    <td className="px-2 font-mono">{node.id}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
-      </details>
+            {data.edges.length > 0 && (
+              <table className="w-full text-left">
+                <thead>
+                  <tr>
+                    <th scope="col">起点</th>
+                    <th scope="col" className="px-2">
+                      関係
+                    </th>
+                    <th scope="col" className="px-2">
+                      終点
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.edges.map((edge, index) => (
+                    <tr key={edge.id ?? `${edge.from}-${edge.to}-${index}`}>
+                      <td>{nodeLabel.get(edge.from) ?? edge.from}</td>
+                      <td className="px-2">
+                        {edge.label || "→"}
+                        {edge.inferred ? "（推定）" : ""}
+                      </td>
+                      <td className="px-2">
+                        {nodeLabel.get(edge.to) ?? edge.to}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
 
-export function VisualizationCard({ data }: { data: Visualization }) {
+export function VisualizationCard({
+  data,
+  thumbnail = false,
+}: {
+  data: Visualization;
+  /** 一覧の縮小表示。系列の切り替えとデータの表を出さない。 */
+  thumbnail?: boolean;
+}) {
   const titleId = useId();
   return (
     <figure
       aria-labelledby={titleId}
-      className="min-w-0 rounded-lg border bg-card p-3"
+      className={cn(
+        "min-w-0 bg-card p-3",
+        thumbnail ? "h-full" : "rounded-lg border",
+      )}
+      data-visualization-thumbnail={thumbnail ? "" : undefined}
       data-visualization={data.kind}
       ref={(element) => {
         if (element && data.kind === "flow")
           originalFlowNodes.set(element, data.nodes);
       }}
     >
-      <figcaption id={titleId} className="mb-2 font-medium">
+      <figcaption
+        id={titleId}
+        className={cn("mb-2 font-medium", thumbnail && "truncate")}
+      >
         {data.title}
       </figcaption>
       {data.kind === "flow" ? (
         <Markdown text={`\`\`\`mermaid\n${flowMermaid(data)}\n\`\`\``} />
       ) : data.kind === "relation" ? (
-        <RelationChart data={data} />
+        <RelationChart data={data} thumbnail={thumbnail} />
       ) : (
-        <NumericChart data={data} />
+        <NumericChart data={data} thumbnail={thumbnail} />
       )}
     </figure>
   );
@@ -158,8 +187,10 @@ export function VisualizationCard({ data }: { data: Visualization }) {
 
 function NumericChart({
   data,
+  thumbnail,
 }: {
   data: Exclude<Visualization, { kind: "flow" | "relation" }>;
+  thumbnail: boolean;
 }) {
   const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
   const shown = data.series
@@ -183,32 +214,34 @@ function NumericChart({
       {data.unit !== undefined && (
         <p className="text-xs text-muted-foreground">{data.unit}</p>
       )}
-      <fieldset className="flex min-w-0 flex-wrap gap-2">
-        <legend className="sr-only">表示する系列</legend>
-        {data.series.map(({ name }, index) => (
-          <button
-            key={`${name}-${index}`}
-            type="button"
-            className="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs aria-pressed:bg-muted aria-pressed:font-medium"
-            aria-pressed={!hidden.has(index)}
-            onClick={() =>
-              setHidden((previous) => {
-                const next = new Set(previous);
-                if (next.has(index)) next.delete(index);
-                else next.add(index);
-                return next;
-              })
-            }
-          >
-            <span
-              aria-hidden="true"
-              className="size-2 rounded-full"
-              style={{ backgroundColor: colors[index] }}
-            />
-            {name}
-          </button>
-        ))}
-      </fieldset>
+      {!thumbnail && (
+        <fieldset className="flex min-w-0 flex-wrap gap-2">
+          <legend className="sr-only">表示する系列</legend>
+          {data.series.map(({ name }, index) => (
+            <button
+              key={`${name}-${index}`}
+              type="button"
+              className="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs aria-pressed:bg-muted aria-pressed:font-medium"
+              aria-pressed={!hidden.has(index)}
+              onClick={() =>
+                setHidden((previous) => {
+                  const next = new Set(previous);
+                  if (next.has(index)) next.delete(index);
+                  else next.add(index);
+                  return next;
+                })
+              }
+            >
+              <span
+                aria-hidden="true"
+                className="size-2 rounded-full"
+                style={{ backgroundColor: colors[index] }}
+              />
+              {name}
+            </button>
+          ))}
+        </fieldset>
+      )}
       <svg
         role="img"
         aria-label={data.kind === "bar" ? "棒グラフ" : "折れ線グラフ"}
@@ -299,37 +332,39 @@ function NumericChart({
           </g>
         ))}
       </svg>
-      <details className="text-xs">
-        <summary className="cursor-pointer">データを表示</summary>
-        <div className="overflow-x-auto">
-          <table className="mt-1 w-full text-left">
-            <thead>
-              <tr>
-                <th scope="col">カテゴリ</th>
-                {shown.map(({ index, name }) => (
-                  <th key={`${name}-${index}`} scope="col" className="px-2">
-                    {name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.categories.map((category, i) => (
-                <tr key={`${category}-${i}`}>
-                  <th scope="row" className="font-normal">
-                    {category}
-                  </th>
-                  {shown.map(({ index, name, values }) => (
-                    <td key={`${name}-${index}`} className="px-2">
-                      {format.format(values[i] ?? 0)}
-                    </td>
+      {!thumbnail && (
+        <details className="text-xs">
+          <summary className="cursor-pointer">データを表示</summary>
+          <div className="overflow-x-auto">
+            <table className="mt-1 w-full text-left">
+              <thead>
+                <tr>
+                  <th scope="col">カテゴリ</th>
+                  {shown.map(({ index, name }) => (
+                    <th key={`${name}-${index}`} scope="col" className="px-2">
+                      {name}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
+              </thead>
+              <tbody>
+                {data.categories.map((category, i) => (
+                  <tr key={`${category}-${i}`}>
+                    <th scope="row" className="font-normal">
+                      {category}
+                    </th>
+                    {shown.map(({ index, name, values }) => (
+                      <td key={`${name}-${index}`} className="px-2">
+                        {format.format(values[i] ?? 0)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </div>
   );
 }
