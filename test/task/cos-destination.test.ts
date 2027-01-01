@@ -12,6 +12,7 @@ import {
   PROPOSE_WORK_START_DESCRIPTION,
 } from "../../src/task/cos-delegations.ts";
 import { type CosToolDeps, createCosTools } from "../../src/task/cos-tools.ts";
+import { COS_TASK_LINK_INSTRUCTIONS } from "../../src/task/task-links.ts";
 import { createThreadSubmit } from "../../src/task/thread-requests.ts";
 import { createScriptedQuery } from "../e2e/scripted-query.ts";
 import { createTestContext, TEST_AGENTS } from "../helpers/context.ts";
@@ -102,7 +103,8 @@ function setup() {
     const result = await tools.find((tool) => tool.name === name)?.run(args);
     const text = result?.content[0]?.text ?? "";
     if (!result || result.isError) throw Error(text);
-    return JSON.parse(text);
+    // タスクの操作の結果は文章で返る
+    return text.startsWith("{") ? JSON.parse(text) : text;
   };
   const row = (title: string) => {
     const found = service.list(id).find((r) => r.proposal.title === title);
@@ -294,6 +296,48 @@ test("一覧の担当にどの作業かを付け、送信済みの提案の書�
   ).rejects.toThrow(`chat_id（${c.row("調査").chatId}）`);
 });
 
+test("完了済みのタスクへの別件は新しいタスクで始まり、続きは元の会話に届く", async () => {
+  const c = setup();
+  await c.propose("実装");
+  c.answer();
+  c.start("実装");
+  await c.settled();
+  const worker = c.row("実装").chatId;
+  if (!worker) throw Error();
+  c.ask();
+  await c.call("update_task", { task_id: c.task.id, status: "done" });
+  await c.propose("実装の修正", worker);
+  await c.call("propose_work", {
+    new_task: "別の目的",
+    title: "別件",
+    prompt: "別件をする",
+    background: "同じ画面の別の目的",
+    sources: "利用者の依頼",
+    completion: "別件の完了条件",
+    exclusions: "マージ",
+  });
+  c.answer();
+  for (const title of ["実装の修正", "別件"]) {
+    expect(c.start(title).error).toBeNull();
+    await c.settled();
+  }
+  expect(c.row("実装の修正").chatId).toBe(worker);
+  expect(c.questions(worker)).toHaveLength(2);
+  // 別件の会話は、元のタスクに混ざらない
+  const other = c.row("別件");
+  expect(other.taskId).not.toBe(c.task.id);
+  expect(c.threads().toSorted()).toEqual([c.old, worker].toSorted());
+  c.ask();
+  const { tasks } = await c.call("cos_tasks", {});
+  expect(tasks).toHaveLength(2);
+  const detail = await c.call("cos_tasks", { task_id: other.taskId });
+  expect(detail).toMatchObject({
+    name: "別の目的",
+    description: "別件の完了条件",
+    threads: [{ chat_id: other.chatId }],
+  });
+});
+
 test("CoS への指示とツールの説明で、委任先の選び方が食い違わない", () => {
   for (const text of [
     cosInstructions(),
@@ -305,7 +349,29 @@ test("CoS への指示とツールの説明で、委任先の選び方が食い�
       /独立した新しい作業では、.{0,10}タスクに会話があっても ?chat_id ?を省/,
     );
     expect(text).toMatch(/続き.*修正では、その作業をした元の会話の ?chat_id/);
+    // タスクは目的で選び、関連するだけでは使わない。会話の選び方より先に決める
+    expect(text).toMatch(/目的と完了条件/);
+    expect(text).toMatch(/続き.{0,10}検証・修正なら、?完了済みでも/);
+    expect(text).toMatch(/同じ画面.*キーワードに関わるだけのタスク.*使/);
+    expect(text).toMatch(
+      /別々に完了を判断できる独立した目的は、合うタスクがなければ.*new_task ?に分け/,
+    );
+    expect(text).toMatch(/同じ目的のタスクか未開始の提案があれば、?重ねて作ら/);
+    expect(text).toMatch(/利用者が(委任先を)?指定した/);
+    expect(text.search(/目的と完了条件/)).toBeLessThan(
+      text.search(/独立した新しい作業では/),
+    );
     // 会話があれば必ず使う、という以前の指示を残さない
     expect(text).not.toMatch(/担当の会話があればその|既存担当に送る場合のみ/);
+  }
+});
+
+test("CoS への指示は、環境ごとの指示も含めて区切り、続く利用者の依頼と混ざらない", () => {
+  for (const startsRequested of [false, true]) {
+    const text = cosInstructions("環境ごとの指示", startsRequested);
+    expect(text).toMatch(
+      /^<monet-cos>\n[\s\S]*\n環境ごとの指示\n<\/monet-cos>$/,
+    );
+    expect(text).toContain(COS_TASK_LINK_INSTRUCTIONS);
   }
 });
