@@ -433,7 +433,7 @@ export const createCosTools = (
     ),
     define(
       "create_task",
-      "この環境にタスクを作る（起票だけで、作業は始めない）。先に cos_tasks で同じタスクが無いか確かめる。",
+      "この環境にタスクを作る（起票だけで、作業は始めない）。先に cos_tasks で同じ目的のタスクが無いか確かめる。",
       createSchema,
       WRITE,
       (args) => toCallToolResult(shared.createTask(inCos(args))),
