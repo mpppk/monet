@@ -43,9 +43,13 @@ export type CommandSubmenu = {
   onOpen?: () => void;
 };
 
-/** 日本語入力の変換中のキー操作か。 */
+/**
+ * 日本語入力の変換に使われたキー操作か（変換を確定する Enter・取り消す Esc を含む）。
+ * WebKit（macOS アプリ・Safari）は compositionend のあとに keydown を送るので、確定の Enter は
+ * isComposing が false になる。IME が処理したキーは keyCode が 229 になることで見分ける。
+ */
 const isImeEvent = (event: globalThis.KeyboardEvent): boolean =>
-  event.isComposing;
+  event.isComposing || event.keyCode === 229;
 
 /**
  * コマンドパレット（⌘K / Ctrl+K、#243）。操作名で絞り込み、上下キー（macOS では Ctrl+P／Ctrl+N も。#396）で
