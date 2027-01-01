@@ -366,3 +366,46 @@ test("ZIP復元は新規DBで元IDと疎な固定版を保持し、別Wiki衝突
   first.sqlite.close();
   fresh.sqlite.close();
 });
+
+test("関係図（kind: relation）を図リソースとして保存・更新・ZIP書き出し復元できる", () => {
+  const first = unwrap(openDatabase(":memory:"));
+  try {
+    const repo = createWikiRepository(first.db);
+    const tasks = createTaskRepository(first.db);
+    const wikiId = unwrap(
+      requireWikiId(unwrap(tasks.createTask({ name: "relation-zip" }))),
+    );
+    const relation: Visualization = {
+      kind: "relation",
+      title: "構成図",
+      nodes: [
+        { id: "ui", label: "Web UI", x: 16, y: 18 },
+        { id: "api", label: "API", x: 336, y: 18 },
+      ],
+      edges: [{ id: "e1", from: "ui", to: "api", label: "呼び出す" }],
+    };
+    const created = unwrap(repo.createVisualization(wikiId, relation));
+    expect(created.data.kind).toBe("relation");
+    const updated = unwrap(
+      repo.updateVisualization(wikiId, created.id, 1, {
+        ...relation,
+        title: "更新後の構成図",
+      }),
+    );
+    expect(updated.revision).toBe(2);
+    expect(
+      unwrap(repo.getVisualization(wikiId, created.id, 1)).data.title,
+    ).toBe("構成図");
+    const md = visualizationMarkdown("更新後の構成図", created.id);
+    const exported = unwrap(repo.exportVisualizations(wikiId, md));
+    const parsed = parseVisualizationExportZip(
+      visualizationExportZip(exported),
+    );
+    expect(parsed.visualizations[0]?.data).toEqual({
+      ...relation,
+      title: "更新後の構成図",
+    });
+  } finally {
+    first.sqlite.close();
+  }
+});

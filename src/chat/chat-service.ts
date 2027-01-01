@@ -70,8 +70,8 @@ import {
   WikiPageUnavailableError,
   wikiPageContext,
 } from "../wiki/context.ts";
-import type { ConfirmGraphDelete } from "../wiki/relation-graph-tools.ts";
 import { WIKI_TOOL_NAMES } from "../wiki/tool-names.ts";
+import type { ConfirmVisualizationDelete } from "../wiki/tools.ts";
 import type { WikiToolUse } from "../wiki/usage.ts";
 import {
   type AgentSwitchData,
@@ -511,7 +511,7 @@ export const createChatService = (deps: {
     batchId: string;
     question: string;
     onUse: (use: WikiToolUse) => void;
-    confirmGraphDelete?: ConfirmGraphDelete | undefined;
+    confirmVisualizationDelete?: ConfirmVisualizationDelete | undefined;
   }) => Record<string, McpServerConfig> | undefined;
   /**
    * 回答が終わったとき（中断・エラーを含む）に、その回答で Claude が Wiki に加えた変更
@@ -743,7 +743,7 @@ export const createChatService = (deps: {
     wikiBatchId: string,
     recordChange: RecordTaskChange,
     onUse: (use: WikiToolUse) => void,
-    confirmGraphDelete?: ConfirmGraphDelete,
+    confirmVisualizationDelete?: ConfirmVisualizationDelete,
   ) => {
     // タスクの会話では、Claude がタスクの Wiki と、タスクの進捗・関連リンクを読み書きできる
     const servers = [
@@ -757,7 +757,7 @@ export const createChatService = (deps: {
               batchId: wikiBatchId,
               question: params.question,
               onUse,
-              confirmGraphDelete,
+              confirmVisualizationDelete,
             }),
           ]),
       // タスクに属さない会話にも、タスクを一覧・作成するツールを渡す（#436）
@@ -1272,7 +1272,7 @@ export const createChatService = (deps: {
             (use) => wikiToolUses.set(`${use.kind}:${use.pageId}`, use),
             async (input, signal) => {
               const permission = await canUseTool(
-                WIKI_TOOL_NAMES.deleteGraph,
+                WIKI_TOOL_NAMES.deleteVisualization,
                 input,
                 {
                   signal,
@@ -1280,7 +1280,7 @@ export const createChatService = (deps: {
                   requestId: crypto.randomUUID(),
                   defaultToNo: true,
                   suppressAlwaysAllowRule: true,
-                  displayName: "関係図を削除",
+                  displayName: "図を削除",
                   description: `「${input.title}」を削除します。元に戻せません。`,
                 },
               );

@@ -13,6 +13,7 @@ import {
   graphLayout,
   uniqueOffset,
 } from "../../wiki/relation-graph.ts";
+import { visualizationMarkdown } from "../../wiki/visualization-references.ts";
 import { useNoteGraphTarget } from "../lib/note-graph-target.ts";
 import type { ApiClient } from "../lib/orpc.ts";
 import { wikiFromPath } from "../lib/route.ts";
@@ -23,6 +24,9 @@ import {
   RelationGraphWorkspace,
 } from "./relation-graph-workspace.tsx";
 import { Button } from "./ui/button.tsx";
+
+const notifyVisualizationChanged = () =>
+  window.dispatchEvent(new Event("monet-visualization-changed"));
 
 type Props = {
   api: ApiClient;
@@ -178,6 +182,24 @@ export const NoteRelationGraph = ({
     begin();
     void run(() => chooseGraph(launchGraphId));
   });
+  const openByIdRef = useRef<(graphId: string) => void>(undefined);
+  openByIdRef.current = (graphId: string) => {
+    begin();
+    void run(() => chooseGraph(graphId));
+  };
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ noteId?: string; graphId?: string }>
+      ).detail;
+      if (detail?.noteId === noteId && typeof detail.graphId === "string") {
+        openByIdRef.current?.(detail.graphId);
+      }
+    };
+    window.addEventListener("monet-open-relation-graph", onOpen);
+    return () =>
+      window.removeEventListener("monet-open-relation-graph", onOpen);
+  }, [noteId]);
   const latestView = useRef({ graph, dirty, open, review, working, deleting });
   latestView.current = { graph, dirty, open, review, working, deleting };
   const refreshRef = useRef<(() => Promise<void>) | undefined>(undefined);
@@ -464,6 +486,7 @@ export const NoteRelationGraph = ({
                       title: name,
                       items,
                     });
+                    notifyVisualizationChanged();
                     await loadList();
                     await chooseGraph(graph.id);
                   })
@@ -482,6 +505,23 @@ export const NoteRelationGraph = ({
                   }}
                 >
                   図の未保存編集を破棄
+                </Button>
+              )}
+              {!dirty && !review && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(visualizationMarkdown(graph.title, graph.id))
+                      .then(() => setNotice("Markdown参照をコピーしました。"))
+                      .catch(() =>
+                        setError("クリップボードにコピーできませんでした。"),
+                      );
+                  }}
+                >
+                  Markdown参照をコピー
                 </Button>
               )}
               {!dirty && !review && (
@@ -509,57 +549,59 @@ export const NoteRelationGraph = ({
                 </Button>
               )}
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1">
-              <span className="font-medium text-xs">AI同期</span>
-              {graph.mergedSources && (
-                <p className="text-muted-foreground text-sm">
-                  マージ元のノートを参照する関係図です。元の根拠を保持するため同期できません。
-                </p>
-              )}
-              {graph.notesChanged && (
-                <span className="text-muted-foreground text-xs">
-                  参照ノートに未同期の変更があります
-                </span>
-              )}
-              {graph.graphChanged && (
-                <span className="text-muted-foreground text-xs">
-                  関係図に未同期の変更があります
-                </span>
-              )}
-              {(["graph", "notes"] as const).map((target) => (
-                <Button
-                  key={target}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={dirty || !!review || graph.mergedSources}
-                  onClick={() =>
-                    void run(async () => {
-                      setPreviewMessage("");
-                      setEvidence(undefined);
-                      const next = await api.relationGraph.preview({
-                        ...scope,
-                        graphId: graph.id,
-                        revision: graph.revision,
-                        direction: target,
-                      });
-                      setDirection(target);
-                      setAccepted([]);
-                      setDestinations({});
-                      if (next.entries.length) {
-                        setReview(next);
-                        setInspectorOpen(true);
-                      } else
-                        setPreviewMessage(
-                          "反映できる変更候補はありませんでした。",
-                        );
-                    })
-                  }
-                >
-                  {target === "graph" ? "図に反映" : "ノートに反映"}
-                </Button>
-              ))}
-            </div>
+            {graph.state.sources.length > 0 && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1">
+                <span className="font-medium text-xs">AI同期</span>
+                {graph.mergedSources && (
+                  <p className="text-muted-foreground text-sm">
+                    マージ元のノートを参照する関係図です。元の根拠を保持するため同期できません。
+                  </p>
+                )}
+                {graph.notesChanged && (
+                  <span className="text-muted-foreground text-xs">
+                    参照ノートに未同期の変更があります
+                  </span>
+                )}
+                {graph.graphChanged && (
+                  <span className="text-muted-foreground text-xs">
+                    関係図に未同期の変更があります
+                  </span>
+                )}
+                {(["graph", "notes"] as const).map((target) => (
+                  <Button
+                    key={target}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={dirty || !!review || graph.mergedSources}
+                    onClick={() =>
+                      void run(async () => {
+                        setPreviewMessage("");
+                        setEvidence(undefined);
+                        const next = await api.relationGraph.preview({
+                          ...scope,
+                          graphId: graph.id,
+                          revision: graph.revision,
+                          direction: target,
+                        });
+                        setDirection(target);
+                        setAccepted([]);
+                        setDestinations({});
+                        if (next.entries.length) {
+                          setReview(next);
+                          setInspectorOpen(true);
+                        } else
+                          setPreviewMessage(
+                            "反映できる変更候補はありませんでした。",
+                          );
+                      })
+                    }
+                  >
+                    {target === "graph" ? "図に反映" : "ノートに反映"}
+                  </Button>
+                ))}
+              </div>
+            )}
             {previewMessage && (
               <p role="status" className="text-sm">
                 {previewMessage}
@@ -598,6 +640,7 @@ export const NoteRelationGraph = ({
                           revision: graph.revision,
                           title: graph.title,
                         });
+                        notifyVisualizationChanged();
                         clearGraphLink();
                         setGraph(undefined);
                         setDeleting(false);
@@ -763,6 +806,7 @@ export const NoteRelationGraph = ({
                           }),
                         ),
                       });
+                      notifyVisualizationChanged();
                       await loadList();
                       await chooseGraph(row.id);
                     })
@@ -1168,6 +1212,7 @@ export const NoteRelationGraph = ({
                                   }),
                                 ),
                               });
+                              notifyVisualizationChanged();
                               if (direction === "notes") onUpdated?.();
                               await chooseGraph(graph.id);
                             })

@@ -226,6 +226,9 @@ import cos from "./migrations/0083_cos.sql" with { type: "text" };
 import cosDelegations from "./migrations/0084_cos_delegations.sql" with {
   type: "text",
 };
+import unifyRelationVisualizations from "./migrations/0085_unify_relation_visualizations.sql" with {
+  type: "text",
+};
 
 /**
  * 適用するマイグレーション。drizzle-kit generate で SQL を作ったら、ここに追記する。
@@ -329,6 +332,10 @@ export const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0082_evaluation_folders", sql: evaluationFolders },
   { name: "0083_cos", sql: cos },
   { name: "0084_cos_delegations", sql: cosDelegations },
+  {
+    name: "0085_unify_relation_visualizations",
+    sql: unifyRelationVisualizations,
+  },
 ];
 
 /**

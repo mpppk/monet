@@ -86,7 +86,57 @@ const useResource = (
   }, [key, scope.api]);
   return state?.key === key ? state : undefined;
 };
-const sample: Visualization = {
+const openRelationEditor = (noteId: string, graphId: string) =>
+  window.dispatchEvent(
+    new CustomEvent("monet-open-relation-graph", {
+      detail: { noteId, graphId },
+    }),
+  );
+const samples: { label: string; data: Visualization }[] = [
+  {
+    label: "棒グラフ",
+    data: {
+      kind: "bar",
+      title: "新しい図",
+      categories: ["項目 A"],
+      series: [{ name: "系列 A", values: [1] }],
+    },
+  },
+  {
+    label: "折れ線グラフ",
+    data: {
+      kind: "line",
+      title: "新しい折れ線グラフ",
+      categories: ["項目 A", "項目 B"],
+      series: [{ name: "系列 A", values: [1, 2] }],
+    },
+  },
+  {
+    label: "フロー図",
+    data: {
+      kind: "flow",
+      title: "新しいフロー図",
+      nodes: [
+        { id: "start", label: "開始" },
+        { id: "end", label: "完了" },
+      ],
+      edges: [{ from: "start", to: "end" }],
+    },
+  },
+  {
+    label: "関係図",
+    data: {
+      kind: "relation",
+      title: "新しい関係図",
+      nodes: [
+        { id: "a", label: "要素 A" },
+        { id: "b", label: "要素 B" },
+      ],
+      edges: [{ id: "e1", from: "a", to: "b", label: "関連" }],
+    },
+  },
+];
+const sample: Visualization = samples[0]?.data ?? {
   kind: "bar",
   title: "新しい図",
   categories: ["項目 A"],
@@ -94,10 +144,12 @@ const sample: Visualization = {
 };
 function ResourceForm({
   initial,
+  showTemplates = false,
   onSubmit,
   onCancel,
 }: {
   initial: Visualization;
+  showTemplates?: boolean;
   onSubmit: (data: Visualization) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -113,6 +165,21 @@ function ResourceForm({
   })();
   return (
     <div className="space-y-2 rounded border p-2 text-sm">
+      {showTemplates && (
+        <div className="flex flex-wrap gap-1">
+          {samples.map((template) => (
+            <Button
+              key={template.data.kind}
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setRaw(JSON.stringify(template.data, null, 2))}
+            >
+              {template.label}
+            </Button>
+          ))}
+        </div>
+      )}
       <label className="block">
         図のデータ（JSON）
         <textarea
@@ -218,6 +285,15 @@ function VisualizationBlock({
       <VisualizationCard data={row.data} />
       <span className="flex flex-wrap gap-2 items-center text-xs text-muted-foreground">
         {reference.revision === undefined ? "最新版" : "固定版"} {row.revision}
+        {row.data.kind === "relation" && !row.deleted && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => openRelationEditor(scope.noteId, row.id)}
+          >
+            関係図エディタで開く
+          </Button>
+        )}
         {editor && (
           <>
             {reference.revision === undefined ? (
@@ -602,6 +678,15 @@ function ScopedVisualizationLibrary({
                       </Button>
                     </>
                   )}
+                  {row.data.kind === "relation" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openRelationEditor(scope.noteId, row.id)}
+                    >
+                      関係図エディタで開く
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="outline"
@@ -655,6 +740,7 @@ function ScopedVisualizationLibrary({
             <ResourceForm
               key={editing === "new" ? "new" : editing.id}
               initial={editing === "new" ? sample : editing.data}
+              showTemplates={editing === "new"}
               onCancel={() => setEditing(undefined)}
               onSubmit={async (data) => {
                 if (editing === "new")

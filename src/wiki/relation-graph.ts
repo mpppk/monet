@@ -36,11 +36,13 @@ export type GraphNote = {
   excerpt?: string | undefined;
 };
 export type Baseline = { item: GraphItem; versions: Record<string, string> };
-export type GraphState = {
+export type RelationSyncState = {
   sources: GraphSource[];
-  items: GraphItem[];
   baseline: Baseline[];
   reviewedVersions: Record<string, string>;
+};
+export type GraphState = RelationSyncState & {
+  items: GraphItem[];
 };
 export const graphChanges = z
   .array(
@@ -67,9 +69,25 @@ export const changeId = (change: GraphChange) =>
   change.op === "put" ? change.item.id : change.id;
 
 export const semantic = (item: GraphItem | undefined) => {
-  if (!item || item.kind === "edge") return JSON.stringify(item);
-  const { x: _x, y: _y, ...rest } = item;
-  return JSON.stringify(rest);
+  if (!item) return undefined;
+  if (item.kind === "edge") {
+    return JSON.stringify({
+      id: item.id,
+      label: item.label,
+      evidence: item.evidence,
+      inferred: item.inferred,
+      kind: item.kind,
+      from: item.from,
+      to: item.to,
+    });
+  }
+  return JSON.stringify({
+    id: item.id,
+    label: item.label,
+    evidence: item.evidence,
+    inferred: item.inferred,
+    kind: item.kind,
+  });
 };
 
 export const uniqueOffset = (text: string, match: string) => {

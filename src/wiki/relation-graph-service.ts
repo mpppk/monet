@@ -1,9 +1,18 @@
 import { createHash } from "node:crypto";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
+import {
+  graphItemsToRelation,
+  relationToGraphItems,
+  visualizationSchema,
+} from "../chat/visualization.ts";
 import type { Db } from "../db/index.ts";
-import { noteRelationGraphs, wikiPages } from "../db/schema.ts";
+import {
+  visualizationResources,
+  visualizationRevisions,
+  wikiPages,
+} from "../db/schema.ts";
 import { recordVersion, USER_CHANGE } from "../db/wiki-versions.ts";
 import {
   anchorEvidence,
@@ -14,6 +23,7 @@ import {
   type GraphItem,
   type GraphNote,
   type GraphSource,
+  type GraphState,
   graphChanges,
   graphItems,
   graphLayout,
@@ -23,11 +33,13 @@ import {
   notePatchOffsets,
   parseGraphJson,
   patchNote,
+  type RelationSyncState,
   resolveSourceExcerpt,
   semantic,
   sourceRange,
   uniqueOffset,
 } from "./relation-graph.ts";
+import { visualizationImages } from "./visualization-references.ts";
 
 export class RelationGraphError extends ErrorFactory({
   name: "RelationGraphError",
@@ -35,8 +47,15 @@ export class RelationGraphError extends ErrorFactory({
   fields: ErrorFactory.fields<{ detail: string }>(),
 }) {}
 
-type GraphRow = typeof noteRelationGraphs.$inferSelect;
+type GraphRow = {
+  id: string;
+  wikiId: string;
+  title: string;
+  revision: number;
+  state: GraphState;
+};
 type DbReader = Pick<Db, "select">;
+type DbWriter = Pick<Db, "select" | "insert" | "update">;
 type VersionMap = Record<string, string>;
 export type ReviewEntry =
   | { change: GraphChange; current?: GraphItem | undefined; conflict: boolean }
@@ -78,15 +97,180 @@ const asyncGuard = <T>(fn: () => Promise<T>) =>
             detail: "AIの出力を処理できませんでした。再試行してください。",
           }),
   });
-const read = (db: DbReader, id: string) =>
-  db
-    .select()
-    .from(noteRelationGraphs)
-    .where(eq(noteRelationGraphs.id, id))
-    .get() ?? fail("関係図が見つかりません。");
-const verify = (graph: GraphRow, allowed: Set<string>, revision?: number) => {
-  if (graph.state.sources.some(({ noteId }) => !allowed.has(noteId)))
-    fail("参照ノートの一部を開けません。");
+const read = (db: DbReader, id: string): GraphRow => {
+  const resource =
+    db
+      .select()
+      .from(visualizationResources)
+      .where(
+        and(
+          eq(visualizationResources.id, id),
+          eq(visualizationResources.deleted, false),
+        ),
+      )
+      .get() ?? fail("関係図が見つかりません。");
+  const version =
+    db
+      .select()
+      .from(visualizationRevisions)
+      .where(
+        and(
+          eq(visualizationRevisions.resourceId, resource.id),
+          eq(visualizationRevisions.revision, resource.revision),
+        ),
+      )
+      .get() ?? fail("関係図が見つかりません。");
+  const parsed = visualizationSchema.safeParse(version.data);
+  if (!parsed.success || parsed.data.kind !== "relation")
+    return fail("関係図が見つかりません。");
+  const sync: RelationSyncState = resource.relationSync ?? {
+    sources: [],
+    baseline: [],
+    reviewedVersions: {},
+  };
+  const rawItems = relationToGraphItems(parsed.data);
+  const needsLayout = rawItems.some(
+    (item) =>
+      item.kind === "node" && (item.x === undefined || item.y === undefined),
+  );
+  const items = needsLayout
+    ? (() => {
+        const laidOut = new Map(
+          graphLayout(rawItems)
+            .filter((item) => item.kind === "node")
+            .map((item) => [item.id, item]),
+        );
+        return rawItems.map((item) => {
+          if (
+            item.kind !== "node" ||
+            (item.x !== undefined && item.y !== undefined)
+          )
+            return item;
+          const fallback = laidOut.get(item.id);
+          return fallback?.kind === "node"
+            ? { ...item, x: item.x ?? fallback.x, y: item.y ?? fallback.y }
+            : item;
+        });
+      })()
+    : rawItems;
+  return {
+    id: resource.id,
+    wikiId: resource.wikiId,
+    title: parsed.data.title,
+    revision: resource.revision,
+    state: {
+      ...sync,
+      items,
+    },
+  };
+};
+const insertRelation = (
+  tx: DbWriter,
+  {
+    id,
+    wikiId,
+    title,
+    items,
+    sync,
+  }: {
+    id: string;
+    wikiId: string;
+    title: string;
+    items: GraphItem[];
+    sync: RelationSyncState | null;
+  },
+): GraphRow => {
+  const now = new Date();
+  const data = graphItemsToRelation(title, items);
+  const validated = visualizationSchema.safeParse(data);
+  if (!validated.success || validated.data.kind !== "relation")
+    return fail("ノード名、重複ID、線の接続先を確認してください。");
+  tx.insert(visualizationResources)
+    .values({
+      id,
+      wikiId,
+      revision: 1,
+      deleted: false,
+      relationSync: sync,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  tx.insert(visualizationRevisions)
+    .values({
+      resourceId: id,
+      revision: 1,
+      schemaVersion: 1,
+      data: validated.data,
+      createdAt: now,
+    })
+    .run();
+  return read(tx, id);
+};
+const updateRelation = (
+  tx: DbWriter,
+  current: GraphRow,
+  {
+    title,
+    items,
+    sync,
+  }: {
+    title: string;
+    items: GraphItem[];
+    sync: RelationSyncState | null;
+  },
+): GraphRow => {
+  if (current.revision >= 9_999_999_998) fail("図の版番号が上限です。");
+  const nextRevision = current.revision + 1;
+  const now = new Date();
+  const data = graphItemsToRelation(title, items);
+  const validated = visualizationSchema.safeParse(data);
+  if (!validated.success || validated.data.kind !== "relation")
+    return fail("ノード名、重複ID、線の接続先を確認してください。");
+  tx.insert(visualizationRevisions)
+    .values({
+      resourceId: current.id,
+      revision: nextRevision,
+      schemaVersion: 1,
+      data: validated.data,
+      createdAt: now,
+    })
+    .run();
+  tx.update(visualizationResources)
+    .set({
+      revision: nextRevision,
+      relationSync: sync,
+      updatedAt: now,
+    })
+    .where(eq(visualizationResources.id, current.id))
+    .run();
+  return read(tx, current.id);
+};
+const verify = (
+  db: DbReader,
+  graph: GraphRow,
+  allowed: Set<string>,
+  revision?: number,
+) => {
+  if (graph.state.sources.length > 0) {
+    if (graph.state.sources.some(({ noteId }) => !allowed.has(noteId)))
+      fail("参照ノートの一部を開けません。");
+  } else {
+    const allowedIds = [...allowed];
+    const hasWikiAccess =
+      allowedIds.length > 0 &&
+      db
+        .select({ id: wikiPages.id })
+        .from(wikiPages)
+        .where(
+          and(
+            eq(wikiPages.wikiId, graph.wikiId),
+            inArray(wikiPages.id, allowedIds),
+          ),
+        )
+        .get() !== undefined;
+    if (!hasWikiAccess) fail("参照ノートの一部を開けません。");
+  }
   if (revision !== undefined && revision !== graph.revision)
     fail("図が更新されました。読み込み直してからお試しください。");
 };
@@ -178,25 +362,62 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
       allowed: Set<string>,
       redirectedIds: readonly string[] = [],
     ) =>
-      guard(() =>
-        db
-          .select()
-          .from(noteRelationGraphs)
+      guard(() => {
+        const noteWikiId = allowed.has(noteId)
+          ? db
+              .select({ wikiId: wikiPages.wikiId })
+              .from(wikiPages)
+              .where(eq(wikiPages.id, noteId))
+              .get()?.wikiId
+          : undefined;
+        return db
+          .select({
+            id: visualizationResources.id,
+            wikiId: visualizationResources.wikiId,
+            revision: visualizationResources.revision,
+            relationSync: visualizationResources.relationSync,
+          })
+          .from(visualizationResources)
+          .where(eq(visualizationResources.deleted, false))
           .all()
-          .filter(
-            ({ state }) =>
-              state.sources.some(
-                (source) =>
-                  source.noteId === noteId ||
-                  redirectedIds.includes(source.noteId),
-              ) && state.sources.every((source) => allowed.has(source.noteId)),
-          )
-          .map(({ id, title }) => ({ id, title })),
-      ),
+          .flatMap((resource) => {
+            const sources = resource.relationSync?.sources ?? [];
+            const matches =
+              sources.length > 0
+                ? sources.some(
+                    (source) =>
+                      source.noteId === noteId ||
+                      redirectedIds.includes(source.noteId),
+                  ) && sources.every((source) => allowed.has(source.noteId))
+                : noteWikiId !== undefined && resource.wikiId === noteWikiId;
+            if (!matches) return [];
+            const version = db
+              .select({ data: visualizationRevisions.data })
+              .from(visualizationRevisions)
+              .where(
+                and(
+                  eq(visualizationRevisions.resourceId, resource.id),
+                  eq(visualizationRevisions.revision, resource.revision),
+                ),
+              )
+              .get();
+            const parsed = visualizationSchema.safeParse(version?.data);
+            if (!parsed.success || parsed.data.kind !== "relation") return [];
+            return [{ id: resource.id, title: parsed.data.title }];
+          });
+      }),
     get: (id: string, allowed: Set<string>) =>
       guard(() => {
         const row = read(db, id);
-        verify(row, allowed);
+        verify(db, row, allowed);
+        if (row.state.sources.length === 0) {
+          return {
+            ...row,
+            mergedSources: false,
+            notesChanged: false,
+            graphChanged: false,
+          };
+        }
         const current = versions(
           readNotes(db, row.state.sources, allowed, false),
         );
@@ -229,10 +450,12 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
     create: (title: string, sources: GraphSource[], allowed: Set<string>) =>
       asyncGuard(async () => {
         if (
+          sources.length === 0 ||
           new Set(sources.map(({ noteId }) => noteId)).size !== sources.length
         )
           fail("同じノートは一度だけ選択できます。");
         const notes = readNotes(db, sources, allowed);
+        const wikiId = notes[0]?.wikiId ?? fail("参照ノートが見つかりません。");
         const initial = versions(notes);
         const output = await generate(
           JSON.stringify({
@@ -253,23 +476,19 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
               !sameVersions(initial, versions(readNotes(tx, sources, allowed)))
             )
               fail("生成中にノートが更新されました。");
-            return tx
-              .insert(noteRelationGraphs)
-              .values({
-                id: crypto.randomUUID(),
-                revision: 1,
-                title,
-                state: {
-                  sources: sources.map((source, index) =>
-                    sourceRange(notes[index]?.body ?? "", source),
-                  ),
-                  items,
-                  baseline: items.map((item) => withVersions(item, initial)),
-                  reviewedVersions: initial,
-                },
-              })
-              .returning()
-              .get();
+            return insertRelation(tx, {
+              id: crypto.randomUUID(),
+              wikiId,
+              title,
+              items,
+              sync: {
+                sources: sources.map((source, index) =>
+                  sourceRange(notes[index]?.body ?? "", source),
+                ),
+                baseline: items.map((item) => withVersions(item, initial)),
+                reviewedVersions: initial,
+              },
+            });
           },
           { behavior: "immediate" },
         );
@@ -291,6 +510,8 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
             )
               fail("異なる参照ノートを1件以上指定してください。");
             const notes = readNotes(tx, sources, allowed);
+            const wikiId =
+              notes[0]?.wikiId ?? fail("参照ノートが見つかりません。");
             const initial = versions(notes);
             const items = graphLayout(
               graphItems
@@ -302,23 +523,19 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
               !isValidGraph(items)
             )
               fail("ノード名、重複ID、線の接続先を確認してください。");
-            return tx
-              .insert(noteRelationGraphs)
-              .values({
-                id: crypto.randomUUID(),
-                revision: 1,
-                title,
-                state: {
-                  sources: sources.map((source, index) =>
-                    sourceRange(notes[index]?.body ?? "", source),
-                  ),
-                  items,
-                  baseline: items.map((item) => withVersions(item, initial)),
-                  reviewedVersions: initial,
-                },
-              })
-              .returning()
-              .get();
+            return insertRelation(tx, {
+              id: crypto.randomUUID(),
+              wikiId,
+              title,
+              items,
+              sync: {
+                sources: sources.map((source, index) =>
+                  sourceRange(notes[index]?.body ?? "", source),
+                ),
+                baseline: items.map((item) => withVersions(item, initial)),
+                reviewedVersions: initial,
+              },
+            });
           },
           { behavior: "immediate" },
         ),
@@ -334,14 +551,17 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
         db.transaction(
           (tx) => {
             const row = read(tx, id);
-            verify(row, allowed, revision);
+            verify(tx, row, allowed, revision);
             if (new Set(changes.map(changeId)).size !== changes.length)
               fail("同じ要素の差分は1回だけ指定してください。");
-            const notes = readNotes(tx, row.state.sources, allowed);
+            const hasSources = row.state.sources.length > 0;
+            const notes = hasSources
+              ? readNotes(tx, row.state.sources, allowed)
+              : [];
             const items = applyGraphChanges(
               row.state.items,
               changes.map((change) =>
-                change.op === "put"
+                change.op === "put" && hasSources
                   ? { ...change, item: anchorEvidence(change.item, notes) }
                   : change,
               ),
@@ -371,16 +591,17 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
                 ? { ...next, y: Math.min(12_000, top + (next.y ?? 0)) }
                 : item;
             });
-            return tx
-              .update(noteRelationGraphs)
-              .set({
-                title: title ?? row.title,
-                revision: revision + 1,
-                state: { ...row.state, items: updated },
-              })
-              .where(eq(noteRelationGraphs.id, id))
-              .returning()
-              .get();
+            return updateRelation(tx, row, {
+              title: title ?? row.title,
+              items: updated,
+              sync: hasSources
+                ? {
+                    sources: row.state.sources,
+                    baseline: row.state.baseline,
+                    reviewedVersions: row.state.reviewedVersions,
+                  }
+                : null,
+            });
           },
           { behavior: "immediate" },
         ),
@@ -395,10 +616,28 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
         const deleted = db.transaction(
           (tx) => {
             const row = read(tx, id);
-            verify(row, allowed, revision);
+            verify(tx, row, allowed, revision);
             if (title !== row.title) fail("関係図の名前が一致しません。");
-            tx.delete(noteRelationGraphs)
-              .where(eq(noteRelationGraphs.id, id))
+            const references = tx
+              .select({
+                body: wikiPages.body,
+                merged: wikiPages.mergedIntoPageId,
+              })
+              .from(wikiPages)
+              .where(eq(wikiPages.wikiId, row.wikiId))
+              .all()
+              .filter(
+                (page) =>
+                  !page.merged &&
+                  visualizationImages(page.body).some((ref) => ref.id === id),
+              );
+            if (references.length > 0)
+              fail(
+                `${references.length} 件のノートから参照されています。先に参照を外してください。`,
+              );
+            tx.update(visualizationResources)
+              .set({ deleted: true, updatedAt: new Date() })
+              .where(eq(visualizationResources.id, id))
               .run();
             return { id: row.id, title: row.title };
           },
@@ -420,9 +659,10 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
         db.transaction(
           (tx) => {
             const current = read(tx, id);
-            verify(current, allowed, revision);
+            verify(tx, current, allowed, revision);
             if (!isValidGraph(items))
               fail("ノード名、重複ID、線の接続先を確認してください。");
+            const hasSources = current.state.sources.length > 0;
             // 手編集では既存の根拠だけ保持する。新しい根拠は検証済みの同期提案から更新する。
             const updated = items.map((item): GraphItem => {
               const old = current.state.items.find(
@@ -431,19 +671,20 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
               return {
                 ...item,
                 evidence: old?.evidence ?? [],
-                inferred: old?.inferred ?? true,
+                inferred: old?.inferred ?? hasSources,
               };
             });
-            return tx
-              .update(noteRelationGraphs)
-              .set({
-                title,
-                revision: revision + 1,
-                state: { ...current.state, items: updated },
-              })
-              .where(eq(noteRelationGraphs.id, id))
-              .returning()
-              .get();
+            return updateRelation(tx, current, {
+              title,
+              items: updated,
+              sync: hasSources
+                ? {
+                    sources: current.state.sources,
+                    baseline: current.state.baseline,
+                    reviewedVersions: current.state.reviewedVersions,
+                  }
+                : null,
+            });
           },
           { behavior: "immediate" },
         ),
@@ -456,8 +697,10 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
     ) =>
       asyncGuard(async () => {
         const row = read(db, id);
-        verify(row, allowed, revision);
+        verify(db, row, allowed, revision);
         const { state } = row;
+        if (state.sources.length === 0)
+          fail("出典ノートが設定されていない関係図はノートと同期できません。");
         const notes = readNotes(db, state.sources, allowed);
         const current = versions(notes);
         const byId = new Map(state.items.map((item) => [item.id, item]));
@@ -571,7 +814,7 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
           )
         )
           fail("提案中にノートが変更されました。");
-        verify(read(db, id), allowed, revision);
+        verify(db, read(db, id), allowed, revision);
         return saveReview({
           graphId: id,
           direction,
@@ -595,7 +838,7 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
         const row = db.transaction(
           (tx) => {
             const graph = read(tx, id);
-            verify(graph, allowed, review.revision);
+            verify(tx, graph, allowed, review.revision);
             const { state } = graph;
             const notes = readNotes(tx, state.sources, allowed);
             if (!sameVersions(review.notes, versions(notes)))
@@ -783,27 +1026,22 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
                 base.set(key, { ...entry, versions: next });
               }
             }
-            return tx
-              .update(noteRelationGraphs)
-              .set({
-                revision: graph.revision + 1,
-                state: {
-                  ...state,
-                  sources,
-                  items: items.some(
-                    (item) =>
-                      item.kind === "node" &&
-                      (item.x === undefined || item.y === undefined),
-                  )
-                    ? addMissingPositions(items)
-                    : items,
-                  baseline: [...base.values()],
-                  reviewedVersions,
-                },
-              })
-              .where(eq(noteRelationGraphs.id, id))
-              .returning()
-              .get();
+            const nextItems = items.some(
+              (item) =>
+                item.kind === "node" &&
+                (item.x === undefined || item.y === undefined),
+            )
+              ? addMissingPositions(items)
+              : items;
+            return updateRelation(tx, graph, {
+              title: graph.title,
+              items: nextItems,
+              sync: {
+                sources,
+                baseline: [...base.values()],
+                reviewedVersions,
+              },
+            });
           },
           { behavior: "immediate" },
         );

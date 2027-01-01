@@ -16,7 +16,10 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { WIKI_TOOL_NAMES } from "../../wiki/tool-names.ts";
+import {
+  LEGACY_RELATION_GRAPH_TOOL_NAMES,
+  WIKI_TOOL_NAMES,
+} from "../../wiki/tool-names.ts";
 import {
   extractRelationGraphLink,
   outputToText,
@@ -52,12 +55,17 @@ const iconFor = (toolName: string): ReactNode => {
     case WIKI_TOOL_NAMES.updatePage:
     case WIKI_TOOL_NAMES.editPage:
       return <Pencil className="size-3.5" />;
-    case WIKI_TOOL_NAMES.listGraphs:
-    case WIKI_TOOL_NAMES.readGraph:
-    case WIKI_TOOL_NAMES.createGraph:
-    case WIKI_TOOL_NAMES.editGraph:
+    case WIKI_TOOL_NAMES.listVisualizations:
+    case WIKI_TOOL_NAMES.readVisualization:
+    case WIKI_TOOL_NAMES.createVisualization:
+    case WIKI_TOOL_NAMES.updateVisualization:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.listGraphs:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.readGraph:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.createGraph:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.editGraph:
       return <Network className="size-3.5" />;
-    case WIKI_TOOL_NAMES.deleteGraph:
+    case WIKI_TOOL_NAMES.deleteVisualization:
+    case LEGACY_RELATION_GRAPH_TOOL_NAMES.deleteGraph:
       return <Trash2 className="size-3.5" />;
     default:
       return <Wrench className="size-3.5" />;

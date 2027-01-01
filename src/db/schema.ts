@@ -1235,17 +1235,7 @@ export const mobileDevices = sqliteTable("mobile_devices", {
   lastSeen: integer("last_seen").notNull(),
 });
 
-/** ノートにリンクする独立した関係図。選択と同期の状態も図と一緒に保存する。 */
-export const noteRelationGraphs = sqliteTable("note_relation_graphs", {
-  id: text("id").primaryKey(),
-  title: text("title").notNull(),
-  revision: integer("revision").notNull(),
-  state: text("state", { mode: "json" })
-    .$type<import("../wiki/relation-graph.ts").GraphState>()
-    .notNull(),
-});
-
-/** 会話やノートではなく所属Wikiに属する、独立した図。 */
+/** 会話やノートではなく所属Wikiに属する、独立した図。関係図の同期メタデータもここに保持する。 */
 export const visualizationResources = sqliteTable(
   "visualization_resources",
   {
@@ -1256,6 +1246,9 @@ export const visualizationResources = sqliteTable(
     sourceKey: text("source_key"),
     revision: integer("revision").notNull(),
     deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
+    relationSync: text("relation_sync", { mode: "json" }).$type<
+      import("../wiki/relation-graph.ts").RelationSyncState | null
+    >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
