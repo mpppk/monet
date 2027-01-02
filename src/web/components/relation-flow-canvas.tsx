@@ -17,7 +17,15 @@ import {
   useReactFlow,
   useViewportStore,
 } from "@xyflow/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   moveFrame,
   type RelationFrame,
@@ -40,6 +48,7 @@ import {
   SIDE_HANDLE,
 } from "../lib/relation-edge-route.ts";
 import { relationGroupColor, relationGroups } from "../lib/relation-groups.ts";
+import { type RelationReach, relationReach } from "../lib/relation-reach.ts";
 import { RelationGroupSwatch } from "./relation-details.tsx";
 
 type RelationNode = Node<
@@ -63,6 +72,28 @@ type RelationEdge = Edge<
   "relation"
 >;
 
+/**
+ * ホバー中のノードに着くノードと線。ノードや線のデータに入れると、React Flow が大きさを測り直し、
+ * 選択や配置の変更とも混ざるので、見た目だけを context で渡す。
+ */
+const ReachContext = createContext<RelationReach | undefined>(undefined);
+const useReach = (kind: "nodes" | "edges", id: string) => {
+  const reach = useContext(ReachContext);
+  return reach && (reach[kind].has(id) ? "on" : "off");
+};
+const CanvasProviders = ({
+  reach,
+  children,
+}: {
+  reach: RelationReach | undefined;
+  children: ReactNode;
+}) => (
+  <ReactFlowProvider>
+    <ReachContext value={reach}>{children}</ReachContext>
+  </ReactFlowProvider>
+);
+const REACH_CLASS = "transition-opacity data-[reach=off]:opacity-40";
+
 const RelationEdgeLine = ({
   id,
   sourceX,
@@ -75,6 +106,7 @@ const RelationEdgeLine = ({
   data,
   selected,
 }: EdgeProps<RelationEdge>) => {
+  const reach = useReach("edges", id);
   const onlyActive = useRelationEdgeLabels() === "active";
   const [hovered, setHovered] = useState(false);
   const source = { x: sourceX, y: sourceY };
@@ -100,7 +132,7 @@ const RelationEdgeLine = ({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <g>
+      <g data-reach={reach} className={REACH_CLASS}>
         <title>{typeof label === "string" ? label : undefined}</title>
         <BaseEdge
           id={id}
@@ -112,14 +144,16 @@ const RelationEdgeLine = ({
             stroke:
               data?.color ??
               (selected ? "var(--primary)" : "var(--muted-foreground)"),
-            strokeWidth: selected ? (data?.color ? 3 : 2.2) : 1.4,
+            strokeWidth:
+              reach === "on" ? 3 : selected ? (data?.color ? 3 : 2.2) : 1.4,
           }}
         />
       </g>
       {place && (
         <EdgeLabelRenderer>
           <span
-            className="relation-edge-label absolute cursor-pointer whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm"
+            data-reach={reach}
+            className={`relation-edge-label ${REACH_CLASS} absolute cursor-pointer whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm`}
             style={{
               backgroundColor: "var(--card)",
               borderColor: selected ? "var(--primary)" : data?.color,
@@ -140,7 +174,8 @@ const RelationEdgeLine = ({
 const edgeTypes = { relation: RelationEdgeLine };
 
 const percent = (ratio: number) => `${ratio * 100}%`;
-const RelationCard = ({ data, selected }: NodeProps<RelationNode>) => {
+const RelationCard = ({ id, data, selected }: NodeProps<RelationNode>) => {
+  const reach = useReach("nodes", id);
   const note = data.inferred
     ? "推論"
     : data.evidenceCount > 0
@@ -148,7 +183,8 @@ const RelationCard = ({ data, selected }: NodeProps<RelationNode>) => {
       : undefined;
   return (
     <div
-      className={`relative flex flex-col justify-center rounded-lg border bg-card text-card-foreground shadow-sm ${selected ? "border-primary ring-2 ring-primary/30" : "border-border"}`}
+      data-reach={reach}
+      className={`relative flex flex-col justify-center rounded-lg border bg-card text-card-foreground shadow-sm data-[reach=on]:outline-2 data-[reach=on]:outline-foreground/60 data-[reach=on]:outline-offset-2 ${REACH_CLASS} ${selected ? "border-primary ring-2 ring-primary/30" : "border-border"}`}
       style={{
         width: RELATION_NODE_WIDTH,
         height: RELATION_NODE_HEIGHT,
@@ -434,6 +470,8 @@ export function RelationFlowCanvas({
 }) {
   const [multi, setMulti] = useState<Set<string>>(new Set());
   const [miniMap, setMiniMap] = useState(!compact);
+  const [hovered, setHovered] = useState<string>();
+  const reach = useMemo(() => relationReach(items, hovered), [items, hovered]);
   // React Flow が測った大きさ。選択などで作り直したノードに渡さないと、測り直すまで
   // 隠れる（別ウィンドウでは測り直しが届かず、隠れたままになることがある）。
   const [measured, setMeasured] = useState<
@@ -480,7 +518,7 @@ export function RelationFlowCanvas({
     [items, selection, groups],
   );
   return (
-    <ReactFlowProvider>
+    <CanvasProviders reach={reach}>
       <section
         className="relation-flow-canvas flex h-full min-h-0 w-full min-w-0 flex-col bg-background"
         aria-label="関係図キャンバス"
@@ -517,6 +555,8 @@ export function RelationFlowCanvas({
             deleteKeyCode={null}
             multiSelectionKeyCode={compact ? null : "Shift"}
             selectionKeyCode={compact ? null : "Shift"}
+            onNodeMouseEnter={(_, node) => setHovered(node.id)}
+            onNodeMouseLeave={() => setHovered(undefined)}
             onNodeClick={(_, node) => {
               if (node.type === "frame") setMulti(new Set());
               // 読むだけの図の枠には開く詳細が無いので、余白と同じに扱う。
@@ -607,6 +647,6 @@ export function RelationFlowCanvas({
           )}
         </div>
       </section>
-    </ReactFlowProvider>
+    </CanvasProviders>
   );
 }
