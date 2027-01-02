@@ -245,7 +245,13 @@ test("線の名前をホバー・クリック時だけ表示する設定でも�
   await composer.press("Enter");
   const main = page.getByRole("region", { name: "メインのチャット" });
   await expect(main.getByText("可視化の後の説明です。")).toBeVisible();
-  const figure = main.getByRole("figure", { name: "経路の確認" });
+  // 線を選ぶと詳細が図の右側を隠すので、すべてのノードが見えたままの全画面で確かめる。
+  await main
+    .getByRole("figure", { name: "経路の確認" })
+    .getByRole("button", { name: "全画面で表示" })
+    .click();
+  const figure = page.getByRole("dialog", { name: "経路の確認" });
+  await expect(node(figure, "c")).toBeVisible();
   const labels = figure.locator(".relation-edge-label");
   await assertHover(figure);
   // ノードのホバーでは線の名前を出さない。
@@ -280,7 +286,9 @@ test("線の名前をホバー・クリック時だけ表示する設定でも�
   await node(figure, "c").hover();
   await expect(labels).toHaveText(["記録"]);
   await expect(labels).toHaveAttribute("data-reach", "off");
-  await page.waitForTimeout(250);
+  // 薄くする変化が終わり、ポインタを止めたままでも強調が続く。
+  await page.waitForTimeout(500);
+  await expectReach(figure, ["a", "b", "c"], ["ab", "bc"]);
   await page.screenshot({ path: testInfo.outputPath("labels-active.png") });
   await node(figure, "d").hover();
   await expect(labels).toHaveAttribute("data-reach", "on");
