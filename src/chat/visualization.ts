@@ -8,6 +8,7 @@ export const VISUALIZATION_OK = "monet-visualization:v1";
 const VISUALIZATION_PLACED = "monet-visualization:v2 positions=";
 export const RELATION_GROUP_MAX = 40;
 export const RELATION_DESCRIPTION_MAX = 1000;
+export const RELATION_FRAME_MAX = 80;
 
 const label = z.string().trim().min(1).max(120);
 const relationTitle = z.string().trim().min(1).max(200);
@@ -29,6 +30,14 @@ const relationDescription = z
   .describe(
     "Details shown in a side panel when the user clicks the item. Put text that does not fit in the label here.",
   );
+const relationFrame = z
+  .string()
+  .trim()
+  .min(1)
+  .max(RELATION_FRAME_MAX)
+  .describe(
+    "Title of the labeled box around this node, like a Mermaid subgraph. Nodes with the same frame are enclosed together. Omit it for nodes outside any box.",
+  );
 const relationCitationSchema = z.strictObject({
   noteId: relationId,
   quote: z.string().min(1).max(2000),
@@ -39,6 +48,7 @@ export const relationNodeSchema = z.strictObject({
   x: relationCoordinate.optional(),
   y: relationCoordinate.optional(),
   group: relationGroup.optional(),
+  frame: relationFrame.optional(),
   description: relationDescription.optional(),
   evidence: z.array(relationCitationSchema).max(8).optional(),
   inferred: z.boolean().optional(),
@@ -141,6 +151,8 @@ export type RelationItem =
       kind: "node";
       x?: number | undefined;
       y?: number | undefined;
+      /** ノードを囲む枠の名前。同じ名前のノードを 1 つの枠で囲む。色分けの分類とは別。 */
+      frame?: string | undefined;
     })
   | (RelationItemFields & { kind: "edge"; from: string; to: string });
 
@@ -172,6 +184,7 @@ export const relationToGraphItems = (
       ...(node.x !== undefined ? { x: node.x } : {}),
       ...(node.y !== undefined ? { y: node.y } : {}),
       ...relationDetails(node),
+      ...(node.frame?.trim() ? { frame: node.frame } : {}),
     };
   });
   for (const edge of data.edges) {
@@ -214,6 +227,7 @@ export const graphItemsToRelation = (
             ...(item.x !== undefined ? { x: item.x } : {}),
             ...(item.y !== undefined ? { y: item.y } : {}),
             ...relationDetails(item),
+            ...(item.frame?.trim() ? { frame: item.frame } : {}),
             ...(item.evidence.length > 0 ? { evidence: item.evidence } : {}),
             ...(item.inferred ? { inferred: true } : {}),
           },

@@ -824,6 +824,25 @@ export const createScriptedQuery = (
               { id: "e3", from: "order", to: "rest", inferred: true },
             ],
           });
+        } else if (text.includes("可視化の確認: 枠のある関係図")) {
+          yield* toolCall("monet_visuals", "visualize", {
+            kind: "relation",
+            title: "システム構成の枠",
+            nodes: [
+              { id: "user", label: "利用者" },
+              { id: "web", label: "Web UI", frame: "画面" },
+              { id: "api", label: "API サーバ", frame: "サーバ" },
+              { id: "app", label: "アプリ", frame: "画面" },
+              { id: "db", label: "DB", frame: "サーバ", group: "保存先" },
+              { id: "job", label: "定期処理", frame: "サーバ" },
+            ],
+            edges: [
+              { id: "e1", from: "user", to: "web", label: "開く" },
+              { id: "e2", from: "web", to: "app", label: "共有" },
+              { id: "e3", from: "app", to: "api", label: "呼ぶ" },
+              { id: "e4", from: "api", to: "db", label: "保存" },
+            ],
+          });
         } else if (text.includes("可視化の確認: 関係図")) {
           yield* toolCall("monet_visuals", "visualize", {
             kind: "relation",

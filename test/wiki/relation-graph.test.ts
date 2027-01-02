@@ -13,6 +13,10 @@ import {
 import { createWikiHistoryRepository } from "../../src/db/wiki-history-repository.ts";
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import {
+  overlappingFrames,
+  relationFrames,
+} from "../../src/wiki/relation-frames.ts";
+import {
   type GraphItem,
   graphLayout,
   patchNote,
@@ -109,6 +113,7 @@ const setup = () => {
     allowed,
     history,
     target,
+    plan,
     service,
     create,
     editA,
@@ -748,4 +753,98 @@ test("座標を保存していない以前の図は、開いても保存して�
     s.service.edit(row.id, 1, "名前だけ変更", shown.state.items, s.allowed),
   );
   expect(saved.state.items).toEqual(shown.state.items);
+});
+
+test("枠を保存して読み直し、AI の差分で枠に入れたノードは重ならない位置にまとめる", async () => {
+  const s = setup();
+  const graph = await s.create();
+  const moved = graph.state.items.map((item) =>
+    item.kind === "node" && item.id === "plan"
+      ? { ...item, frame: "施策", x: 700, y: 40 }
+      : item,
+  );
+  const edited = get(
+    s.service.edit(graph.id, graph.revision, graph.title, moved, s.allowed),
+  );
+  // 手で置いた位置と線を保ち、ノートに未同期の変更とはしない。
+  const reread = get(
+    createRelationGraphService(s.db, s.gen).get(graph.id, s.allowed),
+  );
+  expect(reread.state.items.find(({ id }) => id === "plan")).toMatchObject({
+    frame: "施策",
+    x: 700,
+    y: 40,
+  });
+  expect(reread.state.items.filter(({ kind }) => kind === "edge")).toHaveLength(
+    1,
+  );
+  expect(reread.graphChanged).toBe(false);
+
+  // target は動かない。枠に入った既存の plan と新しい extra は、target を避けてまとまる。
+  const extra: GraphItem = {
+    ...s.plan,
+    id: "extra",
+    label: "追加",
+    evidence: [],
+    frame: "施策",
+  };
+  const updated = get(
+    await s.service.editChanges(
+      graph.id,
+      edited.revision,
+      undefined,
+      [
+        { op: "put", item: extra },
+        {
+          op: "put",
+          item: {
+            kind: "edge",
+            id: "new",
+            label: "",
+            from: "extra",
+            to: "target",
+            evidence: [],
+            inferred: true,
+          },
+        },
+      ],
+      s.allowed,
+    ),
+  );
+  const at = (row: typeof updated, id: string) => {
+    const item = row.state.items.find((entry) => entry.id === id);
+    return item?.kind === "node" ? { x: item.x, y: item.y } : undefined;
+  };
+  expect(relationFrames(updated.state.items)[0]?.nodeIds).toEqual([
+    "plan",
+    "extra",
+  ]);
+  expect(overlappingFrames(updated.state.items)).toEqual([]);
+  expect(at(updated, "target")).toEqual(at(edited, "target"));
+
+  // 所属に触れない差分では、手で重ねた枠も動かさない。
+  const overlapped = get(
+    s.service.edit(
+      graph.id,
+      updated.revision,
+      graph.title,
+      updated.state.items.map((item) =>
+        item.id === "target" && item.kind === "node"
+          ? { ...item, ...at(updated, "plan") }
+          : item,
+      ),
+      s.allowed,
+    ),
+  );
+  const relabeled = get(
+    await s.service.editChanges(
+      graph.id,
+      overlapped.revision,
+      undefined,
+      [{ op: "put", item: { ...s.plan, label: "改名" } }],
+      s.allowed,
+    ),
+  );
+  for (const id of ["target", "plan", "extra"])
+    expect(at(relabeled, id)).toEqual(at(overlapped, id));
 });

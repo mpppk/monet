@@ -1,8 +1,10 @@
 import { z } from "zod";
 import {
   RELATION_DESCRIPTION_MAX,
+  RELATION_FRAME_MAX,
   RELATION_GROUP_MAX,
 } from "../chat/visualization.ts";
+import { frameLayout, frameNameOf } from "./relation-frames.ts";
 
 const id = z.string().min(1).max(100);
 export const graphSourceSchema = z.object({
@@ -37,6 +39,13 @@ export const graphItem = z.discriminatedUnion("kind", [
     kind: z.literal("node"),
     x: coordinate.optional(),
     y: coordinate.optional(),
+    frame: z
+      .string()
+      .max(RELATION_FRAME_MAX)
+      .optional()
+      .describe(
+        "ノードを囲む枠の名前。同じ名前のノードを 1 つの枠で囲む。差分で省くと今の枠に残し、空文字で枠から外す。",
+      ),
   }),
   z.object({ ...fields, kind: z.literal("edge"), from: id, to: id }),
 ]);
@@ -86,7 +95,7 @@ export type NoteChange = z.infer<typeof noteChanges>[number];
 export const changeId = (change: GraphChange) =>
   change.op === "put" ? change.item.id : change.id;
 
-/** ノートと同期する内容。位置・分類・説明は図だけの情報なので含めない。 */
+/** ノートと同期する内容。位置・分類・枠・説明は図だけの情報なので含めない。 */
 export const semantic = (item: GraphItem | undefined) => {
   if (!item) return undefined;
   if (item.kind === "edge") {
@@ -190,7 +199,7 @@ export const applyGraphChanges = (
     const current = result.get(id);
     if (change.op === "remove") result.delete(id);
     else {
-      // 分類・説明は差分に無ければ残す（AI の同期の提案は含めない）。空文字なら消す。
+      // 分類・枠・説明は差分に無ければ残す（AI の同期の提案は含めない）。空文字なら消す。
       const item = {
         ...change.item,
         group: change.item.group ?? current?.group,
@@ -199,7 +208,12 @@ export const applyGraphChanges = (
       result.set(
         id,
         current?.kind === "node" && item.kind === "node"
-          ? { ...item, x: current.x, y: current.y }
+          ? {
+              ...item,
+              x: current.x,
+              y: current.y,
+              frame: item.frame ?? current.frame,
+            }
           : item,
       );
     }
@@ -245,6 +259,8 @@ export const patchNote = (note: GraphNote, changes: NoteChange[]) => {
 
 /** 格子に並べる。座標を保存していない以前の図の表示と、ELK で配置できないときに使う。 */
 export const graphLayout = (items: readonly GraphItem[]): GraphItem[] => {
+  if (items.some((item) => frameNameOf(item) !== undefined))
+    return frameLayout(items);
   const nodes = items.filter((item) => item.kind === "node");
   const cols = Math.ceil(Math.sqrt(nodes.length));
   const index = new Map(nodes.map((node, i) => [node.id, i]));

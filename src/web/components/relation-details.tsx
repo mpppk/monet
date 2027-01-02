@@ -91,6 +91,12 @@ export function RelationDetails({
             <span className="min-w-0 break-words">{item.group}</span>
           </p>
         )}
+        {item.kind === "node" && item.frame && (
+          <p className="break-words">
+            <span className="text-muted-foreground">枠: </span>
+            {item.frame}
+          </p>
+        )}
         {item.description && (
           <p className="whitespace-pre-wrap break-words leading-relaxed">
             {item.description}

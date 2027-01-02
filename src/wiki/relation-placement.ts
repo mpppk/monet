@@ -4,6 +4,13 @@ import {
   type Visualization,
 } from "../chat/visualization.ts";
 import {
+  changedFrames,
+  frameNameOf,
+  gatherFrames,
+  overlappingFrames,
+  relationFrames,
+} from "./relation-frames.ts";
+import {
   type GraphItem,
   graphLayout,
   withGridPositions,
@@ -16,9 +23,12 @@ import {
   type RelationLayoutId,
 } from "./relation-layout-options.ts";
 
+/** ノードの ID と重ならない、枠の ID。 */
+const frameId = (name: string) => `\u0000frame:${name}`;
+
 /**
  * 図全体を並べ直す。手で動かした位置も変えるので、利用者が頼んだときだけ使う。
- * グループの枠を図に足すときは、ここで layoutGraph に groups と parent を渡す。
+ * 枠は中のノードをまとめた箱として配置する。枠の位置は、後からノードの座標で決まる。
  */
 export const arrangeGraph = (
   items: readonly GraphItem[],
@@ -27,9 +37,20 @@ export const arrangeGraph = (
   Result.pipe(
     layoutGraph(
       {
-        nodes: items.flatMap((item) =>
-          item.kind === "node" ? [{ id: item.id }] : [],
-        ),
+        nodes: items.flatMap((item) => {
+          const frame = frameNameOf(item);
+          return item.kind === "node"
+            ? [
+                {
+                  id: item.id,
+                  ...(frame === undefined ? {} : { parent: frameId(frame) }),
+                },
+              ]
+            : [];
+        }),
+        groups: relationFrames(items).map(({ name }) => ({
+          id: frameId(name),
+        })),
         edges: items.flatMap((item) => (item.kind === "edge" ? [item] : [])),
       },
       algorithm,
@@ -39,8 +60,34 @@ export const arrangeGraph = (
     ),
   );
 
-/** 座標の無いノードだけを配置する。座標のあるノードは動かさず、その下に足す。 */
+/**
+ * 座標の無いノードだけを配置する。座標のあるノードは動かさず、その下に足す。
+ * ただし、ノードが増えた枠と changed の枠がほかと重なるなら、その枠だけを図の下へまとめ直す。
+ */
 export const placeNewNodes = async (
+  items: readonly GraphItem[],
+  changed: ReadonlySet<string> = new Set(),
+): Promise<GraphItem[]> => {
+  const placed = await placeMissing(items);
+  const before = new Map(items.map((item) => [item.id, item]));
+  const grown = new Set(
+    placed.flatMap((item) => {
+      const old = before.get(item.id);
+      const name = frameNameOf(item);
+      return name !== undefined &&
+        old?.kind === "node" &&
+        (old.x === undefined || old.y === undefined)
+        ? [name]
+        : [];
+    }),
+  );
+  const crossing = overlappingFrames(placed).filter(
+    (name) => changed.has(name) || grown.has(name),
+  );
+  return crossing.length ? gatherFrames(placed, crossing) : placed;
+};
+
+const placeMissing = async (
   items: readonly GraphItem[],
 ): Promise<GraphItem[]> => {
   const nodes = items.filter((item) => item.kind === "node");
@@ -89,21 +136,24 @@ export const placeVisualization = async (
   current?: Visualization | undefined,
 ): Promise<Visualization> => {
   if (data.kind !== "relation") return data;
-  const before = new Map(
+  const shown =
     current?.kind === "relation"
-      ? withGridPositions(relationToGraphItems(current)).map((item) => [
-          item.id,
-          item,
-        ])
-      : [],
-  );
+      ? withGridPositions(relationToGraphItems(current))
+      : [];
+  const before = new Map(shown.map((item) => [item.id, item]));
+  const next = relationToGraphItems(data);
   const items = await placeNewNodes(
-    relationToGraphItems(data).map((item) => {
+    next.map((item) => {
       const old = before.get(item.id);
       return item.kind === "node" && old?.kind === "node"
         ? { ...item, x: item.x ?? old.x, y: item.y ?? old.y }
         : item;
     }),
+    // 位置を指定したノードは、枠に重なっていても指定どおりに置く。
+    changedFrames(
+      shown,
+      next.filter((item) => item.kind === "node" && item.x === undefined),
+    ),
   );
   const placed = new Map(items.map((item) => [item.id, item]));
   return {

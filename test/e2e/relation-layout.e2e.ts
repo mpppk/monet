@@ -45,7 +45,23 @@ const data = {
   ],
 };
 
-const setup = async (page: Page) => {
+/** 同じ図に枠を付ける。線は枠の内外をまたぎ、枠の中にも未接続のノードを置く。 */
+const frames: Record<string, string[]> = {
+  画面: ["user", "web"],
+  サーバ: ["api", "order", "stock", "audit"],
+  外部: ["pay"],
+};
+const framedData = {
+  ...data,
+  nodes: data.nodes.map((node) => {
+    const frame = Object.keys(frames).find((name) =>
+      frames[name]?.includes(node.id),
+    );
+    return frame === undefined ? node : { ...node, frame };
+  }),
+};
+
+const setup = async (page: Page, input: typeof data = data) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#token=e2e-token");
   await expect(page.locator('main[data-claude-state="ready"]')).toBeVisible();
@@ -61,7 +77,7 @@ const setup = async (page: Page) => {
   const graph = await api<{ id: string }>(page, "visualization/create", {
     noteId,
     taskId,
-    data,
+    data: input,
   });
   const saved = async (): Promise<Positions> => {
     const { state } = await api<{
@@ -80,7 +96,7 @@ const setup = async (page: Page) => {
   );
   const workspace = page.getByRole("region", { name: "ノートの関係図" });
   const canvas = workspace.getByRole("region", { name: "関係図キャンバス" });
-  await expect(canvas.locator(".react-flow__node")).toHaveCount(10);
+  await expect(canvas.locator(".react-flow__node-relation")).toHaveCount(10);
   // 図を広く見るため、左右の一覧を閉じる。
   await workspace
     .getByRole("button", { name: "図と出典の一覧を切り替える" })
@@ -92,7 +108,7 @@ const shown = (canvas: Locator): Promise<Positions> =>
   canvas.evaluate((root) =>
     Object.fromEntries(
       Array.from(
-        root.querySelectorAll<HTMLElement>(".react-flow__node"),
+        root.querySelectorAll<HTMLElement>(".react-flow__node-relation"),
         (node) => {
           const at = new DOMMatrix(getComputedStyle(node).transform);
           return [node.dataset.id ?? "", { x: at.e, y: at.f }];
@@ -115,7 +131,7 @@ const expectReadable = async (canvas: Locator) => {
             box: element.getBoundingClientRect(),
           }));
         const items = [
-          ...rects(".react-flow__node"),
+          ...rects(".react-flow__node-relation"),
           ...rects(".relation-edge-label"),
         ];
         const view = root
@@ -250,4 +266,96 @@ test("並べ直しを待つ間に編集した図は、古い配置で上書き�
   await arrange.click();
   await expect.poll(() => shown(canvas)).not.toEqual(before);
   await expect(name).toHaveValue("待つ間に付けた名前");
+});
+
+/** 枠が自分のノードをすべて囲み、ほかのノードや枠と重ならない。 */
+const expectFramed = async (canvas: Locator) => {
+  await expect(canvas.locator(".react-flow__node-frame")).toHaveCount(3);
+  await expect
+    .poll(() =>
+      canvas.evaluate((root, frames) => {
+        const box = (id: string) =>
+          root
+            .querySelector(`.react-flow__node[data-id="${id}"]`)
+            ?.getBoundingClientRect() ?? new DOMRect();
+        const apart = (a: DOMRect, b: DOMRect) =>
+          a.right <= b.left ||
+          b.right <= a.left ||
+          a.bottom <= b.top ||
+          b.bottom <= a.top;
+        const ids = Array.from(
+          root.querySelectorAll<HTMLElement>(".react-flow__node-relation"),
+          (node) => node.dataset.id ?? "",
+        );
+        return Object.entries(frames).flatMap(([name, members]) => {
+          const at = box(`monet-frame:${name}`);
+          return [
+            ...Object.keys(frames)
+              .filter(
+                (other) =>
+                  other !== name && !apart(at, box(`monet-frame:${other}`)),
+              )
+              .map((other) => `${name} と ${other}`),
+            ...ids
+              .filter((id) => {
+                const node = box(id);
+                return members.includes(id)
+                  ? node.left < at.left ||
+                      node.right > at.right ||
+                      node.top < at.top ||
+                      node.bottom > at.bottom
+                  : !apart(at, node);
+              })
+              .map((id) => `${name} の枠と ${id}`),
+          ];
+        });
+      }, frames),
+    )
+    .toEqual([]);
+};
+
+test("枠のある関係図も、どの配置方法でも枠を崩さず、動かした枠の位置を保存して保つ", async ({
+  page,
+}, info) => {
+  test.setTimeout(60_000);
+  const { workspace, canvas, saved } = await setup(page, framedData);
+  const save = workspace.getByRole("button", { name: "図を保存" });
+  const warning = workspace.getByText(/別の枠が重なって/);
+  const initial = await saved();
+  expect(await shown(canvas)).toEqual(initial);
+  await expect(save).toBeDisabled();
+  await expectFramed(canvas);
+  await expectReadable(canvas);
+  await page.screenshot({ path: info.outputPath("frames-layered.png") });
+
+  let previous = initial;
+  for (const id of ["mrtree", "radial", "stress", "layered"]) {
+    await workspace
+      .getByRole("combobox", { name: "配置方法" })
+      .selectOption(id);
+    await workspace.getByRole("button", { name: "自動整列" }).click();
+    await expect.poll(() => shown(canvas)).not.toEqual(previous);
+    await expectFramed(canvas);
+    await expectReadable(canvas);
+    await expect(warning).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`frames-${id}.png`) });
+    previous = await shown(canvas);
+  }
+
+  // 枠ごと手で動かすと、中のノードだけが動く。その位置は開き直しても保つ。
+  const title = canvas.getByRole("button", { name: "枠: 外部", exact: true });
+  const box = await title.boundingBox();
+  if (box === null) throw new Error("枠の位置がありません");
+  await page.mouse.move(box.x + 10, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 10, box.y + box.height / 2 + 40, { steps: 8 });
+  await page.mouse.up();
+  await save.click();
+  await expect(save).toBeDisabled();
+  const moved = await saved();
+  expect(moved.pay).not.toEqual(previous.pay);
+  expect({ ...moved, pay: previous.pay }).toEqual(previous);
+  await page.reload();
+  await expect(canvas.locator(".react-flow__node-frame")).toHaveCount(3);
+  expect(await shown(canvas)).toEqual(moved);
 });

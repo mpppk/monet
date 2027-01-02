@@ -3,6 +3,8 @@
 /** 画面のカードの大きさ。配置の計算と描画で同じ値を使う。 */
 export const RELATION_NODE_WIDTH = 144;
 export const RELATION_NODE_HEIGHT = 58;
+/** 枠の内側の余白。上は枠の名前を出すぶん広い。自動配置は、この余白を見込んで枠どうしを離す。 */
+export const RELATION_FRAME_PADDING = { top: 40, x: 18, bottom: 18 };
 /** 保存できる座標の上限。 */
 export const RELATION_COORDINATE_MAX = 12_000;
 const LABEL_MAX = 22;

@@ -4,6 +4,7 @@ import type { ElkNode, LayoutOptions } from "elkjs/lib/elk-api.js";
 import {
   DEFAULT_RELATION_LAYOUT,
   RELATION_COORDINATE_MAX,
+  RELATION_FRAME_PADDING,
   RELATION_NODE_HEIGHT,
   RELATION_NODE_WIDTH,
   type RelationLayoutId,
@@ -65,7 +66,11 @@ type Scale = { gap: number; labels: boolean };
 const NORMAL: Scale = { gap: 1, labels: true };
 /** 座標の上限に収まらない大きな図では、線の名前の場所を取らず間隔を詰める。 */
 const COMPACT: Scale = { gap: 0.25, labels: false };
-const GROUP_PADDING = { top: 44, side: 24 };
+/** 画面に描く枠より少し広く取り、線や隣の枠が縁に付かないようにする。 */
+const GROUP_PADDING = {
+  top: RELATION_FRAME_PADDING.top + 4,
+  side: Math.max(RELATION_FRAME_PADDING.x, RELATION_FRAME_PADDING.bottom) + 6,
+};
 const padding = `[top=${GROUP_PADDING.top},left=${GROUP_PADDING.side},bottom=${GROUP_PADDING.side},right=${GROUP_PADDING.side}]`;
 
 const edgeLabels = (link: Link, scale: Scale) =>

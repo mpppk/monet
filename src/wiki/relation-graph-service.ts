@@ -14,6 +14,7 @@ import {
   wikiPages,
 } from "../db/schema.ts";
 import { recordVersion, USER_CHANGE } from "../db/wiki-versions.ts";
+import { changedFrames } from "./relation-frames.ts";
 import {
   anchorEvidence,
   applyGraphChanges,
@@ -351,14 +352,13 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
     const row = read(db, id);
     verify(db, row, allowed, revision);
     const existing = new Set(row.state.items.map((item) => item.id));
+    const next = applyGraphChanges(row.state.items, changes).map((item) =>
+      existing.has(item.id) ? item : unplaced(item),
+    );
     const placed = new Map(
-      (
-        await placeNewNodes(
-          applyGraphChanges(row.state.items, changes).map((item) =>
-            existing.has(item.id) ? item : unplaced(item),
-          ),
-        )
-      ).map((item) => [item.id, item]),
+      (await placeNewNodes(next, changedFrames(row.state.items, next))).map(
+        (item) => [item.id, item],
+      ),
     );
     return (item: GraphItem): GraphItem => {
       const next = placed.get(item.id);
