@@ -51,6 +51,7 @@ import type {
   RelationGraphError,
   RelationGraphService,
 } from "./relation-graph-service.ts";
+import { placeVisualization } from "./relation-placement.ts";
 import { noteHeadings, wikiSectionHref } from "./sections.ts";
 import { normalizeTerm } from "./terms.ts";
 import { WIKI_MCP_SERVER_NAME } from "./tool-names.ts";
@@ -620,52 +621,56 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
       noteId: string;
       data: Visualization;
       sources?: GraphSource[] | undefined;
-    }): Result.Result<string, WikiToolError> =>
+    }): Result.ResultAsync<string, WikiToolError> =>
       Result.pipe(
         pageOf(input.noteId),
-        Result.andThen(({ page }) => {
-          if (input.sources !== undefined) {
-            if (input.data.kind !== "relation") {
-              return fail(
-                'sources は kind: "relation" の図にのみ指定できます。',
+        Result.andThen(
+          async ({ page }): Result.ResultAsync<string, WikiToolError> => {
+            if (input.sources !== undefined) {
+              if (input.data.kind !== "relation") {
+                return fail(
+                  'sources は kind: "relation" の図にのみ指定できます。',
+                );
+              }
+              const relationGraphs = deps.relationGraphs;
+              if (relationGraphs === undefined) {
+                return fail("関係図を利用できません。");
+              }
+              const relationData = input.data;
+              const sources = input.sources;
+              return Result.pipe(
+                allowedNoteIds(),
+                Result.andThen((allowed) =>
+                  relationGraphs.createFromItems(
+                    relationData.title,
+                    sources,
+                    relationToGraphItems(relationData),
+                    allowed,
+                  ),
+                ),
+                Result.map((graph) =>
+                  JSON.stringify(relationResultPayload(page.id, graph)),
+                ),
               );
             }
-            const relationGraphs = deps.relationGraphs;
-            if (relationGraphs === undefined) {
-              return fail("関係図を利用できません。");
-            }
-            const relationData = input.data;
-            const sources = input.sources;
             return Result.pipe(
-              allowedNoteIds(),
-              Result.andThen((allowed) =>
-                relationGraphs.createFromItems(
-                  relationData.title,
-                  sources,
-                  relationToGraphItems(relationData),
-                  allowed,
-                ),
-              ),
-              Result.map((graph) =>
-                JSON.stringify(relationResultPayload(page.id, graph)),
+              deps.wiki.createVisualization?.(
+                page.wikiId,
+                await placeVisualization(input.data),
+              ) ?? fail("図のリソースを利用できません。"),
+              Result.map((row) =>
+                JSON.stringify({
+                  ...row,
+                  title: row.data.title,
+                  markdown: visualizationMarkdown(row.data.title, row.id),
+                  ...(row.data.kind === "relation"
+                    ? { url: relationUrl(page.id, row.id) }
+                    : {}),
+                }),
               ),
             );
-          }
-          return Result.pipe(
-            deps.wiki.createVisualization?.(page.wikiId, input.data) ??
-              fail("図のリソースを利用できません。"),
-            Result.map((row) =>
-              JSON.stringify({
-                ...row,
-                title: row.data.title,
-                markdown: visualizationMarkdown(row.data.title, row.id),
-                ...(row.data.kind === "relation"
-                  ? { url: relationUrl(page.id, row.id) }
-                  : {}),
-              }),
-            ),
-          );
-        }),
+          },
+        ),
       ),
     updateVisualization: (input: {
       noteId: string;
@@ -674,64 +679,72 @@ export const createWikiToolHandlers = (deps: Deps, scope: WikiToolScope) => {
       data?: Visualization | undefined;
       title?: string | undefined;
       changes?: GraphChange[] | undefined;
-    }): Result.Result<string, WikiToolError> =>
+    }): Result.ResultAsync<string, WikiToolError> =>
       Result.pipe(
         pageOf(input.noteId),
-        Result.andThen(({ page }) => {
-          if (input.changes !== undefined && input.data !== undefined) {
-            return fail("data と changes は同時に指定できません。");
-          }
-          if (input.changes === undefined && input.data === undefined) {
-            return fail("data または changes のどちらかを指定してください。");
-          }
-          if (input.changes !== undefined) {
-            const relationGraphs = deps.relationGraphs;
-            if (relationGraphs === undefined) {
-              return fail("関係図を利用できません。");
+        Result.andThen(
+          async ({ page }): Result.ResultAsync<string, WikiToolError> => {
+            if (input.changes !== undefined && input.data !== undefined) {
+              return fail("data と changes は同時に指定できません。");
             }
-            const changes = input.changes;
+            if (input.changes === undefined && input.data === undefined) {
+              return fail("data または changes のどちらかを指定してください。");
+            }
+            if (input.changes !== undefined) {
+              const relationGraphs = deps.relationGraphs;
+              if (relationGraphs === undefined) {
+                return fail("関係図を利用できません。");
+              }
+              const changes = input.changes;
+              checkpointOnce(page.wikiId);
+              return Result.pipe(
+                allowedNoteIds(),
+                Result.andThen((allowed) =>
+                  relationGraphs.editChanges(
+                    input.id,
+                    input.expectedRevision,
+                    input.title,
+                    changes,
+                    allowed,
+                  ),
+                ),
+                Result.map((graph) =>
+                  JSON.stringify(relationResultPayload(page.id, graph)),
+                ),
+              );
+            }
+            const current = deps.wiki.getVisualization?.(page.wikiId, input.id);
+            const data = await placeVisualization(
+              input.data as Visualization,
+              current !== undefined && Result.isSuccess(current)
+                ? current.value.data
+                : undefined,
+            );
             checkpointOnce(page.wikiId);
             return Result.pipe(
-              allowedNoteIds(),
-              Result.andThen((allowed) =>
-                relationGraphs.editChanges(
-                  input.id,
-                  input.expectedRevision,
-                  input.title,
-                  changes,
-                  allowed,
-                ),
-              ),
-              Result.map((graph) =>
-                JSON.stringify(relationResultPayload(page.id, graph)),
-              ),
+              deps.wiki.updateVisualization?.(
+                page.wikiId,
+                input.id,
+                input.expectedRevision,
+                data,
+              ) ?? fail("図のリソースを利用できません。"),
+              Result.map((row) => {
+                const sources = row.relationSync?.sources ?? [];
+                return JSON.stringify({
+                  ...row,
+                  title: row.data.title,
+                  markdown: visualizationMarkdown(row.data.title, row.id),
+                  ...(row.data.kind === "relation"
+                    ? {
+                        ...(sources.length > 0 ? { sources } : {}),
+                        url: relationUrl(sources[0]?.noteId ?? page.id, row.id),
+                      }
+                    : {}),
+                });
+              }),
             );
-          }
-          const data = input.data as Visualization;
-          checkpointOnce(page.wikiId);
-          return Result.pipe(
-            deps.wiki.updateVisualization?.(
-              page.wikiId,
-              input.id,
-              input.expectedRevision,
-              data,
-            ) ?? fail("図のリソースを利用できません。"),
-            Result.map((row) => {
-              const sources = row.relationSync?.sources ?? [];
-              return JSON.stringify({
-                ...row,
-                title: row.data.title,
-                markdown: visualizationMarkdown(row.data.title, row.id),
-                ...(row.data.kind === "relation"
-                  ? {
-                      ...(sources.length > 0 ? { sources } : {}),
-                      url: relationUrl(sources[0]?.noteId ?? page.id, row.id),
-                    }
-                  : {}),
-              });
-            }),
-          );
-        }),
+          },
+        ),
       ),
     deleteVisualization: async (
       input: VisualizationDeleteRequest,
@@ -1279,13 +1292,15 @@ export const createWikiMcpServer = (
         "create_visualization",
         "独立した図リソース（棒・折れ線・フロー・関係図）を新規保存。関係図で出典ノートと連携するときは sources を指定する。会話だけの図では visualize を使う。",
         visualizationCreateInput,
-        async (args) => toCallToolResult(handlers.createVisualization(args)),
+        async (args) =>
+          toCallToolResult(await handlers.createVisualization(args)),
       ),
       tool(
         "update_visualization",
         "既存図の最新版を読んでから新版を保存。data で全体更新、または関係図では changes（put/remove の差分）で更新できる。固定版には影響しない。",
         visualizationUpdateInput,
-        async (args) => toCallToolResult(handlers.updateVisualization(args)),
+        async (args) =>
+          toCallToolResult(await handlers.updateVisualization(args)),
       ),
       tool(
         "delete_visualization",

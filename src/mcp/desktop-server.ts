@@ -1240,8 +1240,8 @@ export const createDesktopMcpServer = (
         }),
         annotations: WRITE,
       },
-      ({ task_id, ...input }) =>
-        toResult(visuals(task_id).createVisualization(input)),
+      async ({ task_id, ...input }) =>
+        toResult(await visuals(task_id).createVisualization(input)),
     );
     server.registerTool(
       "update_visualization",
@@ -1254,8 +1254,8 @@ export const createDesktopMcpServer = (
         }),
         annotations: WRITE,
       },
-      ({ task_id, ...input }) =>
-        toResult(visuals(task_id).updateVisualization(input)),
+      async ({ task_id, ...input }) =>
+        toResult(await visuals(task_id).updateVisualization(input)),
     );
     server.registerTool(
       "delete_visualization",

@@ -98,8 +98,8 @@ test("関係図のノードを枠で囲み、会話・ノート・一覧で表�
   await node(figure, "db").click();
   await expect(details).toContainText("枠: サーバ");
   await shot("chat");
-  // 枠の名前を押しても図は動かず、余白と同じく詳細を閉じる。
-  await title(figure, "画面").click();
+  // 枠の名前を押しても図は動かず、余白と同じく詳細を閉じる（「画面」は、DB が見えるよう図を寄せて隠れている）。
+  await title(figure, "サーバ").click();
   await expect(details).toHaveCount(0);
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await shot("chat-dark");

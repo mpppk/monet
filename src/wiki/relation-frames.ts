@@ -1,11 +1,11 @@
 import type { RelationItem } from "../chat/visualization.ts";
+import {
+  RELATION_COORDINATE_MAX,
+  RELATION_FRAME_PADDING,
+  RELATION_NODE_HEIGHT,
+  RELATION_NODE_WIDTH,
+} from "./relation-layout-options.ts";
 
-/** 関係図のノードの大きさ。画面と配置の両方で使う。 */
-export const RELATION_NODE_WIDTH = 144;
-export const RELATION_NODE_HEIGHT = 58;
-/** 枠の内側の余白。上は枠の名前を出すぶん広い。自動配置は、この余白を見込んで枠どうしを離す。 */
-export const RELATION_FRAME_PADDING = { top: 40, x: 18, bottom: 18 };
-const COORDINATE_MAX = 12_000;
 /** 枠の外にあるものとの間隔。線の名前が入るだけ空ける。 */
 const GAP = 106;
 const COLUMN = 320;
@@ -79,6 +79,21 @@ export const overlappingFrames = (items: readonly RelationItem[]): string[] => {
       );
     })
     .map(({ name }) => name);
+};
+
+/** 前の図と比べて、所属が変わったか、ノードが増えた枠の名前。 */
+export const changedFrames = (
+  before: readonly RelationItem[],
+  after: readonly RelationItem[],
+): Set<string> => {
+  const old = new Map(before.map((item) => [item.id, frameNameOf(item)]));
+  return new Set(
+    after.flatMap((item) => {
+      const from = old.get(item.id);
+      const to = frameNameOf(item);
+      return from === to ? [] : [from, to].filter((name) => name !== undefined);
+    }),
+  );
 };
 
 /** 枠ごと（枠の無いノードは全部で 1 つ）に格子状に並べ、そのまとまりを重ならないように敷き詰める。 */
@@ -162,7 +177,7 @@ export const gatherFrames = <T extends RelationItem>(
   );
   if (
     [...placed.values()].some(
-      (item) => item.kind === "node" && (item.y ?? 0) > COORDINATE_MAX,
+      (item) => item.kind === "node" && (item.y ?? 0) > RELATION_COORDINATE_MAX,
     )
   )
     return frameLayout(items);
@@ -184,7 +199,7 @@ export const moveFrame = (
     return Math.max(
       -Math.min(...values),
       Math.min(
-        COORDINATE_MAX - Math.max(...values),
+        RELATION_COORDINATE_MAX - Math.max(...values),
         Math.round(to[axis] - frame[axis]),
       ),
     );

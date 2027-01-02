@@ -14,11 +14,7 @@ import {
   wikiPages,
 } from "../db/schema.ts";
 import { recordVersion, USER_CHANGE } from "../db/wiki-versions.ts";
-import {
-  frameNameOf,
-  gatherFrames,
-  overlappingFrames,
-} from "./relation-frames.ts";
+import { changedFrames } from "./relation-frames.ts";
 import {
   anchorEvidence,
   applyGraphChanges,
@@ -31,7 +27,6 @@ import {
   type GraphState,
   graphChanges,
   graphItems,
-  graphLayout,
   isValidGraph,
   type NoteChange,
   noteChanges,
@@ -43,7 +38,9 @@ import {
   semantic,
   sourceRange,
   uniqueOffset,
+  withGridPositions,
 } from "./relation-graph.ts";
+import { placeNewNodes } from "./relation-placement.ts";
 import { visualizationImages } from "./visualization-references.ts";
 
 export class RelationGraphError extends ErrorFactory({
@@ -84,23 +81,25 @@ type Generate = (input: string) => Promise<string>;
 const fail = (detail: string): never => {
   throw new RelationGraphError({ detail });
 };
+const FAILED = "関係図を処理できませんでした。";
 const guard = <T>(fn: () => T) =>
   Result.try({
     try: fn,
     catch: (cause) =>
       cause instanceof RelationGraphError
         ? cause
-        : new RelationGraphError({ detail: "関係図を処理できませんでした。" }),
+        : new RelationGraphError({ detail: FAILED }),
   });
-const asyncGuard = <T>(fn: () => Promise<T>) =>
+const asyncGuard = <T>(
+  fn: () => Promise<T>,
+  detail = "AIの出力を処理できませんでした。再試行してください。",
+) =>
   Result.try({
     try: fn,
     catch: (cause) =>
       cause instanceof RelationGraphError
         ? cause
-        : new RelationGraphError({
-            detail: "AIの出力を処理できませんでした。再試行してください。",
-          }),
+        : new RelationGraphError({ detail }),
   });
 const read = (db: DbReader, id: string): GraphRow => {
   const resource =
@@ -133,31 +132,7 @@ const read = (db: DbReader, id: string): GraphRow => {
     baseline: [],
     reviewedVersions: {},
   };
-  const rawItems = relationToGraphItems(parsed.data);
-  const needsLayout = rawItems.some(
-    (item) =>
-      item.kind === "node" && (item.x === undefined || item.y === undefined),
-  );
-  const items = needsLayout
-    ? (() => {
-        const laidOut = new Map(
-          graphLayout(rawItems)
-            .filter((item) => item.kind === "node")
-            .map((item) => [item.id, item]),
-        );
-        return rawItems.map((item) => {
-          if (
-            item.kind !== "node" ||
-            (item.x !== undefined && item.y !== undefined)
-          )
-            return item;
-          const fallback = laidOut.get(item.id);
-          return fallback?.kind === "node"
-            ? { ...item, x: item.x ?? fallback.x, y: item.y ?? fallback.y }
-            : item;
-        });
-      })()
-    : rawItems;
+  const items = withGridPositions(relationToGraphItems(parsed.data));
   return {
     id: resource.id,
     wikiId: resource.wikiId,
@@ -335,6 +310,9 @@ const withVersions = (item: GraphItem, v: VersionMap): Baseline => ({
     ),
   ),
 });
+/** AI が新しく作ったノードの座標は使わず、配置を ELK に任せる。 */
+const unplaced = (item: GraphItem): GraphItem =>
+  item.kind === "node" ? { ...item, x: undefined, y: undefined } : item;
 const presentNotes = (notes: GraphNote[]) => {
   const input = notes.map(({ id, title, body, excerpt }) => ({
     noteId: id,
@@ -359,6 +337,35 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
     const id = crypto.randomUUID();
     pending.set(id, { ...review, id, expires: Date.now() + 15 * 60_000 });
     return { id, entries: review.entries };
+  };
+
+  /**
+   * 差分で増えるノードの位置を、書き込みの前に決める。すでにあるノードは動かさない。
+   * 待つ間に図が変わったときは、書き込みのトランザクションが同じ版かを確かめて拒否する。
+   */
+  const placeChanges = async (
+    id: string,
+    revision: number,
+    changes: GraphChange[],
+    allowed: Set<string>,
+  ) => {
+    const row = read(db, id);
+    verify(db, row, allowed, revision);
+    const existing = new Set(row.state.items.map((item) => item.id));
+    const next = applyGraphChanges(row.state.items, changes).map((item) =>
+      existing.has(item.id) ? item : unplaced(item),
+    );
+    const placed = new Map(
+      (await placeNewNodes(next, changedFrames(row.state.items, next))).map(
+        (item) => [item.id, item],
+      ),
+    );
+    return (item: GraphItem): GraphItem => {
+      const next = placed.get(item.id);
+      return item.kind === "node" && next?.kind === "node"
+        ? { ...item, x: next.x, y: next.y }
+        : item;
+    };
   };
 
   return {
@@ -468,10 +475,10 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
             notes: presentNotes(notes),
           }),
         );
-        const items = graphLayout(
+        const items = await placeNewNodes(
           graphItems
             .parse(parseGraphJson(output))
-            .map((item) => anchorEvidence(item, notes)),
+            .map((item) => unplaced(anchorEvidence(item, notes))),
         );
         if (!items.length || !isValidGraph(items))
           fail("AIが有効な関係図を生成できませんでした。");
@@ -505,8 +512,11 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
       candidates: GraphItem[],
       allowed: Set<string>,
     ) =>
-      guard(() =>
-        db.transaction(
+      asyncGuard(async () => {
+        const arranged = await placeNewNodes(
+          graphItems.parse(candidates).map(unplaced),
+        );
+        return db.transaction(
           (tx) => {
             if (
               sources.length === 0 ||
@@ -518,11 +528,7 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
             const wikiId =
               notes[0]?.wikiId ?? fail("参照ノートが見つかりません。");
             const initial = versions(notes);
-            const items = graphLayout(
-              graphItems
-                .parse(candidates)
-                .map((item) => anchorEvidence(item, notes)),
-            );
+            const items = arranged.map((item) => anchorEvidence(item, notes));
             if (
               !items.some(({ kind }) => kind === "node") ||
               !isValidGraph(items)
@@ -543,8 +549,8 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
             });
           },
           { behavior: "immediate" },
-        ),
-      ),
+        );
+      }, FAILED),
     editChanges: (
       id: string,
       revision: number,
@@ -552,8 +558,9 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
       changes: GraphChange[],
       allowed: Set<string>,
     ) =>
-      guard(() =>
-        db.transaction(
+      asyncGuard(async () => {
+        const placed = await placeChanges(id, revision, changes, allowed);
+        return db.transaction(
           (tx) => {
             const row = read(tx, id);
             verify(tx, row, allowed, revision);
@@ -577,44 +584,9 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
               !isValidGraph(items)
             )
               fail("ノード名、要素数、重複ID、線の接続先を確認してください。");
-            const existing = new Set(row.state.items.map(({ id }) => id));
-            // 既存ノードを動かさず、新しく追加したノードだけ下に並べる。
-            const top = Math.max(
-              0,
-              ...row.state.items.map((item) =>
-                item.kind === "node" ? (item.y ?? 0) + 86 : 0,
-              ),
-            );
-            const layout = new Map(
-              graphLayout(items.filter((item) => !existing.has(item.id))).map(
-                (item) => [item.id, item],
-              ),
-            );
-            const updated = items.map((item) => {
-              const next = layout.get(item.id);
-              return next?.kind === "node"
-                ? { ...next, y: Math.min(12_000, top + (next.y ?? 0)) }
-                : item;
-            });
-            // 所属が変わった枠が、中にないノードやほかの枠に重なるなら、その枠だけをまとめ直す。
-            const before = new Map(
-              row.state.items.map((item) => [item.id, frameNameOf(item)]),
-            );
-            const changed = new Set(
-              updated.flatMap((item) => {
-                const from = before.get(item.id);
-                const to = frameNameOf(item);
-                return from === to ? [] : [from, to];
-              }),
-            );
-            const crossing = overlappingFrames(updated).filter((name) =>
-              changed.has(name),
-            );
             return updateRelation(tx, row, {
               title: title ?? row.title,
-              items: crossing.length
-                ? gatherFrames(updated, crossing)
-                : updated,
+              items: items.map(placed),
               sync: hasSources
                 ? {
                     sources: row.state.sources,
@@ -625,8 +597,8 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
             });
           },
           { behavior: "immediate" },
-        ),
-      ),
+        );
+      }, FAILED),
     delete: (
       id: string,
       title: string,
@@ -852,10 +824,19 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
       destinations: { index: number; noteId: string }[],
       allowed: Set<string>,
     ) =>
-      guard(() => {
+      asyncGuard(async () => {
         const review = pending.get(reviewId);
         if (!review || review.graphId !== id || review.expires <= Date.now())
           return fail("提案の期限が切れました。新しい提案を作ってください。");
+        const placed = await placeChanges(
+          id,
+          review.revision,
+          accepted.flatMap((index) => {
+            const change = review.entries[index]?.change;
+            return change !== undefined && "op" in change ? [change] : [];
+          }),
+          allowed,
+        );
         const row = db.transaction(
           (tx) => {
             const graph = read(tx, id);
@@ -1047,16 +1028,9 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
                 base.set(key, { ...entry, versions: next });
               }
             }
-            const nextItems = items.some(
-              (item) =>
-                item.kind === "node" &&
-                (item.x === undefined || item.y === undefined),
-            )
-              ? addMissingPositions(items)
-              : items;
             return updateRelation(tx, graph, {
               title: graph.title,
-              items: nextItems,
+              items: items.map(placed),
               sync: {
                 sources,
                 baseline: [...base.values()],
@@ -1068,36 +1042,10 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
         );
         pending.delete(reviewId);
         return row;
-      }),
+      }, FAILED),
   };
 };
 
-const addMissingPositions = (items: GraphItem[]) => {
-  const positioned = items.filter(
-    (item) =>
-      item.kind === "node" && item.x !== undefined && item.y !== undefined,
-  );
-  const initial = Math.min(
-    11_800,
-    Math.max(
-      16,
-      ...positioned.map(
-        (item) => (item.kind === "node" ? (item.y ?? 16) : 16) + 86,
-      ),
-    ),
-  );
-  let offset = 0;
-  return items.map(
-    (item): GraphItem =>
-      item.kind === "node" && (item.x === undefined || item.y === undefined)
-        ? {
-            ...item,
-            x: 16 + (offset++ % 8) * 188,
-            y: Math.min(12_000, initial + Math.floor((offset - 1) / 8) * 86),
-          }
-        : item,
-  );
-};
 export type RelationGraphService = ReturnType<
   typeof createRelationGraphService
 >;

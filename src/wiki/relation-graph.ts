@@ -257,7 +257,8 @@ export const patchNote = (note: GraphNote, changes: NoteChange[]) => {
   return body.length <= 100_000 ? body : undefined;
 };
 
-export const graphLayout = (items: GraphItem[]): GraphItem[] => {
+/** 格子に並べる。座標を保存していない以前の図の表示と、ELK で配置できないときに使う。 */
+export const graphLayout = (items: readonly GraphItem[]): GraphItem[] => {
   if (items.some((item) => frameNameOf(item) !== undefined))
     return frameLayout(items);
   const nodes = items.filter((item) => item.kind === "node");
@@ -271,6 +272,17 @@ export const graphLayout = (items: GraphItem[]): GraphItem[] => {
       x: 16 + (i % cols) * 320,
       y: 18 + Math.floor(i / cols) * 164,
     };
+  });
+};
+
+/** 座標を保存していない以前の図を、これまでと同じ位置に表示する。 */
+export const withGridPositions = (items: readonly GraphItem[]): GraphItem[] => {
+  const grid = new Map(graphLayout(items).map((item) => [item.id, item]));
+  return items.map((item) => {
+    const fallback = grid.get(item.id);
+    return item.kind === "node" && fallback?.kind === "node"
+      ? { ...item, x: item.x ?? fallback.x, y: item.y ?? fallback.y }
+      : item;
   });
 };
 
