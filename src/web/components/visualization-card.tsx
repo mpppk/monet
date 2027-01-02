@@ -71,16 +71,17 @@ function RelationChart({
   const item = items.find(({ id }) => id === selected);
   const root = useRef<HTMLDivElement>(null);
   const open = item !== undefined;
-  // 線を押したときや、詳細の中のボタンが入れ替わったときは、フォーカスがどこにも無くなる。
-  // そのときも Escape で閉じられるよう文書で受け、入力欄など図の外の Escape には触れない。
+  // 線を押したときや、詳細の中のボタンが入れ替わったときは、フォーカスが図を含む枠
+  // （サイドチャットなど。無ければ body）に移る。そのときも Escape で閉じられるよう文書で受け、
+  // 入力欄など図の外の Escape には触れない。
   useEffect(() => {
     const element = root.current;
     if (!open || element === null) return;
     const doc = element.ownerDocument;
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (event.target !== doc.body && !element.contains(event.target as Node))
-        return;
+      const target = event.target as Node;
+      if (!target.contains(element) && !element.contains(target)) return;
       event.stopPropagation();
       setSelected(undefined);
     };

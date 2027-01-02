@@ -502,6 +502,10 @@ test("幅の狭いサイドチャットでは、関係図の詳細を図の下�
     name: "サイドチャットのメッセージ",
   });
   await input.fill("可視化の確認: 色分けした関係図");
+  // 開いた直後は、分岐元の設定を読み込み終えるまで送信できない。
+  await expect(
+    side.getByRole("button", { name: "送信", exact: true }),
+  ).toBeEnabled();
   await input.press("Enter");
   const figure = side.getByRole("figure", { name: "配送の関係図" });
   await expect(figure).toBeVisible();
@@ -524,4 +528,17 @@ test("幅の狭いサイドチャットでは、関係図の詳細を図の下�
   await page.keyboard.press("Escape");
   await expect(details).toHaveCount(0);
   await expect(side).toBeVisible();
+  // 線を押すとフォーカスはサイドチャットの枠に移る。そこからも閉じられる。
+  await figure.locator(".relation-edge-label", { hasText: "出荷" }).click();
+  await expect(details).toContainText("1 日 2 回まとめて送る。");
+  await expect(side).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+  await expect(side).toBeVisible();
+  // 入力欄の Escape では閉じない。
+  await figure.locator('.react-flow__node[data-id="order"]').click();
+  await expect(details).toBeVisible();
+  await input.focus();
+  await page.keyboard.press("Escape");
+  await expect(details).toBeVisible();
 });
