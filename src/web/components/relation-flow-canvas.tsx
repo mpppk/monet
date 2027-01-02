@@ -18,6 +18,13 @@ import {
   useViewportStore,
 } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  RELATION_NODE_HEIGHT as CARD_HEIGHT,
+  RELATION_NODE_WIDTH as CARD_WIDTH,
+  moveFrame,
+  type RelationFrame,
+  relationFrames,
+} from "../../wiki/relation-frames.ts";
 import type { GraphItem } from "../../wiki/relation-graph.ts";
 import { relationGroupColor, relationGroups } from "../lib/relation-groups.ts";
 import { RelationGroupSwatch } from "./relation-details.tsx";
@@ -32,6 +39,12 @@ type RelationNode = Node<
   "relation"
 >;
 
+type FrameNode = Node<{ name: string; active: boolean }, "frame">;
+
+const FRAME_ID_PREFIX = "monet-frame:";
+/** キャンバスで枠を選んだときに onSelect へ渡す ID。 */
+export const frameElementId = (name: string) => `${FRAME_ID_PREFIX}${name}`;
+
 type Rect = { x: number; y: number; w: number; h: number };
 type LabelPlacement = { x: number; y: number; text: string };
 type RelationEdge = Edge<
@@ -45,8 +58,6 @@ type RelationEdge = Edge<
 >;
 const overlaps = (a: Rect, b: Rect) =>
   a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-const CARD_WIDTH = 144;
-const CARD_HEIGHT = 58;
 const labelWidth = (text: string) => Array.from(text).length * 12 + 14;
 
 // Keep labels outside all node rectangles and already placed labels. For
@@ -224,7 +235,45 @@ const RelationCard = ({ data, selected }: NodeProps<RelationNode>) => {
     </div>
   );
 };
-const nodeTypes = { relation: RelationCard };
+const FRAME_TITLE_HEIGHT = 24;
+// 枠の中の余白は図の移動・範囲選択・線の選択に使うので、押せるのは名前だけにする。
+const FrameBox = ({ data, draggable }: NodeProps<FrameNode>) => (
+  <div
+    className={`relation-frame pointer-events-none h-full w-full rounded-xl border-2 border-dashed bg-muted/40 ${data.active ? "border-primary" : "border-muted-foreground/50"}`}
+  >
+    <button
+      type="button"
+      title={data.name}
+      aria-label={`枠: ${data.name}`}
+      className={`relation-frame-title pointer-events-auto block max-w-full truncate px-3 text-left font-semibold text-xs ${draggable ? "cursor-grab active:cursor-grabbing" : ""}`}
+      style={{ height: FRAME_TITLE_HEIGHT }}
+    >
+      {data.name}
+    </button>
+  </div>
+);
+const nodeTypes = { relation: RelationCard, frame: FrameBox };
+
+/** 枠は線とノードの後ろに描く。所属と位置の正本は各ノードが持つ。 */
+const toFlowFrames = (
+  frames: readonly RelationFrame[],
+  selected: string | undefined,
+): FrameNode[] =>
+  frames.map(({ name, x, y, width, height }) => ({
+    id: frameElementId(name),
+    type: "frame",
+    position: { x, y },
+    width,
+    height,
+    zIndex: -1,
+    // 選択すると React Flow が手前に出してノードを覆うので、選択は呼び出し側だけで持つ。
+    selectable: false,
+    focusable: false,
+    connectable: false,
+    dragHandle: ".relation-frame-title",
+    style: { pointerEvents: "none" },
+    data: { name, active: selected === frameElementId(name) },
+  }));
 export const boundedPosition = (n: number) =>
   Math.round(Math.max(0, Math.min(12_000, n)));
 
@@ -276,7 +325,15 @@ export const toFlowEdges = (
         : [],
     ),
   );
-  const blocked = [...positions.values()];
+  const blocked = [
+    ...positions.values(),
+    ...relationFrames(items).map(({ name, x, y, width }) => ({
+      x,
+      y,
+      w: Math.min(width, labelWidth(name) + 12),
+      h: FRAME_TITLE_HEIGHT,
+    })),
+  ];
   const allEdges = items.filter((item) => item.kind === "edge");
   return items.flatMap((item) => {
     if (item.kind !== "edge") return [];
@@ -417,9 +474,13 @@ export function RelationFlowCanvas({
     if (selected !== undefined) ids.add(selected);
     return ids;
   }, [multi, selected]);
+  const frames = useMemo(() => relationFrames(items), [items]);
   const nodes = useMemo(
-    () => toFlowNodes(items, selection, groups),
-    [items, selection, groups],
+    () => [
+      ...toFlowFrames(frames, selected),
+      ...toFlowNodes(items, selection, groups),
+    ],
+    [items, frames, selected, selection, groups],
   );
   const edges = useMemo(
     () => toFlowEdges(items, selection, groups),
@@ -463,7 +524,11 @@ export function RelationFlowCanvas({
             deleteKeyCode={null}
             multiSelectionKeyCode={compact ? null : "Shift"}
             selectionKeyCode={compact ? null : "Shift"}
-            onNodeClick={(_, node) => onSelect(node.id)}
+            onNodeClick={(_, node) => {
+              if (node.type === "frame") setMulti(new Set());
+              // 読むだけの図の枠には開く詳細が無いので、余白と同じに扱う。
+              onSelect(node.type === "frame" && compact ? undefined : node.id);
+            }}
             onSelectionChange={({ nodes, edges }) =>
               onSelection([...nodes, ...edges].map((element) => element.id))
             }
@@ -478,6 +543,16 @@ export function RelationFlowCanvas({
               if (!readOnly) {
                 for (const change of changes)
                   if (change.type === "position" && change.position) {
+                    const frame = frames.find(
+                      ({ name }) => frameElementId(name) === change.id,
+                    );
+                    if (frame) {
+                      Object.assign(
+                        positions,
+                        moveFrame(items, frame, change.position),
+                      );
+                      continue;
+                    }
                     positions[change.id] = {
                       x: boundedPosition(change.position.x),
                       y: boundedPosition(change.position.y),
@@ -509,6 +584,11 @@ export function RelationFlowCanvas({
               <MiniMap
                 pannable
                 zoomable
+                nodeColor={(node) =>
+                  node.type === "frame"
+                    ? "color-mix(in oklab, var(--muted-foreground) 8%, transparent)"
+                    : "var(--xy-minimap-node-background-color-default)"
+                }
                 style={{ width: 140, height: 90 }}
                 className="!rounded-md !border !border-border !shadow-sm max-md:!hidden"
               />
