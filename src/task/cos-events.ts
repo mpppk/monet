@@ -49,6 +49,7 @@ import {
   seenByEvents,
   startDailyRun,
 } from "./cos-daily.ts";
+import { tidyCandidates } from "./cos-delegations.ts";
 import {
   activeCosOf,
   type CosEvent,
@@ -537,7 +538,20 @@ export const createCosEvents = (deps: {
     return busy ? "later" : "ready";
   };
 
-  const messageOf = (events: readonly CosEvent[], tx: Db) => {
+  /** 答え終えた会話があれば、その結果と照合する提案を添える（#1347）。 */
+  const tidyOf = (cosId: string, events: readonly CosEvent[], tx: Db) => {
+    const chatIds = [
+      ...new Set(
+        events.flatMap(({ kind, chatId }) =>
+          kind === "finished" && chatId !== undefined ? [chatId] : [],
+        ),
+      ),
+    ];
+    const proposals = chatIds.length ? tidyCandidates(tx, cosId) : [];
+    return proposals.length ? { tidy: { chatIds, proposals } } : {};
+  };
+
+  const messageOf = (cosId: string, events: readonly CosEvent[], tx: Db) => {
     const entries = events
       .map((event) => event.entry ?? newEntryOf(event, tx))
       // 同じ担当が複数の承認を待っていても 1 件にする
@@ -569,6 +583,7 @@ export const createCosEvents = (deps: {
             ...(chatId === undefined ? {} : { chatId }),
           })),
         entries,
+        ...tidyOf(cosId, events, tx),
       },
     );
   };
@@ -650,7 +665,8 @@ export const createCosEvents = (deps: {
         events === undefined && dailyTurn && state.daily !== null
           ? takeDaily(env, state, tx)
           : undefined;
-      const parts = events === undefined ? daily?.parts : messageOf(events, tx);
+      const parts =
+        events === undefined ? daily?.parts : messageOf(cos.id, events, tx);
       if (parts === undefined) return undefined;
       const message = { id: crypto.randomUUID(), role: "user" as const, parts };
       state.inflight = {

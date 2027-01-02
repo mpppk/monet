@@ -70,7 +70,7 @@ export const CosActionHistory = ({
     onOpenChange={onOpenChange}
     onCloseAutoFocus={onCloseAutoFocus}
     title="完了・取り下げ履歴"
-    help="「完了」は、開始したあとでタスクが完了になり、一覧から外れたものです。回答が終わっただけのものは、一覧に残ります。タスクを完了から戻すと、一覧に戻ります。「取り下げ」は、始める前に CoS が取り下げた提案です。元に戻すと、始める前の提案として一覧に戻ります。"
+    help="「完了」は、開始したあとでタスクが完了になり、一覧から外れたものです。回答が終わっただけのものは、一覧に残ります。タスクを完了から戻すと、一覧に戻ります。「取り下げ」は、始める前に CoS が取り下げた提案です。別の会話で目的が達成されたことを確かめて、CoS が自動で外したものも含みます。元に戻すと、始める前の提案として一覧に戻り、そのあとは自動で外しません。"
   >
     <div className="flex min-w-0 flex-col gap-4 text-sm">
       {error && (
@@ -131,6 +131,35 @@ export const CosActionHistory = ({
                 理由: {item.reason}
                 {item.autoReleased && "（自動委任は解除済み）"}
               </p>
+              {item.achievedChat && (
+                <p className="text-muted-foreground text-xs">
+                  達成した会話:{" "}
+                  <WorkerLink chatId={item.achievedChat.id}>
+                    {item.achievedChat.title}
+                  </WorkerLink>
+                </p>
+              )}
+              {item.achieved && (
+                <details className="text-muted-foreground text-xs">
+                  <summary className="cursor-pointer">達成の根拠</summary>
+                  <dl className="mt-1 flex flex-col gap-1 border-l pl-2">
+                    {[
+                      { condition: "目的", quotes: [item.achieved.purpose] },
+                      ...item.achieved.conditions,
+                    ].map(({ condition, quotes }, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: 保存済みの一覧で、並びは変わらない
+                      <div key={i}>
+                        <dt>{condition}</dt>
+                        {quotes.map((quote) => (
+                          <dd key={quote} className="pl-2">
+                            「{quote}」
+                          </dd>
+                        ))}
+                      </div>
+                    ))}
+                  </dl>
+                </details>
+              )}
             </div>
             <Button
               size="sm"

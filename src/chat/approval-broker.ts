@@ -5,7 +5,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { TASK_READ_TOOL_NAMES } from "../task/tool-names.ts";
+import { isTidyCall, TASK_READ_TOOL_NAMES } from "../task/tool-names.ts";
 import { WIKI_READ_TOOL_NAMES, WIKI_TOOL_NAMES } from "../wiki/tool-names.ts";
 import { ASK_USER_QUESTION_TOOL } from "./ask-user-question.ts";
 import { CLAUDE_WORK_PLAN_TOOLS } from "./claude-work-plan.ts";
@@ -293,6 +293,8 @@ export const createApprovalBroker = (
         noWait?: string,
       ): CanUseTool =>
       (toolName, input, context) => {
+        if (noWait !== undefined && isTidyCall(toolName, input))
+          return Promise.resolve({ behavior: "allow", updatedInput: input });
         // 承認で足したディレクトリも、会話が読めるディレクトリに含める（#513）
         const current: Workspace = {
           cwd: workspace.cwd,

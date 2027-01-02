@@ -50,6 +50,13 @@ import {
 } from "../db/schema.ts";
 import type { TaskRepository } from "../db/task-repository.ts";
 import {
+  type Achieved,
+  achievedSchema,
+  completionItems,
+  noticeOf,
+  verifyAchieved,
+} from "./cos-achieved.ts";
+import {
   readAuto,
   releaseAuto,
   saveAuto,
@@ -111,9 +118,19 @@ export type Proposal = ProposalContent & {
     previous: ProposalContent;
     /** 書き換えで自動委任を解除し、まだ登録し直していない。 */
     autoReleased: boolean;
+    /** 書き換えた日時。#1347 より前の書き換えには無い。 */
+    at?: number;
   };
   /** CoS による取り下げ。利用者の見送りは dismissed だけで、これを持たない。 */
-  withdrawn?: { reason: string; at: number; autoReleased: boolean };
+  withdrawn?: {
+    reason: string;
+    at: number;
+    autoReleased: boolean;
+    /** 別の会話で達成済みと確かめて外したときの根拠（#1347）。 */
+    achieved?: Achieved;
+  };
+  /** 利用者が取り下げから戻した日時。あれば、達成済みとして自動では外さない（#1347）。 */
+  restoredAt?: number;
   /** 書き換え・取り下げで解除した自動委任に、利用者が選んでいた前提タスク。登録し直すときの初期値にする。 */
   selectedAfter?: SavedIds;
   /** 同じく、利用者が選んでいた worktree を使うかどうか。 */
@@ -152,6 +169,7 @@ const contentOf = ({
   workspace: _workspace,
   revision: _revision,
   withdrawn: _withdrawn,
+  restoredAt: _restoredAt,
   selectedAfter: _selectedAfter,
   selectedWorktree: _selectedWorktree,
   createdTaskId: _createdTaskId,
@@ -214,6 +232,7 @@ export const proposeSchema = proposalSchema
       .describe("旧形式。after_task_ids を使う"),
     after_reason: z.string().trim().min(1).max(200).nullable().optional(),
     start_quote: z.string().trim().min(1).max(500).optional(),
+    achieved: achievedSchema.optional(),
   })
   .strict();
 export const COS_TASKS_DESCRIPTION =
@@ -228,6 +247,8 @@ const MAX_LISTED = 50;
 const MAX_ARCHIVED = 200;
 const MAX_WITHDRAWN = 20;
 const MAX_FINISHED = 50;
+/** 1 回の知らせで照合する提案の件数。 */
+const MAX_TIDY = 30;
 /** 一覧の 1 タスクで返す担当の会話の数と、進捗メモ・最後の回答の要約の長さ。 */
 const MAX_WORKERS = 3;
 const LISTED_PROGRESS = 120;
@@ -741,6 +762,44 @@ const lastTurn = (db: Db, chatId: string) => {
 };
 
 type Job = typeof jobs.$inferSelect;
+/**
+ * 達成済みとして自動で外せる状態の提案か（#1347）。開始を登録済み・送信済み・開始に失敗したものと、
+ * タスクや worktree を作ったもの、利用者が取り下げから戻したものは、利用者に任せる。
+ */
+const isTidyable = (db: Db, row: Job) =>
+  !row.chatId &&
+  !row.dismissed &&
+  !row.error &&
+  !row.proposal.workspace &&
+  !row.proposal.createdTaskId &&
+  !(row.taskId && row.proposal.new_task) &&
+  row.proposal.restoredAt === undefined &&
+  !readAuto(db, row.environmentId).entries.some(({ id }) => id === row.id) &&
+  (!row.taskId ||
+    !!destination(db, row.environmentId, row.taskId, row.proposal.chat_id));
+/** 知らせに添える、達成済みかを照合する提案。新しい順。 */
+export const tidyCandidates = (db: Db, sourceId: string) =>
+  db
+    .select()
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.sourceId, sourceId),
+        eq(jobs.environmentId, sourceOf(db, sourceId) ?? ""),
+        eq(jobs.dismissed, false),
+        isNull(jobs.chatId),
+      ),
+    )
+    .orderBy(desc(jobs.createdAt))
+    .all()
+    .filter((row) => isTidyable(db, row))
+    .slice(0, MAX_TIDY)
+    .map((row) => ({
+      id: row.id,
+      revision: revisionOf(row.proposal),
+      title: row.proposal.title,
+      completion: excerptOf(row.proposal.completion, 200),
+    }));
 const taskLabel = (db: Db, env: string, id: string) =>
   destination(db, env, id)?.task.name ??
   "見つかりません（削除・アーカイブなど）";
@@ -919,7 +978,46 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
       ? taskLabel(db, env, row.taskId)
       : destinationLabel(db, env, row.proposal);
 
-  const withdraw = (env: string, row: Job, reason: string) => {
+  /** 達成済みとして外す前の確認（#1347）。外せるなら残す根拠、外せなければ理由を返す。 */
+  const checkAchieved = (
+    env: string,
+    row: Job,
+    input: z.infer<typeof achievedSchema> | undefined,
+  ): Achieved | string | undefined => {
+    const notice = noticeOf(db, sourceId, turn);
+    if (!notice || !turn)
+      return (
+        input &&
+        "achieved は、自動の知らせに手順があるときだけ使えます。利用者に頼まれた取り下げでは省いてください。何も変更していません。"
+      );
+    const problem =
+      input === undefined
+        ? "自動の知らせへの回答では、achieved で達成の根拠を示したときだけ取り下げられます"
+        : turn.mixed() || !isTidyable(db, row)
+          ? "確認待ちのままの提案ではないか、利用者が元に戻した提案です"
+          : verifyAchieved(db, {
+              notice,
+              noticeId: turn.questionId,
+              proposal: {
+                id: row.id,
+                revision: revisionOf(row.proposal),
+                since: row.proposal.revision?.at ?? row.createdAt,
+                completion: row.proposal.completion,
+                chatId: row.proposal.chat_id,
+              },
+              worker: workerOf(db, env, input.chat_id)?.chat,
+              input,
+            });
+    return typeof problem === "string"
+      ? `提案を残しました（${problem}）。何も変更していません。`
+      : problem;
+  };
+  const withdraw = (
+    env: string,
+    row: Job,
+    reason: string,
+    achieved?: Achieved,
+  ) => {
     const released = releaseAuto(db, env, row.id);
     const autoReleased = !!released;
     const { start: _, startHeld: _held, ...proposal } = row.proposal;
@@ -934,11 +1032,29 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
                 selectedWorktree: released.worktree,
               }
             : {}),
-          withdrawn: { reason, at: Date.now(), autoReleased },
+          withdrawn: {
+            reason,
+            at: Date.now(),
+            autoReleased,
+            ...(achieved ? { achieved } : {}),
+          },
         },
       })
       .where(eq(jobs.id, row.id))
       .run();
+    // 利用者に頼まれた取り下げは回答で伝わるが、自動で外したものは会話の記録にも残す
+    if (achieved)
+      recordOutcome(
+        db,
+        row,
+        row.taskId,
+        {
+          kind: "achieved",
+          reason: oneLine(reason, 300),
+          chatId: achieved.chatId,
+        },
+        true,
+      );
     return {
       message: `提案を取り下げました。${
         hidden(row, env)
@@ -958,7 +1074,11 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
     row: Job,
     patch: Omit<
       z.infer<typeof proposeSchema>,
-      "after_task_id" | "proposal_id" | "withdraw_reason" | "start_quote"
+      | "after_task_id"
+      | "proposal_id"
+      | "withdraw_reason"
+      | "start_quote"
+      | "achieved"
     >,
   ) => {
     const current = contentOf(row.proposal);
@@ -1057,11 +1177,15 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
         ? { startCancelled: row.proposal.startCancelled }
         : {}),
       ...(row.proposal.workspace ? { workspace: row.proposal.workspace } : {}),
+      ...(row.proposal.restoredAt === undefined
+        ? {}
+        : { restoredAt: row.proposal.restoredAt }),
       revision: {
         number: revisionOf(row.proposal) + 1,
         of: row.id,
         previous: current,
         autoReleased: released || !!row.proposal.revision?.autoReleased,
+        at: Date.now(),
       },
     };
     db.update(jobs)
@@ -1431,6 +1555,14 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
                 destination: nameOf(env, row),
                 ...contentOf(row.proposal),
                 worktree: row.proposal.workspace?.branch,
+                // 達成済みかを照合する回答でだけ、根拠を示す単位を返す
+                ...(noticeOf(db, sourceId, turn)?.tidy
+                  ? {
+                      completion_items: completionItems(
+                        row.proposal.completion,
+                      ),
+                    }
+                  : {}),
               };
         }
         if (!task_id) {
@@ -1555,8 +1687,16 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
       run((env) => {
         const listed = withPrerequisiteList(input);
         if (typeof listed === "string") return listed;
-        const { proposal_id, withdraw_reason, start_quote, ...fields } = listed;
+        const {
+          proposal_id,
+          withdraw_reason,
+          start_quote,
+          achieved,
+          ...fields
+        } = listed;
         const changes = Object.values(fields).some((v) => v !== undefined);
+        if (achieved && !(proposal_id && withdraw_reason))
+          return "achieved は proposal_id・withdraw_reason と一緒に指定してください。";
         if (proposal_id) {
           const row = openJob(env, proposal_id);
           if (typeof row === "string") return row;
@@ -1569,9 +1709,12 @@ export const cosTools = (db: Db, sourceId: string, turn?: TurnOrigin) => {
               ? changed
               : { ...changed, ...requestStart(env, row.id, start_quote) };
           }
-          return changes || start_quote !== undefined
-            ? "取り下げるときは proposal_id と withdraw_reason だけを指定してください。"
-            : withdraw(env, row, withdraw_reason);
+          if (changes || start_quote !== undefined)
+            return "取り下げるときは proposal_id と withdraw_reason だけを指定してください。";
+          const evidence = checkAchieved(env, row, achieved);
+          return typeof evidence === "string"
+            ? evidence
+            : withdraw(env, row, withdraw_reason, evidence);
         }
         if (withdraw_reason !== undefined)
           return "取り下げる提案の proposal_id を指定してください。";
@@ -1716,6 +1859,7 @@ type Outcome =
   | { kind: "failed"; error: string }
   | { kind: "dismissed" }
   | { kind: "restored" }
+  | { kind: "achieved"; reason: string; chatId: string }
   | { kind: "held"; reason: string }
   | { kind: "waiting"; reason: string; chatId: string; key: string }
   | { kind: "resumed"; queued: boolean; chatId: string; key: string }
@@ -1760,13 +1904,15 @@ export const recordOutcome = (
               ? "取り下げを元に戻した"
               : outcome.kind === "held"
                 ? "CoS が登録した開始を確認待ちに戻した"
-                : outcome.kind === "waiting"
-                  ? "前提待ち"
-                  : outcome.kind === "resumed"
-                    ? `前提の完了後に再開${outcome.queued ? "（予約）" : ""}`
-                    : outcome.kind === "unwaited"
-                      ? "前提待ちを終了"
-                      : "見送り";
+                : outcome.kind === "achieved"
+                  ? "達成済みのため整理"
+                  : outcome.kind === "waiting"
+                    ? "前提待ち"
+                    : outcome.kind === "resumed"
+                      ? `前提の完了後に再開${outcome.queued ? "（予約）" : ""}`
+                      : outcome.kind === "unwaited"
+                        ? "前提待ちを終了"
+                        : "見送り";
       // まだ作っていないタスクを、既存のタスクと読み違えないようにする
       const kindLabel = name ? "タスク" : "新規タスク";
       const taskName = name ?? row.proposal.new_task;
@@ -2235,6 +2381,9 @@ export const createCosDelegations = (
         .all()
         .flatMap((row) => {
           const { withdrawn } = row.proposal;
+          const evidence =
+            withdrawn?.achieved &&
+            workerOf(db, env, withdrawn.achieved.chatId)?.chat;
           const target = row.taskId
             ? destination(db, env, row.taskId, row.proposal.chat_id)
             : undefined;
@@ -2245,6 +2394,11 @@ export const createCosDelegations = (
               title: row.proposal.title,
               taskName: target?.task.name ?? row.proposal.new_task,
               ...withdrawn,
+              /** 達成した会話。開けなければ undefined。 */
+              achievedChat: evidence && {
+                id: evidence.id,
+                title: evidence.title || "新しいスレッド",
+              },
             },
           ];
         });
@@ -2269,7 +2423,11 @@ export const createCosDelegations = (
           const { withdrawn: _, ...proposal } = row.proposal;
           releaseAuto(tx, row.environmentId, id);
           tx.update(jobs)
-            .set({ dismissed: false, error: null, proposal })
+            .set({
+              dismissed: false,
+              error: null,
+              proposal: { ...proposal, restoredAt: Date.now() },
+            })
             .where(eq(jobs.id, id))
             .run();
           recordOutcome(tx, row, row.taskId, { kind: "restored" }, false);

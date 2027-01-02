@@ -14,6 +14,7 @@ export const COS_ACTION_PHRASES: Record<ThreadNoteAction["kind"], string> = {
   waiting: "は前提の完了を待っています",
   resumed: "の続きを自動で再開",
   unwaited: "の前提待ちを終了",
+  achieved: "は別の会話で達成済みのため整理",
 };
 
 /** #1274 より前の記録の、本文の始まり。 */
@@ -26,6 +27,7 @@ const LABELS: Record<ThreadNoteAction["kind"], RegExp> = {
   waiting: /^前提待ち: /,
   resumed: /^前提の完了後に再開(?:（予約）)?: /,
   unwaited: /^前提待ちを終了: /,
+  achieved: /^達成済みのため整理: /,
 };
 
 const isKind = (value: unknown): value is ThreadNoteAction["kind"] =>
