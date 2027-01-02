@@ -792,6 +792,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         alert.addButton(withTitle: "キャンセル")
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
+
+    func webView(_ view: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let isActiveTab = (view as? BrowserView).map { $0 === browser } ?? true
+        OpenPanel.present(for: parameters, in: view.window, isActiveTab: isActiveTab,
+                          completionHandler: completionHandler)
+    }
 }
 
 @main
