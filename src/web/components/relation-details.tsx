@@ -64,6 +64,7 @@ export function RelationDetails({
     <aside
       ref={root}
       aria-label="選んだ要素の詳細"
+      data-relation-details=""
       className="max-h-60 min-w-0 shrink-0 overflow-y-auto border-t bg-card text-xs @lg:max-h-none @lg:w-60 @lg:border-t-0 @lg:border-l"
     >
       <div className="sticky top-0 flex items-center justify-between gap-2 border-b bg-card py-1 pr-1 pl-3">

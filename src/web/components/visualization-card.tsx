@@ -1,5 +1,13 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: Recorded chart data is immutable and can contain repeated labels.
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Maximize2, X } from "lucide-react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   flowMermaid,
   type RelationVisualization,
@@ -13,6 +21,8 @@ import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
 import { RelationDetails } from "./relation-details.tsx";
 import { RelationFlowCanvas } from "./relation-flow-canvas.tsx";
+import { Button } from "./ui/button.tsx";
+import { Dialog } from "./ui/dialog.tsx";
 
 const colors = [
   "#2563eb",
@@ -29,13 +39,22 @@ const formatAxis = new Intl.NumberFormat("ja", {
 });
 const noop = () => {};
 
+/**
+ * 図の出し方。thumbnail は一覧の縮小表示で、系列の切り替えとデータの表を出さない。
+ * full は全画面で、親の高さいっぱいに広げる。
+ */
+type View = "inline" | "thumbnail" | "full";
+const FULL_BODY = "flex min-h-0 flex-1 flex-col gap-2 *:shrink-0";
+
 function RelationChart({
   data,
-  thumbnail,
+  view,
 }: {
   data: RelationVisualization;
-  thumbnail: boolean;
+  view: View;
 }) {
+  const thumbnail = view === "thumbnail";
+  const full = view === "full";
   const [selected, setSelected] = useState<string>();
   const serialized = JSON.stringify(data);
   // biome-ignore lint/correctness/useExhaustiveDependencies: data の内容が同じなら再描画で React Flow の配置計測をリセットしない
@@ -99,24 +118,34 @@ function RelationChart({
     </>
   );
   return (
-    <div className="space-y-2">
+    <div className={full ? FULL_BODY : "space-y-2"}>
       <div
         className={cn(
           "@container w-full overflow-hidden",
           thumbnail ? "h-36" : "rounded border",
+          full && "min-h-80 flex-1",
         )}
+        data-relation-chart=""
         ref={root}
       >
         <div
           className={cn(
             "flex flex-col",
-            thumbnail ? "h-full" : "@lg:h-80 @lg:flex-row",
+            thumbnail
+              ? "h-full"
+              : full
+                ? "h-full @lg:flex-row"
+                : "@lg:h-80 @lg:flex-row",
           )}
         >
           <div
             className={cn(
               "min-w-0",
-              thumbnail ? "h-full" : "h-80 @lg:h-full @lg:flex-1",
+              thumbnail
+                ? "h-full"
+                : full
+                  ? "min-h-0 flex-1"
+                  : "h-80 @lg:h-full @lg:flex-1",
             )}
           >
             <RelationFlowCanvas
@@ -125,6 +154,8 @@ function RelationChart({
               readOnly
               compact
               thumbnail={thumbnail}
+              // 全画面では、大きな図も全体を見られるようにする
+              minZoom={full ? 0.02 : undefined}
               onSelect={thumbnail ? noop : setSelected}
               onMove={noop}
               onConnect={noop}
@@ -216,20 +247,24 @@ function RelationChart({
 
 export function VisualizationCard({
   data,
-  thumbnail = false,
+  view = "inline",
 }: {
   data: Visualization;
-  /** 一覧の縮小表示。系列の切り替えとデータの表を出さない。 */
-  thumbnail?: boolean;
+  view?: View;
 }) {
   const titleId = useId();
+  const [fullscreen, setFullscreen] = useState(false);
+  const thumbnail = view === "thumbnail";
+  const full = view === "full";
   return (
     <figure
       aria-labelledby={titleId}
       className={cn(
         "min-w-0 bg-card p-3",
         thumbnail ? "h-full" : "rounded-lg border",
+        full && "flex min-h-full flex-1 flex-col",
       )}
+      data-visualization-full={full ? "" : undefined}
       data-visualization-thumbnail={thumbnail ? "" : undefined}
       data-visualization={data.kind}
       ref={(element) => {
@@ -238,29 +273,126 @@ export function VisualizationCard({
       }}
     >
       <figcaption
-        id={titleId}
-        className={cn("mb-2 font-medium", thumbnail && "truncate")}
+        className={cn(
+          "mb-2 flex items-start gap-2 font-medium",
+          // 全画面ではダイアログの見出しに出す
+          full && "sr-only",
+        )}
       >
-        {data.title}
+        <span
+          id={titleId}
+          className={cn("min-w-0 flex-1", thumbnail && "truncate")}
+        >
+          {data.title}
+        </span>
+        {/* フロー図には、図の要素を引用できる Streamdown の全画面表示がある */}
+        {view === "inline" && data.kind !== "flow" && (
+          <VisualizationFullscreen
+            data={data}
+            open={fullscreen}
+            onOpenChange={setFullscreen}
+            trigger={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="-my-1 size-7 shrink-0"
+                aria-label="全画面で表示"
+                title="全画面で表示"
+              >
+                <Maximize2 aria-hidden />
+              </Button>
+            }
+          />
+        )}
       </figcaption>
       {data.kind === "flow" ? (
         <Markdown text={`\`\`\`mermaid\n${flowMermaid(data)}\n\`\`\``} />
       ) : data.kind === "relation" ? (
-        <RelationChart data={data} thumbnail={thumbnail} />
+        <RelationChart data={data} view={view} />
       ) : (
-        <NumericChart data={data} thumbnail={thumbnail} />
+        <NumericChart data={data} view={view} />
       )}
     </figure>
   );
 }
 
+/** 図の全画面表示。閉じると、開いたボタンにフォーカスが戻る。 */
+export function VisualizationFullscreen({
+  data,
+  open,
+  onOpenChange,
+  trigger,
+  actions,
+  children,
+  onEscape,
+}: {
+  data: Visualization;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  trigger: ReactNode;
+  /** 閉じるボタンの前に置く操作。 */
+  actions?: ReactNode;
+  /** 図の横（幅が狭ければ上）に出す内容。 */
+  children?: ReactNode;
+  /** Escape を受けて、全画面を閉じずに済ませたら true を返す。 */
+  onEscape?: () => boolean;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={data.title}
+      trigger={trigger}
+      className="inset-0 flex h-dvh max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-3 overflow-hidden rounded-none border-0 p-3 sm:p-4"
+      onEscapeKeyDown={(event) => {
+        // 図に渡すと、フォーカスのあるノードを React Flow が選び直して詳細が開く
+        event.stopPropagation();
+        // 関係図の詳細が開いていれば、先にそれだけを閉じる（閉じるのは RelationChart）
+        const target = event.target as Element;
+        const chart = target.ownerDocument
+          .querySelector("[data-visualization-full] [data-relation-details]")
+          ?.closest("[data-relation-chart]");
+        const details =
+          chart != null && (target.contains(chart) || chart.contains(target));
+        if (details || onEscape?.() === true) event.preventDefault();
+      }}
+      headerAction={
+        <>
+          {actions}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0"
+            aria-label="全画面表示を閉じる"
+            title="全画面表示を閉じる"
+            onClick={() => onOpenChange(false)}
+          >
+            <X aria-hidden />
+          </Button>
+        </>
+      }
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row-reverse">
+        {children}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
+          <VisualizationCard data={data} view="full" />
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 function NumericChart({
   data,
-  thumbnail,
+  view,
 }: {
   data: Exclude<Visualization, { kind: "flow" | "relation" }>;
-  thumbnail: boolean;
+  view: View;
 }) {
+  const thumbnail = view === "thumbnail";
+  const full = view === "full";
   const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
   const shown = data.series
     .map((series, index) => ({ ...series, index }))
@@ -279,7 +411,7 @@ function NumericChart({
   const ticks = [max, lo + (max - lo) / 2, lo];
   const barWidth = Math.min(36, (stride * 0.75) / Math.max(shown.length, 1));
   return (
-    <div className="space-y-2">
+    <div className={full ? FULL_BODY : "space-y-2"}>
       {data.unit !== undefined && (
         <p className="text-xs text-muted-foreground">{data.unit}</p>
       )}
@@ -315,7 +447,10 @@ function NumericChart({
         role="img"
         aria-label={data.kind === "bar" ? "棒グラフ" : "折れ線グラフ"}
         viewBox="0 0 520 194"
-        className="h-auto w-full overflow-visible"
+        className={cn(
+          "w-full overflow-visible",
+          full ? "min-h-48 flex-1" : "h-auto",
+        )}
       >
         {ticks.map((tick) => (
           <g key={tick}>
