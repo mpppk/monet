@@ -15,7 +15,7 @@ export const createVisualizationServer = () =>
     tools: [
       tool(
         VISUALIZATION_TOOL,
-        "Show an inline visual only when the user explicitly asks for a chart, diagram, relation graph, or visualization. Give a brief introduction, call this tool, then explain the result. Use bar or line with categories, series {name, values}, and optional unit; flow with nodes {id, label} and edges {from, to}; or relation with nodes {id, label, x?, y?, evidence?, inferred?} and edges {id?, from, to, label?, evidence?, inferred?} for interactive relationship or architecture diagrams. Do not invent values.",
+        "Show an inline visual only when the user explicitly asks for a chart, diagram, relation graph, or visualization. Give a brief introduction, call this tool, then explain the result. Use bar or line with categories, series {name, values}, and optional unit; flow with nodes {id, label} and edges {from, to}; or relation with nodes {id, label, x?, y?, group?, description?, evidence?, inferred?} and edges {id?, from, to, label?, group?, description?, evidence?, inferred?} for interactive relationship or architecture diagrams. In relation, items sharing a group name get the same color with a legend (at most 6 groups), and description is shown in a side panel when the user clicks the item, so keep labels short and put details there. Do not invent values.",
         {
           kind: z.enum(["bar", "line", "flow", "relation"]),
           title: z.string(),
@@ -31,6 +31,8 @@ export const createVisualizationServer = () =>
                 label: z.string(),
                 x: z.number().optional(),
                 y: z.number().optional(),
+                group: z.string().optional(),
+                description: z.string().optional(),
                 evidence: z
                   .array(z.object({ noteId: z.string(), quote: z.string() }))
                   .optional(),
@@ -45,6 +47,8 @@ export const createVisualizationServer = () =>
                 from: z.string(),
                 to: z.string(),
                 label: z.string().optional(),
+                group: z.string().optional(),
+                description: z.string().optional(),
                 evidence: z
                   .array(z.object({ noteId: z.string(), quote: z.string() }))
                   .optional(),

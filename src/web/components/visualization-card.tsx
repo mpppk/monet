@@ -1,5 +1,5 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: Recorded chart data is immutable and can contain repeated labels.
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   flowMermaid,
   type RelationVisualization,
@@ -8,8 +8,10 @@ import {
 } from "../../chat/visualization.ts";
 import { graphLayout } from "../../wiki/relation-graph.ts";
 import { originalFlowNodes } from "../lib/diagram-quote.ts";
+import { relationGroups } from "../lib/relation-groups.ts";
 import { cn } from "../lib/utils.ts";
 import { Markdown } from "./markdown.tsx";
+import { RelationDetails } from "./relation-details.tsx";
 import { RelationFlowCanvas } from "./relation-flow-canvas.tsx";
 
 const colors = [
@@ -34,6 +36,7 @@ function RelationChart({
   data: RelationVisualization;
   thumbnail: boolean;
 }) {
+  const [selected, setSelected] = useState<string>();
   const serialized = JSON.stringify(data);
   // biome-ignore lint/correctness/useExhaustiveDependencies: data の内容が同じなら再描画で React Flow の配置計測をリセットしない
   const items = useMemo(() => {
@@ -65,24 +68,99 @@ function RelationChart({
     () => new Map(data.nodes.map((node) => [node.id, node.label])),
     [serialized],
   );
+  const item = items.find(({ id }) => id === selected);
+  const root = useRef<HTMLDivElement>(null);
+  const open = item !== undefined;
+  // 線を押したときや、詳細の中のボタンが入れ替わったときは、フォーカスが図を含む枠
+  // （サイドチャットなど。無ければ body）に移る。そのときも Escape で閉じられるよう文書で受け、
+  // 入力欄など図の外の Escape には触れない。
+  useEffect(() => {
+    const element = root.current;
+    if (!open || element === null) return;
+    const doc = element.ownerDocument;
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target as Node;
+      if (!target.contains(element) && !element.contains(target)) return;
+      event.stopPropagation();
+      setSelected(undefined);
+    };
+    doc.addEventListener("keydown", close, true);
+    return () => doc.removeEventListener("keydown", close, true);
+  }, [open]);
+  const hasGroup = [...data.nodes, ...data.edges].some(({ group }) => group);
+  const hasDescription = [...data.nodes, ...data.edges].some(
+    ({ description }) => description,
+  );
+  const detailHeads = (
+    <>
+      {hasGroup && (
+        <th scope="col" className="px-2">
+          グループ
+        </th>
+      )}
+      {hasDescription && (
+        <th scope="col" className="px-2">
+          説明
+        </th>
+      )}
+    </>
+  );
+  const detailCells = (row: {
+    group?: string | undefined;
+    description?: string | undefined;
+  }) => (
+    <>
+      {hasGroup && <td className="px-2">{row.group}</td>}
+      {hasDescription && (
+        <td className="whitespace-pre-wrap px-2">{row.description}</td>
+      )}
+    </>
+  );
   return (
     <div className="space-y-2">
       <div
         className={cn(
-          "w-full overflow-hidden",
-          thumbnail ? "h-36" : "h-80 rounded border",
+          "@container w-full overflow-hidden",
+          thumbnail ? "h-36" : "rounded border",
         )}
+        ref={root}
       >
-        <RelationFlowCanvas
-          items={items}
-          readOnly
-          compact
-          thumbnail={thumbnail}
-          onSelect={noop}
-          onMove={noop}
-          onConnect={noop}
-          onSelection={noop}
-        />
+        <div
+          className={cn(
+            "flex flex-col",
+            thumbnail ? "h-full" : "@lg:h-80 @lg:flex-row",
+          )}
+        >
+          <div
+            className={cn(
+              "min-w-0",
+              thumbnail ? "h-full" : "h-80 @lg:h-full @lg:flex-1",
+            )}
+          >
+            <RelationFlowCanvas
+              items={items}
+              selected={item?.id}
+              readOnly
+              compact
+              thumbnail={thumbnail}
+              onSelect={thumbnail ? noop : setSelected}
+              onMove={noop}
+              onConnect={noop}
+              onSelection={noop}
+            />
+          </div>
+          {item !== undefined && (
+            <RelationDetails
+              key={item.id}
+              item={item}
+              items={items}
+              groups={relationGroups(items)}
+              onSelect={setSelected}
+              onClose={() => setSelected(undefined)}
+            />
+          )}
+        </div>
       </div>
       {!thumbnail && (
         <details className="text-xs">
@@ -95,6 +173,7 @@ function RelationChart({
                   <th scope="col" className="px-2">
                     ID
                   </th>
+                  {detailHeads}
                 </tr>
               </thead>
               <tbody>
@@ -105,6 +184,7 @@ function RelationChart({
                       {node.inferred ? "（推定）" : ""}
                     </th>
                     <td className="px-2 font-mono">{node.id}</td>
+                    {detailCells(node)}
                   </tr>
                 ))}
               </tbody>
@@ -120,6 +200,7 @@ function RelationChart({
                     <th scope="col" className="px-2">
                       終点
                     </th>
+                    {detailHeads}
                   </tr>
                 </thead>
                 <tbody>
@@ -133,6 +214,7 @@ function RelationChart({
                       <td className="px-2">
                         {nodeLabel.get(edge.to) ?? edge.to}
                       </td>
+                      {detailCells(edge)}
                     </tr>
                   ))}
                 </tbody>

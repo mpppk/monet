@@ -781,7 +781,50 @@ export const createScriptedQuery = (
         );
       } else if (text.includes("可視化の確認:")) {
         yield* textMessage(["可視化の前の説明です。"], 0);
-        if (text.includes("可視化の確認: 関係図")) {
+        if (text.includes("可視化の確認: 色分けした関係図")) {
+          yield* toolCall("monet_visuals", "visualize", {
+            kind: "relation",
+            title: "配送の関係図",
+            nodes: [
+              {
+                id: "order",
+                label: "受注を受け付けて在庫を引き当てるサービス",
+                x: 16,
+                y: 90,
+                group: "社内",
+                description: "注文ごとに在庫を確保する。\n夜間は翌朝に回す。",
+              },
+              {
+                id: "stock",
+                label: "在庫",
+                x: 336,
+                y: 16,
+                group: "社内",
+                evidence: [{ noteId: "n1", quote: "在庫は倉庫ごとに持つ" }],
+              },
+              {
+                id: "carrier",
+                label: "配送会社",
+                x: 656,
+                y: 90,
+                group: "社外",
+              },
+              { id: "rest", label: "未分類", x: 336, y: 180, inferred: true },
+            ],
+            edges: [
+              { id: "e1", from: "order", to: "stock", label: "引き当て" },
+              {
+                id: "e2",
+                from: "stock",
+                to: "carrier",
+                label: "出荷を依頼",
+                group: "社外",
+                description: "1 日 2 回まとめて送る。",
+              },
+              { id: "e3", from: "order", to: "rest", inferred: true },
+            ],
+          });
+        } else if (text.includes("可視化の確認: 関係図")) {
           yield* toolCall("monet_visuals", "visualize", {
             kind: "relation",
             title: "サービス構成図",

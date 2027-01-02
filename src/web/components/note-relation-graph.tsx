@@ -7,7 +7,11 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  RELATION_DESCRIPTION_MAX,
+  RELATION_GROUP_MAX,
+} from "../../chat/visualization.ts";
 import {
   type GraphItem,
   graphLayout,
@@ -16,6 +20,7 @@ import {
 import { visualizationMarkdown } from "../../wiki/visualization-references.ts";
 import { useNoteGraphTarget } from "../lib/note-graph-target.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import { relationGroups } from "../lib/relation-groups.ts";
 import { wikiFromPath } from "../lib/route.ts";
 import { useColumnDocument } from "./column-window.tsx";
 import { RelationFlowCanvas } from "./relation-flow-canvas.tsx";
@@ -24,6 +29,7 @@ import {
   RelationGraphWorkspace,
 } from "./relation-graph-workspace.tsx";
 import { Button } from "./ui/button.tsx";
+import { HelpTooltip } from "./ui/help-tooltip.tsx";
 
 const notifyVisualizationChanged = () =>
   window.dispatchEvent(new Event("monet-visualization-changed"));
@@ -59,6 +65,7 @@ export const NoteRelationGraph = ({
   onUpdated,
   launchGraphId,
 }: Props) => {
+  const fieldId = useId();
   const [deleting, setDeleting] = useState(false);
   const [externalUpdate, setExternalUpdate] = useState(false);
   const [notice, setNotice] = useState("");
@@ -998,6 +1005,53 @@ export const NoteRelationGraph = ({
                               ))}
                             </select>
                           ))}
+                        <div className="grid gap-1">
+                          <span className="flex items-center gap-1 text-xs">
+                            <label htmlFor={`${fieldId}-group`}>グループ</label>
+                            <HelpTooltip label="グループ">
+                              同じグループの要素を同じ色で表示します。色が付くのは6グループまでです。
+                            </HelpTooltip>
+                          </span>
+                          <input
+                            id={`${fieldId}-group`}
+                            className={field}
+                            list={`${fieldId}-groups`}
+                            value={item.group ?? ""}
+                            maxLength={RELATION_GROUP_MAX}
+                            onChange={(e) =>
+                              edit({
+                                ...item,
+                                group: e.target.value || undefined,
+                              })
+                            }
+                          />
+                          <datalist id={`${fieldId}-groups`}>
+                            {relationGroups(items).map(({ name }) => (
+                              <option key={name} value={name} />
+                            ))}
+                          </datalist>
+                        </div>
+                        <div className="grid gap-1">
+                          <label
+                            htmlFor={`${fieldId}-description`}
+                            className="text-xs"
+                          >
+                            説明
+                          </label>
+                          <textarea
+                            id={`${fieldId}-description`}
+                            className={field}
+                            rows={3}
+                            value={item.description ?? ""}
+                            maxLength={RELATION_DESCRIPTION_MAX}
+                            onChange={(e) =>
+                              edit({
+                                ...item,
+                                description: e.target.value || undefined,
+                              })
+                            }
+                          />
+                        </div>
                         <Button
                           type="button"
                           variant="ghost"

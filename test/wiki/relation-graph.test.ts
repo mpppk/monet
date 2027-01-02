@@ -573,3 +573,63 @@ test("0085 マイグレーションで既存の note_relation_graphs が visuali
     sqlite.close();
   }
 });
+
+test("分類と説明は図だけの情報として扱い、差分で触れなければ残す", async () => {
+  const s = setup();
+  const graph = await s.create();
+  const edited = get(
+    s.service.edit(
+      graph.id,
+      graph.revision,
+      graph.title,
+      graph.state.items.map((item) =>
+        item.id === "target"
+          ? { ...item, group: "目標", description: "四半期で見直す。" }
+          : item,
+      ),
+      s.allowed,
+    ),
+  );
+  const target = (row: typeof edited) =>
+    row.state.items.find((item) => item.id === "target");
+  expect(target(edited)).toMatchObject({
+    group: "目標",
+    description: "四半期で見直す。",
+  });
+  // ノートに書き戻す対象ではないので、未同期の変更にしない。
+  expect(get(s.service.get(graph.id, s.allowed)).graphChanged).toBe(false);
+  // AI の同期の提案は分類と説明を含まない。適用しても消えない。
+  s.editA("登録率35%\n\n変更しないメモ");
+  s.reply([
+    {
+      op: "put",
+      item: {
+        ...s.target,
+        label: "登録率35%",
+        evidence: [{ noteId: s.a.id, quote: "登録率35%" }],
+      },
+    },
+  ]);
+  const review = get(
+    await s.service.preview(graph.id, edited.revision, "graph", s.allowed),
+  );
+  get(s.service.apply(graph.id, review.id, [0], [], [], s.allowed));
+  const synced = get(s.service.get(graph.id, s.allowed));
+  expect(target(synced)).toMatchObject({
+    label: "登録率35%",
+    group: "目標",
+    description: "四半期で見直す。",
+  });
+  // 空文字を渡した項目だけを消す。
+  const cleared = get(
+    s.service.editChanges(
+      graph.id,
+      synced.revision,
+      undefined,
+      [{ op: "put", item: { ...s.target, group: "" } }],
+      s.allowed,
+    ),
+  );
+  expect(target(cleared)?.group).toBeUndefined();
+  expect(target(cleared)?.description).toBe("四半期で見直す。");
+});

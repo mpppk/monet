@@ -4,11 +4,29 @@ export const VISUALIZATION_SERVER = "monet_visuals";
 export const VISUALIZATION_TOOL = "visualize";
 export const VISUALIZATION_WIRE_NAME = `mcp__${VISUALIZATION_SERVER}__${VISUALIZATION_TOOL}`;
 export const VISUALIZATION_OK = "monet-visualization:v1";
+export const RELATION_GROUP_MAX = 40;
+export const RELATION_DESCRIPTION_MAX = 1000;
 
 const label = z.string().trim().min(1).max(120);
 const relationTitle = z.string().trim().min(1).max(200);
 const relationId = z.string().min(1).max(100);
 const relationCoordinate = z.number().int().min(0).max(12_000);
+const relationGroup = z
+  .string()
+  .trim()
+  .min(1)
+  .max(RELATION_GROUP_MAX)
+  .describe(
+    "Category name. Items sharing a group get the same color, explained in a legend. Use at most 6 distinct groups.",
+  );
+const relationDescription = z
+  .string()
+  .trim()
+  .min(1)
+  .max(RELATION_DESCRIPTION_MAX)
+  .describe(
+    "Details shown in a side panel when the user clicks the item. Put text that does not fit in the label here.",
+  );
 const relationCitationSchema = z.strictObject({
   noteId: relationId,
   quote: z.string().min(1).max(2000),
@@ -18,6 +36,8 @@ export const relationNodeSchema = z.strictObject({
   label: z.string().trim().min(1).max(200),
   x: relationCoordinate.optional(),
   y: relationCoordinate.optional(),
+  group: relationGroup.optional(),
+  description: relationDescription.optional(),
   evidence: z.array(relationCitationSchema).max(8).optional(),
   inferred: z.boolean().optional(),
 });
@@ -26,6 +46,8 @@ export const relationEdgeSchema = z.strictObject({
   from: relationId,
   to: relationId,
   label: z.string().max(200).optional(),
+  group: relationGroup.optional(),
+  description: relationDescription.optional(),
   evidence: z.array(relationCitationSchema).max(8).optional(),
   inferred: z.boolean().optional(),
 });
@@ -102,25 +124,35 @@ export type RelationVisualization = Extract<
   { kind: "relation" }
 >;
 export type RelationCitation = z.infer<typeof relationCitationSchema>;
+type RelationItemFields = {
+  id: string;
+  label: string;
+  evidence: RelationCitation[];
+  inferred: boolean;
+  /** 色分けの分類。図だけが持ち、ノートとは同期しない。 */
+  group?: string | undefined;
+  /** 選んだときに見せる説明。図だけが持ち、ノートとは同期しない。 */
+  description?: string | undefined;
+};
 export type RelationItem =
-  | {
+  | (RelationItemFields & {
       kind: "node";
-      id: string;
-      label: string;
-      evidence: RelationCitation[];
-      inferred: boolean;
       x?: number | undefined;
       y?: number | undefined;
-    }
-  | {
-      kind: "edge";
-      id: string;
-      label: string;
-      from: string;
-      to: string;
-      evidence: RelationCitation[];
-      inferred: boolean;
-    };
+    })
+  | (RelationItemFields & { kind: "edge"; from: string; to: string });
+
+/** 空の分類・説明は「無し」として省く。 */
+const relationDetails = ({
+  group,
+  description,
+}: {
+  group?: string | undefined;
+  description?: string | undefined;
+}) => ({
+  ...(group?.trim() ? { group } : {}),
+  ...(description?.trim() ? { description } : {}),
+});
 
 /** relation 形式の図データを関係図キャンバスの要素配列へ変換する。 */
 export const relationToGraphItems = (
@@ -137,6 +169,7 @@ export const relationToGraphItems = (
       inferred: node.inferred ?? false,
       ...(node.x !== undefined ? { x: node.x } : {}),
       ...(node.y !== undefined ? { y: node.y } : {}),
+      ...relationDetails(node),
     };
   });
   for (const edge of data.edges) {
@@ -158,6 +191,7 @@ export const relationToGraphItems = (
     label: edge.label ?? "",
     evidence: edge.evidence ?? [],
     inferred: edge.inferred ?? false,
+    ...relationDetails(edge),
   }));
   return [...nodes, ...edges];
 };
@@ -177,6 +211,7 @@ export const graphItemsToRelation = (
             label: item.label,
             ...(item.x !== undefined ? { x: item.x } : {}),
             ...(item.y !== undefined ? { y: item.y } : {}),
+            ...relationDetails(item),
             ...(item.evidence.length > 0 ? { evidence: item.evidence } : {}),
             ...(item.inferred ? { inferred: true } : {}),
           },
@@ -191,6 +226,7 @@ export const graphItemsToRelation = (
             from: item.from,
             to: item.to,
             ...(item.label !== "" ? { label: item.label } : {}),
+            ...relationDetails(item),
             ...(item.evidence.length > 0 ? { evidence: item.evidence } : {}),
             ...(item.inferred ? { inferred: true } : {}),
           },
