@@ -71,6 +71,7 @@ import { registerSavedFilterSwitch } from "../lib/saved-filter-switch.ts";
 import { TagsContext } from "../lib/tags.ts";
 import { useTaskSnoozeNotices } from "../lib/task-snooze-notices.ts";
 import { sortsByStartAt, sortTasks } from "../lib/task-sort.ts";
+import { limitThreads, TASK_THREADS_STEP } from "../lib/task-thread-limit.ts";
 import {
   registerTaskThreadToggle,
   type TaskThreadToggleTarget,
@@ -1102,6 +1103,10 @@ export const Sidebar = ({
     (chat) => chat.id === selectedId,
   )?.routineId;
   const [moreRoutines, setMoreRoutines] = useState<Set<string>>(new Set());
+  /** 「もっと見る」で増やした、タスク（`task:<id>`）ごとのスレッドの表示件数。一覧を閉じたら最初の件数に戻す。 */
+  const [threadLimits, setThreadLimits] = useState<ReadonlyMap<string, number>>(
+    new Map(),
+  );
   const task = tasks.find((p) => p.id === taskId);
 
   const [expanded, setExpanded] = useState<Expanded>(loadExpanded);
@@ -1225,6 +1230,8 @@ export const Sidebar = ({
   const renderCloudThreads = (
     rows: readonly CloudThreadIndexEntry[],
     level: number,
+    /** 同名の行を見分ける名前を決めるための、表示していないものも含む一覧。 */
+    allRows: readonly CloudThreadIndexEntry[] = rows,
   ) =>
     rows.length > 0 && onOpenCloudThreads ? (
       <ul className="flex flex-col gap-0.5">
@@ -1236,7 +1243,7 @@ export const Sidebar = ({
           >
             <button
               type="button"
-              aria-label={`クラウドスレッド: ${cloudThreadDisplayName(row, rows)}`}
+              aria-label={`クラウドスレッド: ${cloudThreadDisplayName(row, allRows)}`}
               className={cn(
                 "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
                 row.id === selectedCloudThreadId && "bg-accent",
@@ -1249,9 +1256,9 @@ export const Sidebar = ({
               />
               <span
                 className="min-w-0 flex-1 truncate"
-                title={cloudThreadDisplayName(row, rows)}
+                title={cloudThreadDisplayName(row, allRows)}
               >
-                {cloudThreadDisplayName(row, rows)}
+                {cloudThreadDisplayName(row, allRows)}
               </span>
             </button>
           </li>
@@ -1534,6 +1541,12 @@ export const Sidebar = ({
     (threadFiltering && !expanded[`${FILTER_COLLAPSED_PREFIX}${key}`]);
   /** スレッド一覧をまとめて開閉する（個別の開閉と同じく保存する。#382）。 */
   const setThreadListsOpen = (keys: readonly string[], open: boolean) => {
+    const toggled = keys.filter((key) => isThreadListOpen(key) !== open);
+    setThreadLimits((current) => {
+      const next = new Map(current);
+      for (const key of toggled) next.delete(key);
+      return next;
+    });
     setSelectionExpansion(keys, open);
     setExpanded((current) => {
       const next = { ...current };
@@ -1590,19 +1603,32 @@ export const Sidebar = ({
     // 表示するスレッドが無いタスクは開閉しない（矢印も出さない。#312）
     const expandable = threads.length > 0 || externalThreads.length > 0;
     const open = expandable && isThreadListOpen(key);
-    // 畳んでいる間は、隠れたスレッド（分岐を含む）の生成中をタスクの行に 1 つだけ出す（#323）
-    const runningWhileCollapsed =
-      !open &&
-      threads.some((group) =>
+    // クラウドスレッドも同じ一覧の続きとして数える
+    const allThreads = [...threads, ...externalThreads];
+    const threadLimit = threadLimits.get(key) ?? TASK_THREADS_STEP;
+    const shownThreads = new Set(
+      open
+        ? limitThreads(allThreads, threadLimit, (row) =>
+            "groupId" in row
+              ? openGroupIds.has(row.groupId)
+              : row.id === selectedCloudThreadId,
+          )
+        : [],
+    );
+    // 隠れたスレッド（畳んでいる間と「もっと見る」の前。分岐を含む）の生成中をタスクの行に 1 つだけ出す（#323）
+    const runningWhileHidden = threads.some(
+      (group) =>
+        !shownThreads.has(group) &&
         activeBranchesOf(group.branches).some(
           (chat) => chat.status === "running",
         ),
-      );
-    // 畳んでいて、サイドチャットで開いているスレッドの行が見えない間は、タスクの行に印を出す（#1246）
-    const sideWhileCollapsed =
-      !open && threads.some((group) => sideGroupIds.has(group.groupId));
+    );
+    // サイドチャットで開いているスレッドの行が見えない間は、タスクの行に印を出す（#1246）
+    const sideWhileHidden = threads.some(
+      (group) => !shownThreads.has(group) && sideGroupIds.has(group.groupId),
+    );
     const note = openRowNote({
-      side: sideWhileCollapsed ? SIDE_CHAT_TASK_NOTE : undefined,
+      side: sideWhileHidden ? SIDE_CHAT_TASK_NOTE : undefined,
       exception: matchedTaskIds.has(item.id)
         ? undefined
         : item.archivedAt !== null
@@ -1672,7 +1698,7 @@ export const Sidebar = ({
             />,
           ]
         : []),
-      ...(runningWhileCollapsed
+      ...(runningWhileHidden
         ? [<ChatStatusBadge key="running" status="running" />]
         : []),
       ...(unread || snoozeExpiry !== undefined
@@ -1716,7 +1742,7 @@ export const Sidebar = ({
         }
         data-task-pinned={pinned || undefined}
         data-url-draft-status={item.urlDraft?.status}
-        {...(runningWhileCollapsed ? { "data-running": "" } : {})}
+        {...(runningWhileHidden ? { "data-running": "" } : {})}
       >
         <TreeRow
           level={level}
@@ -1742,7 +1768,7 @@ export const Sidebar = ({
           {...(startTime !== undefined ? { prefix: startTime } : {})}
           label={item.name}
           selected={openTaskId === item.id}
-          side={sideWhileCollapsed}
+          side={sideWhileHidden}
           note={note}
           {...(badges.length > 0 ? { badge: badges } : {})}
           trailing={
@@ -1840,9 +1866,33 @@ export const Sidebar = ({
           }
         />
         {open &&
-          (threads.length > 0 || externalThreads.length === 0) &&
-          renderThreads(threads, level + 1, item)}
-        {open && renderCloudThreads(externalThreads, level + 1)}
+          threads.length > 0 &&
+          renderThreads(
+            threads.filter((group) => shownThreads.has(group)),
+            level + 1,
+            item,
+          )}
+        {open &&
+          renderCloudThreads(
+            externalThreads.filter((row) => shownThreads.has(row)),
+            level + 1,
+            externalThreads,
+          )}
+        {open && shownThreads.size < allThreads.length && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-10 text-xs"
+            aria-label={`「${item.name}」のスレッドをもっと見る`}
+            onClick={() =>
+              setThreadLimits((current) =>
+                new Map(current).set(key, threadLimit + TASK_THREADS_STEP),
+              )
+            }
+          >
+            もっと見る
+          </Button>
+        )}
       </li>
     );
   };
