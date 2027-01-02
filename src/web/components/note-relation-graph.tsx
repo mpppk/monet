@@ -12,11 +12,12 @@ import {
   RELATION_DESCRIPTION_MAX,
   RELATION_GROUP_MAX,
 } from "../../chat/visualization.ts";
+import { type GraphItem, uniqueOffset } from "../../wiki/relation-graph.ts";
 import {
-  type GraphItem,
-  graphLayout,
-  uniqueOffset,
-} from "../../wiki/relation-graph.ts";
+  DEFAULT_RELATION_LAYOUT,
+  RELATION_LAYOUTS,
+  type RelationLayoutId,
+} from "../../wiki/relation-layout-options.ts";
 import { visualizationMarkdown } from "../../wiki/visualization-references.ts";
 import { useNoteGraphTarget } from "../lib/note-graph-target.ts";
 import type { ApiClient } from "../lib/orpc.ts";
@@ -75,6 +76,11 @@ export const NoteRelationGraph = ({
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [name, setName] = useState(title);
   const [items, setItems] = useState<GraphItem[]>([]);
+  const [layout, setLayout] = useState<RelationLayoutId>(
+    DEFAULT_RELATION_LAYOUT,
+  );
+  const [arranged, setArranged] = useState(0);
+  const [arranging, setArranging] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [review, setReview] = useState<Review>();
   const [accepted, setAccepted] = useState<number[]>([]);
@@ -209,6 +215,29 @@ export const NoteRelationGraph = ({
   }, [noteId]);
   const latestView = useRef({ graph, dirty, open, review, working, deleting });
   latestView.current = { graph, dirty, open, review, working, deleting };
+  const latestItems = useRef(items);
+  latestItems.current = items;
+  const arrange = () =>
+    run(async () => {
+      setNotice("");
+      setArranging(true);
+      const next = await api.relationGraph
+        .arrange({ items, layout })
+        .finally(() => setArranging(false));
+      // 待つ間に編集した内容や、開き直した別の図を、古い配置で上書きしない。
+      if (
+        latestItems.current !== items ||
+        latestView.current.graph !== graph ||
+        latestView.current.review !== undefined
+      ) {
+        setNotice(
+          "並べ直している間に図が変わったため、配置は変えていません。もう一度お試しください。",
+        );
+        return;
+      }
+      setItems(next);
+      setArranged((count) => count + 1);
+    });
   const refreshRef = useRef<(() => Promise<void>) | undefined>(undefined);
   refreshRef.current = async () => {
     if (!open || !graph || working || deleting) return;
@@ -306,6 +335,7 @@ export const NoteRelationGraph = ({
       <RelationFlowCanvas
         key={graph.id}
         items={items}
+        arranged={arranged}
         selected={selected}
         readOnly={working || !!review || graph.mergedSources}
         onSelect={selectItem}
@@ -479,6 +509,7 @@ export const NoteRelationGraph = ({
                 type="button"
                 size="sm"
                 disabled={
+                  arranging ||
                   !dirty ||
                   !name.trim() ||
                   externalUpdate ||
@@ -888,14 +919,42 @@ export const NoteRelationGraph = ({
                     >
                       線を追加
                     </Button>
-                    <Button
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                      onClick={() => setItems(graphLayout(items))}
-                    >
-                      自動整列
-                    </Button>
+                    <span className="flex items-center gap-1">
+                      <select
+                        className={field}
+                        aria-label="配置方法"
+                        value={layout}
+                        onChange={(e) => {
+                          const next = RELATION_LAYOUTS.find(
+                            ({ id }) => id === e.target.value,
+                          );
+                          if (next !== undefined) setLayout(next.id);
+                        }}
+                      >
+                        {RELATION_LAYOUTS.map(({ id, label }) => (
+                          <option key={id} value={id}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                        disabled={working || nodes.length === 0}
+                        onClick={() => void arrange()}
+                      >
+                        自動整列
+                      </Button>
+                      <HelpTooltip label="配置方法">
+                        選んだ配置方法で図の全体を並べ直します。手で動かした位置も変わります。「図を保存」を押すまでは保存しません。
+                        {RELATION_LAYOUTS.map(({ id, label, help }) => (
+                          <span key={id} className="mt-1 block">
+                            <strong>{label}</strong>: {help}
+                          </span>
+                        ))}
+                      </HelpTooltip>
+                    </span>
                     {selectedIds.length > 1 && (
                       <Button
                         size="sm"

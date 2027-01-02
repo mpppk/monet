@@ -6,7 +6,7 @@ import {
   relationToGraphItems,
   type Visualization,
 } from "../../chat/visualization.ts";
-import { graphLayout } from "../../wiki/relation-graph.ts";
+import { withGridPositions } from "../../wiki/relation-graph.ts";
 import { originalFlowNodes } from "../lib/diagram-quote.ts";
 import { relationGroups } from "../lib/relation-groups.ts";
 import { cn } from "../lib/utils.ts";
@@ -39,30 +39,10 @@ function RelationChart({
   const [selected, setSelected] = useState<string>();
   const serialized = JSON.stringify(data);
   // biome-ignore lint/correctness/useExhaustiveDependencies: data の内容が同じなら再描画で React Flow の配置計測をリセットしない
-  const items = useMemo(() => {
-    const raw = relationToGraphItems(data);
-    const needsLayout = raw.some(
-      (item) =>
-        item.kind === "node" && (item.x === undefined || item.y === undefined),
-    );
-    if (!needsLayout) return raw;
-    const laidOut = new Map(
-      graphLayout(raw)
-        .filter((item) => item.kind === "node")
-        .map((item) => [item.id, item]),
-    );
-    return raw.map((item) => {
-      if (
-        item.kind !== "node" ||
-        (item.x !== undefined && item.y !== undefined)
-      )
-        return item;
-      const fallback = laidOut.get(item.id);
-      return fallback?.kind === "node"
-        ? { ...item, x: item.x ?? fallback.x, y: item.y ?? fallback.y }
-        : item;
-    });
-  }, [serialized]);
+  const items = useMemo(
+    () => withGridPositions(relationToGraphItems(data)),
+    [serialized],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: serialized で同一性を比較する
   const nodeLabel = useMemo(
     () => new Map(data.nodes.map((node) => [node.id, node.label])),

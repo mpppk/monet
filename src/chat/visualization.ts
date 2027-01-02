@@ -4,6 +4,8 @@ export const VISUALIZATION_SERVER = "monet_visuals";
 export const VISUALIZATION_TOOL = "visualize";
 export const VISUALIZATION_WIRE_NAME = `mcp__${VISUALIZATION_SERVER}__${VISUALIZATION_TOOL}`;
 export const VISUALIZATION_OK = "monet-visualization:v1";
+/** 座標の無い関係図を配置した結果。作ったときの位置で表示し続けるため、ツールの結果に残す。 */
+const VISUALIZATION_PLACED = "monet-visualization:v2 positions=";
 export const RELATION_GROUP_MAX = 40;
 export const RELATION_DESCRIPTION_MAX = 1000;
 
@@ -253,12 +255,39 @@ export const visualizationOf = (part: {
   if (
     part.toolName !== VISUALIZATION_WIRE_NAME ||
     part.state !== "output-available" ||
-    part.output !== VISUALIZATION_OK
+    typeof part.output !== "string"
   )
     return undefined;
+  const placed = part.output.startsWith(VISUALIZATION_PLACED);
+  if (!placed && part.output !== VISUALIZATION_OK) return undefined;
   const result = visualizationSchema.safeParse(part.input);
-  return result.success ? result.data : undefined;
+  if (!result.success) return undefined;
+  if (!placed || result.data.kind !== "relation") return result.data;
+  const positions = part.output
+    .slice(VISUALIZATION_PLACED.length)
+    .split(";")
+    .map((point) => point.split(",").map(Number));
+  const withPositions = visualizationSchema.safeParse({
+    ...result.data,
+    nodes: result.data.nodes.map((node, index) => ({
+      ...node,
+      x: positions[index]?.[0],
+      y: positions[index]?.[1],
+    })),
+  });
+  return withPositions.success ? withPositions.data : result.data;
 };
+
+/** visualize ツールの結果。placed は、座標の無いノードを配置した後の図。 */
+export const visualizationOutput = (
+  input: Visualization,
+  placed: Visualization,
+): string =>
+  input.kind === "relation" &&
+  placed.kind === "relation" &&
+  input.nodes.some(({ x, y }) => x === undefined || y === undefined)
+    ? `${VISUALIZATION_PLACED}${placed.nodes.map(({ x, y }) => `${x},${y}`).join(";")}`
+    : VISUALIZATION_OK;
 
 /** メッセージの parts から、会話に表示している図を順に取り出す。 */
 export const visualizationsIn = (

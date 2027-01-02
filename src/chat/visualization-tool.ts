@@ -1,9 +1,10 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { placeVisualization } from "../wiki/relation-placement.ts";
 import {
-  VISUALIZATION_OK,
   VISUALIZATION_SERVER,
   VISUALIZATION_TOOL,
+  visualizationOutput,
   visualizationSchema,
 } from "./visualization.ts";
 
@@ -15,7 +16,7 @@ export const createVisualizationServer = () =>
     tools: [
       tool(
         VISUALIZATION_TOOL,
-        "Show an inline visual only when the user explicitly asks for a chart, diagram, relation graph, or visualization. Give a brief introduction, call this tool, then explain the result. Use bar or line with categories, series {name, values}, and optional unit; flow with nodes {id, label} and edges {from, to}; or relation with nodes {id, label, x?, y?, group?, description?, evidence?, inferred?} and edges {id?, from, to, label?, group?, description?, evidence?, inferred?} for interactive relationship or architecture diagrams. In relation, items sharing a group name get the same color with a legend (at most 6 groups), and description is shown in a side panel when the user clicks the item, so keep labels short and put details there. Do not invent values.",
+        "Show an inline visual only when the user explicitly asks for a chart, diagram, relation graph, or visualization. Give a brief introduction, call this tool, then explain the result. Use bar or line with categories, series {name, values}, and optional unit; flow with nodes {id, label} and edges {from, to}; or relation with nodes {id, label, x?, y?, group?, description?, evidence?, inferred?} and edges {id?, from, to, label?, group?, description?, evidence?, inferred?} for interactive relationship or architecture diagrams. In relation, items sharing a group name get the same color with a legend (at most 6 groups), and description is shown in a side panel when the user clicks the item, so keep labels short and put details there. Omit x and y unless the user asks for specific positions; nodes are arranged automatically. Do not invent values.",
         {
           kind: z.enum(["bar", "line", "flow", "relation"]),
           title: z.string(),
@@ -60,7 +61,17 @@ export const createVisualizationServer = () =>
         async (input) => {
           const result = visualizationSchema.safeParse(input);
           return result.success
-            ? { content: [{ type: "text", text: VISUALIZATION_OK }] }
+            ? {
+                content: [
+                  {
+                    type: "text",
+                    text: visualizationOutput(
+                      result.data,
+                      await placeVisualization(result.data),
+                    ),
+                  },
+                ],
+              }
             : {
                 isError: true,
                 content: [

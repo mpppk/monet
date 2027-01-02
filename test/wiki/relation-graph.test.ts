@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { Result } from "@praha/byethrow";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import { relationToGraphItems } from "../../src/chat/visualization.ts";
 import { openDatabase } from "../../src/db/index.ts";
 import { MIGRATIONS, runMigrations } from "../../src/db/migrate.ts";
 import * as schema from "../../src/db/schema.ts";
@@ -13,6 +14,7 @@ import { createWikiHistoryRepository } from "../../src/db/wiki-history-repositor
 import { createWikiRepository } from "../../src/db/wiki-repository.ts";
 import {
   type GraphItem,
+  graphLayout,
   patchNote,
   resolveSourceExcerpt,
   sourceRange,
@@ -169,7 +171,7 @@ test("ノートの差分だけを選んで反映し、位置と未承認の要�
     "登録率30%",
   );
   const next = get(
-    s.service.apply(graph.id, preview.id, [0], [], [], s.allowed),
+    await s.service.apply(graph.id, preview.id, [0], [], [], s.allowed),
   );
   expect(next.state.items[0]).toMatchObject({
     label: "登録率35%",
@@ -209,13 +211,13 @@ test("両側の編集とプレビュー後の版更新を検出し、承認前�
   expect(plan.entries[0]?.conflict).toBe(true);
   expect(
     Result.isFailure(
-      s.service.apply(graph.id, plan.id, [0], [], [], s.allowed),
+      await s.service.apply(graph.id, plan.id, [0], [], [], s.allowed),
     ),
   ).toBe(true);
   s.editA("登録率36%\n\n変更しないメモ");
   expect(
     Result.isFailure(
-      s.service.apply(graph.id, plan.id, [0], [0], [], s.allowed),
+      await s.service.apply(graph.id, plan.id, [0], [0], [], s.allowed),
     ),
   ).toBe(true);
   expect(get(s.wiki.getPage(s.a.id)).body).toBe("登録率36%\n\n変更しないメモ");
@@ -232,10 +234,17 @@ test("両側の編集とプレビュー後の版更新を検出し、承認前�
   );
   expect(
     Result.isFailure(
-      s.service.apply(graph.id, retry.id, [0], [0], [], new Set([s.a.id])),
+      await s.service.apply(
+        graph.id,
+        retry.id,
+        [0],
+        [0],
+        [],
+        new Set([s.a.id]),
+      ),
     ),
   ).toBe(true);
-  get(s.service.apply(graph.id, retry.id, [0], [0], [], s.allowed));
+  get(await s.service.apply(graph.id, retry.id, [0], [0], [], s.allowed));
   expect(get(s.wiki.getPage(s.a.id)).body).toBe("登録率40%\n\n変更しないメモ");
   expect(get(s.wiki.getPage(s.b.id)).body).toBe("登録フロー改善");
   expect(get(s.history.listPageVersions(s.a.id))[0]?.body).toBe(
@@ -293,7 +302,7 @@ test("図から同期したノートを、同期前に開いていたエディ�
   const review = get(
     await s.service.preview(graph.id, edited.revision, "notes", s.allowed),
   );
-  get(s.service.apply(graph.id, review.id, [0], [], [], s.allowed));
+  get(await s.service.apply(graph.id, review.id, [0], [], [], s.allowed));
   const stale = s.wiki.updatePage(
     s.a.id,
     { title: s.a.title, aliases: [], body: "登録率30%\n\n手元の下書き" },
@@ -304,10 +313,10 @@ test("図から同期したノートを、同期前に開いていたエディ�
   expect(get(s.wiki.getPage(s.a.id)).body).toBe("登録率40%\n\n変更しないメモ");
 });
 
-test("会話の構成を保存し、位置を保って差分編集する。古い版と範囲外の読み書きは拒否する", () => {
+test("会話の構成を保存し、位置を保って差分編集する。古い版と範囲外の読み書きは拒否する", async () => {
   const s = setup();
   const graph = get(
-    s.service.createFromItems(
+    await s.service.createFromItems(
       "会話の関係図",
       [{ noteId: s.a.id }, { noteId: s.b.id }],
       [s.target],
@@ -334,14 +343,14 @@ test("会話の構成を保存し、位置を保って差分編集する。古�
   };
   expect(
     Result.isFailure(
-      s.service.editChanges(graph.id, 1, undefined, [change], s.allowed),
+      await s.service.editChanges(graph.id, 1, undefined, [change], s.allowed),
     ),
   ).toBe(true);
   const restricted = new Set([s.a.id]);
   expect(get(s.service.list(s.a.id, restricted))).toEqual([]);
   expect(
     Result.isFailure(
-      s.service.editChanges(
+      await s.service.editChanges(
         graph.id,
         saved.revision,
         undefined,
@@ -351,7 +360,7 @@ test("会話の構成を保存し、位置を保って差分編集する。古�
     ),
   ).toBe(true);
   const edited = get(
-    s.service.editChanges(
+    await s.service.editChanges(
       graph.id,
       saved.revision,
       undefined,
@@ -613,7 +622,7 @@ test("分類と説明は図だけの情報として扱い、差分で触れな�
   const review = get(
     await s.service.preview(graph.id, edited.revision, "graph", s.allowed),
   );
-  get(s.service.apply(graph.id, review.id, [0], [], [], s.allowed));
+  get(await s.service.apply(graph.id, review.id, [0], [], [], s.allowed));
   const synced = get(s.service.get(graph.id, s.allowed));
   expect(target(synced)).toMatchObject({
     label: "登録率35%",
@@ -622,7 +631,7 @@ test("分類と説明は図だけの情報として扱い、差分で触れな�
   });
   // 空文字を渡した項目だけを消す。
   const cleared = get(
-    s.service.editChanges(
+    await s.service.editChanges(
       graph.id,
       synced.revision,
       undefined,
@@ -632,4 +641,111 @@ test("分類と説明は図だけの情報として扱い、差分で触れな�
   );
   expect(target(cleared)?.group).toBeUndefined();
   expect(target(cleared)?.description).toBe("四半期で見直す。");
+});
+
+test("同期や差分で増えたノードだけを配置し、手で動かした位置を保つ。待つ間に変わった図は上書きしない", async () => {
+  const s = setup();
+  const graph = await s.create();
+  const moved = get(
+    s.service.edit(
+      graph.id,
+      graph.revision,
+      graph.title,
+      graph.state.items.map((item) =>
+        item.id === "target" ? { ...item, x: 777, y: 333 } : item,
+      ),
+      s.allowed,
+    ),
+  );
+  const positions = (row: typeof moved) =>
+    new Map(
+      row.state.items.flatMap((item) =>
+        item.kind === "node" ? [[item.id, [item.x, item.y]] as const] : [],
+      ),
+    );
+  const added = ["n1", "n2"].map((id) => ({
+    op: "put" as const,
+    item: {
+      kind: "node" as const,
+      id,
+      label: id,
+      evidence: [],
+      inferred: true,
+    },
+  }));
+  // 配置を待つ間に別の編集が保存されたら、古い版からの差分は拒否する。
+  const late = s.service.editChanges(
+    graph.id,
+    moved.revision,
+    undefined,
+    added,
+    s.allowed,
+  );
+  const saved = get(
+    s.service.edit(
+      graph.id,
+      moved.revision,
+      "先に保存した編集",
+      moved.state.items,
+      s.allowed,
+    ),
+  );
+  expect(Result.isFailure(await late)).toBe(true);
+  expect(get(s.service.get(graph.id, s.allowed)).title).toBe(
+    "先に保存した編集",
+  );
+
+  const edited = get(
+    await s.service.editChanges(
+      graph.id,
+      saved.revision,
+      undefined,
+      added,
+      s.allowed,
+    ),
+  );
+  expect(positions(edited).get("target")).toEqual([777, 333]);
+  expect(positions(edited).get("plan")).toEqual(positions(moved).get("plan"));
+  for (const id of ["n1", "n2"])
+    expect(positions(edited).get(id)?.[1]).toBeGreaterThan(333 + 58);
+
+  s.editA("登録率35%\n\n変更しないメモ");
+  s.reply([
+    {
+      op: "put",
+      item: {
+        kind: "node",
+        id: "n3",
+        label: "n3",
+        evidence: [],
+        inferred: true,
+      },
+    },
+  ]);
+  const review = get(
+    await s.service.preview(graph.id, edited.revision, "graph", s.allowed),
+  );
+  const synced = get(
+    await s.service.apply(graph.id, review.id, [0], [], [], s.allowed),
+  );
+  for (const [id, at] of positions(edited))
+    expect(positions(synced).get(id)).toEqual(at);
+  expect(positions(synced).get("n3")).toBeDefined();
+});
+
+test("座標を保存していない以前の図は、開いても保存しても表示していた格子の位置を保つ", () => {
+  const s = setup();
+  const data = {
+    kind: "relation" as const,
+    title: "以前の図",
+    nodes: ["a", "b", "c"].map((id) => ({ id, label: id })),
+    edges: [{ id: "ab", from: "a", to: "b" }],
+  };
+  const row = get(s.wiki.createVisualization(s.a.wikiId, data));
+  const shown = get(s.service.get(row.id, s.allowed));
+  expect(shown.state.items).toEqual(graphLayout(relationToGraphItems(data)));
+  const saved = get(
+    s.service.edit(row.id, 1, "名前だけ変更", shown.state.items, s.allowed),
+  );
+  expect(saved.state.items).toEqual(shown.state.items);
 });

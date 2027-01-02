@@ -259,7 +259,7 @@ describe("Wiki のツール（Claude が Wiki を読み書きする）", () => {
   });
 });
 
-test("AI はノートの所属内で図リソースを新規作成し、版を明示して更新できる", () => {
+test("AI はノートの所属内で図リソースを新規作成し、版を明示して更新できる", async () => {
   const { handlers, page, wiki, other } = setup();
   const data = {
     kind: "line" as const,
@@ -268,7 +268,9 @@ test("AI はノートの所属内で図リソースを新規作成し、版を�
     series: [{ name: "A", values: [1] }],
   };
   const created = JSON.parse(
-    Result.unwrap(handlers.createVisualization({ noteId: page.id, data })),
+    Result.unwrap(
+      await handlers.createVisualization({ noteId: page.id, data }),
+    ),
   );
   expect(created.markdown).toContain("monet:visualization/");
   expect(
@@ -289,7 +291,7 @@ test("AI はノートの所属内で図リソースを新規作成し、版を�
   ).toBe(true);
   expect(
     Result.isFailure(
-      handlers.updateVisualization({
+      await handlers.updateVisualization({
         noteId: page.id,
         id: created.id,
         expectedRevision: 99,
@@ -299,7 +301,7 @@ test("AI はノートの所属内で図リソースを新規作成し、版を�
   ).toBe(true);
   const edited = JSON.parse(
     Result.unwrap(
-      handlers.updateVisualization({
+      await handlers.updateVisualization({
         noteId: page.id,
         id: created.id,
         expectedRevision: 1,
@@ -342,7 +344,7 @@ test("AI は create_visualization / update_visualization で出典付き関係�
   );
   const created = JSON.parse(
     Result.unwrap(
-      handlers.createVisualization({
+      await handlers.createVisualization({
         noteId: page.id,
         sources: [{ noteId: page.id }],
         data: {
@@ -371,7 +373,7 @@ test("AI は create_visualization / update_visualization で出典付き関係�
 
   const updated = JSON.parse(
     Result.unwrap(
-      handlers.updateVisualization({
+      await handlers.updateVisualization({
         noteId: page.id,
         id: created.id,
         expectedRevision: created.revision,

@@ -143,11 +143,13 @@ const sample: Visualization = samples[0]?.data ?? {
   series: [{ name: "系列 A", values: [1] }],
 };
 function ResourceForm({
+  api,
   initial,
   showTemplates = false,
   onSubmit,
   onCancel,
 }: {
+  api: ApiClient;
   initial: Visualization;
   showTemplates?: boolean;
   onSubmit: (data: Visualization) => Promise<void>;
@@ -163,6 +165,32 @@ function ResourceForm({
       return undefined;
     }
   })();
+  // 座標を省いた関係図も、保存した後と同じ配置で見せる。
+  const draft = parsed?.success ? JSON.stringify(parsed.data) : undefined;
+  const [placed, setPlaced] = useState<{
+    draft: string;
+    data: Visualization;
+  }>();
+  useEffect(() => {
+    if (draft === undefined) return;
+    const data = JSON.parse(draft) as Visualization;
+    if (
+      data.kind !== "relation" ||
+      data.nodes.every(({ x, y }) => x !== undefined && y !== undefined)
+    )
+      return;
+    let cancelled = false;
+    api.visualization
+      .place({ data, current: showTemplates ? undefined : initial })
+      .then((data) => {
+        if (!cancelled) setPlaced({ draft, data });
+      })
+      // 下書きの表示だけなので、失敗したら格子に並べたまま見せる。
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api, draft, initial, showTemplates]);
   return (
     <div className="space-y-2 rounded border p-2 text-sm">
       {showTemplates && (
@@ -190,7 +218,13 @@ function ResourceForm({
         />
       </label>
       {parsed?.success ? (
-        <VisualizationCard data={parsed.data} />
+        <VisualizationCard
+          data={
+            placed !== undefined && placed.draft === draft
+              ? placed.data
+              : parsed.data
+          }
+        />
       ) : (
         <p role="alert">図の形式が不正です。</p>
       )}
@@ -371,6 +405,7 @@ function VisualizationBlock({
       {error && <span role="alert">{error}</span>}
       {editing && (
         <ResourceForm
+          api={scope.api}
           initial={row.data}
           onCancel={() => setEditing(false)}
           onSubmit={async (data) => {
@@ -738,6 +773,7 @@ function ScopedVisualizationLibrary({
             ))}
           {editing && (
             <ResourceForm
+              api={scope.api}
               key={editing === "new" ? "new" : editing.id}
               initial={editing === "new" ? sample : editing.data}
               showTemplates={editing === "new"}

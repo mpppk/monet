@@ -19,6 +19,18 @@ import {
 } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GraphItem } from "../../wiki/relation-graph.ts";
+import {
+  RELATION_COORDINATE_MAX,
+  RELATION_NODE_HEIGHT,
+  RELATION_NODE_WIDTH,
+} from "../../wiki/relation-layout-options.ts";
+import {
+  type EdgeRoute,
+  edgeCurve,
+  type Rect,
+  routeEdge,
+  SIDE_HANDLE,
+} from "../lib/relation-edge-route.ts";
 import { relationGroupColor, relationGroups } from "../lib/relation-groups.ts";
 import { RelationGroupSwatch } from "./relation-details.tsx";
 
@@ -32,65 +44,10 @@ type RelationNode = Node<
   "relation"
 >;
 
-type Rect = { x: number; y: number; w: number; h: number };
-type LabelPlacement = { x: number; y: number; text: string };
 type RelationEdge = Edge<
-  {
-    lane: number;
-    parallel: boolean;
-    placement?: LabelPlacement;
-    color?: string | undefined;
-  },
+  { route: EdgeRoute; color?: string | undefined },
   "relation"
 >;
-const overlaps = (a: Rect, b: Rect) =>
-  a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-const CARD_WIDTH = 144;
-const CARD_HEIGHT = 58;
-const labelWidth = (text: string) => Array.from(text).length * 12 + 14;
-
-// Keep labels outside all node rectangles and already placed labels. For
-// crowded saved layouts, omit a label rather than obscure another item.
-// The full name remains in the edge's accessible name and inspector.
-const placeLabel = (
-  text: string,
-  source: Rect,
-  target: Rect,
-  lane: number,
-  blocked: Rect[],
-): LabelPlacement | undefined => {
-  const chars = Array.from(text);
-  const display = chars.length > 22 ? `${chars.slice(0, 21).join("")}…` : text;
-  if (!display.trim()) return;
-  const width = labelWidth(display),
-    height = 24;
-  const x = (source.x + target.x + CARD_WIDTH) / 2;
-  const y = (source.y + target.y + CARD_HEIGHT) / 2;
-  const side = lane > 0 ? 1 : -1;
-  const candidates = [
-    [x, y + (lane === 0 ? 0 : side * 38)],
-    [
-      x,
-      side < 0
-        ? Math.min(source.y, target.y) - 18
-        : Math.max(source.y, target.y) + CARD_HEIGHT + 18,
-    ],
-    [
-      x,
-      side < 0
-        ? Math.min(source.y, target.y) - 46
-        : Math.max(source.y, target.y) + CARD_HEIGHT + 46,
-    ],
-    [x - width / 2 - 24, y + side * 38],
-    [x + width / 2 + 24, y + side * 38],
-  ] as const;
-  for (const [cx, cy] of candidates) {
-    const rect = { x: cx - width / 2, y: cy - height / 2, w: width, h: height };
-    if (blocked.some((other) => overlaps(rect, other))) continue;
-    blocked.push(rect);
-    return { x: cx, y: cy, text: display };
-  }
-};
 
 const RelationEdgeLine = ({
   id,
@@ -104,27 +61,15 @@ const RelationEdgeLine = ({
   data,
   selected,
 }: EdgeProps<RelationEdge>) => {
-  const dx = targetX - sourceX;
-  const dy = targetY - sourceY;
-  const middleY = (sourceY + targetY) / 2;
-  // Existing nodes can be close together, including two opposing edges.
-  // Route parallel labels on separate lanes rather than over each other.
-  const bend = data?.parallel
-    ? (data.lane || 1) * 76
-    : Math.abs(dx) < 80
-      ? -52
-      : 0;
-  // The cubic midpoint lies on its label, even when the label was routed
-  // away from the geometric midpoint to avoid a nearby node.
-  const xShift = data?.placement
-    ? (data.placement.x - (sourceX + targetX) / 2) / 0.75
-    : 0;
-  const yShift = data?.placement ? (data.placement.y - middleY) / 0.75 : bend;
-  const c1x = sourceX + dx * 0.34 + xShift;
-  const c2x = targetX - dx * 0.34 + xShift;
-  const c1y = middleY + yShift - dy * 0.17;
-  const c2y = middleY + yShift + dy * 0.17;
-  const path = `M ${sourceX} ${sourceY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${targetX} ${targetY}`;
+  const source = { x: sourceX, y: sourceY };
+  const target = { x: targetX, y: targetY };
+  const middle = data?.route ?? {
+    x: (sourceX + targetX) / 2,
+    y: (sourceY + targetY) / 2,
+  };
+  const [start, c1, c2, end] = edgeCurve(source, target, middle);
+  const path = `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`;
+  const place = data?.route.label;
   return (
     <>
       <g>
@@ -143,19 +88,19 @@ const RelationEdgeLine = ({
           }}
         />
       </g>
-      {data?.placement && (
+      {place && (
         <EdgeLabelRenderer>
           <span
             className="relation-edge-label pointer-events-auto absolute cursor-pointer whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm"
             style={{
               backgroundColor: "var(--card)",
-              borderColor: selected ? "var(--primary)" : data.color,
+              borderColor: selected ? "var(--primary)" : data?.color,
               zIndex: 1100,
-              transform: `translate(-50%, -50%) translate(${data.placement.x}px, ${data.placement.y}px)`,
+              transform: `translate(-50%, -50%) translate(${place.x}px, ${place.y}px)`,
             }}
             title={typeof label === "string" ? label : undefined}
           >
-            {data.placement.text}
+            {place.text}
           </span>
         </EdgeLabelRenderer>
       )}
@@ -164,6 +109,7 @@ const RelationEdgeLine = ({
 };
 const edgeTypes = { relation: RelationEdgeLine };
 
+const percent = (ratio: number) => `${ratio * 100}%`;
 const RelationCard = ({ data, selected }: NodeProps<RelationNode>) => {
   const note = data.inferred
     ? "推論"
@@ -174,8 +120,8 @@ const RelationCard = ({ data, selected }: NodeProps<RelationNode>) => {
     <div
       className={`relative flex flex-col justify-center rounded-lg border bg-card text-card-foreground shadow-sm ${selected ? "border-primary ring-2 ring-primary/30" : "border-border"}`}
       style={{
-        width: CARD_WIDTH,
-        height: CARD_HEIGHT,
+        width: RELATION_NODE_WIDTH,
+        height: RELATION_NODE_HEIGHT,
         ...(data.color === undefined
           ? {}
           : {
@@ -188,13 +134,13 @@ const RelationCard = ({ data, selected }: NodeProps<RelationNode>) => {
         id="to-left"
         type="target"
         position={Position.Left}
-        style={{ top: "50%" }}
+        style={{ top: percent(SIDE_HANDLE.forward) }}
       />
       <Handle
         id="from-left"
         type="source"
         position={Position.Left}
-        style={{ top: "74%" }}
+        style={{ top: percent(SIDE_HANDLE.backward) }}
       />
       <button
         type="button"
@@ -213,20 +159,20 @@ const RelationCard = ({ data, selected }: NodeProps<RelationNode>) => {
         id="from-right"
         type="source"
         position={Position.Right}
-        style={{ top: "50%" }}
+        style={{ top: percent(SIDE_HANDLE.forward) }}
       />
       <Handle
         id="to-right"
         type="target"
         position={Position.Right}
-        style={{ top: "74%" }}
+        style={{ top: percent(SIDE_HANDLE.backward) }}
       />
     </div>
   );
 };
 const nodeTypes = { relation: RelationCard };
 export const boundedPosition = (n: number) =>
-  Math.round(Math.max(0, Math.min(12_000, n)));
+  Math.round(Math.max(0, Math.min(RELATION_COORDINATE_MAX, n)));
 
 /** React Flow は表示と操作のみに使い、安定した GraphItem を保存の正本にする。 */
 export const toFlowNodes = (
@@ -268,15 +214,16 @@ export const toFlowEdges = (
               {
                 x: item.x ?? 16,
                 y: item.y ?? 16,
-                w: CARD_WIDTH,
-                h: CARD_HEIGHT,
+                w: RELATION_NODE_WIDTH,
+                h: RELATION_NODE_HEIGHT,
               },
             ] as const,
           ]
         : [],
     ),
   );
-  const blocked = [...positions.values()];
+  const rects = [...positions.values()];
+  const labels: Rect[] = [];
   const allEdges = items.filter((item) => item.kind === "edge");
   return items.flatMap((item) => {
     if (item.kind !== "edge") return [];
@@ -290,11 +237,8 @@ export const toFlowEdges = (
       (parallel.length - 1) / 2;
     const source = positions.get(item.from);
     const target = positions.get(item.to);
-    const reverse = (source?.x ?? 0) > (target?.x ?? 0);
-    const placement =
-      source && target
-        ? placeLabel(item.label, source, target, lane, blocked)
-        : undefined;
+    if (source === undefined || target === undefined) return [];
+    const reverse = source.x > target.x;
     const color = relationGroupColor(groups, item.group);
     return [
       {
@@ -306,9 +250,15 @@ export const toFlowEdges = (
         label: item.label,
         type: "relation",
         data: {
-          lane,
-          parallel: parallel.length > 1,
-          ...(placement ? { placement } : {}),
+          route: routeEdge({
+            name: item.label,
+            source,
+            target,
+            reverse,
+            lane,
+            nodes: rects,
+            labels,
+          }),
           color,
         },
         markerEnd: {
@@ -359,17 +309,28 @@ const KeepSelectionVisible = ({
     if (width === 0 || xs.length === 0) return;
     // 線は両端の中ほどにある名前が見えればよい。
     const center =
-      xs.reduce((sum, x) => sum + x, 0) / xs.length + CARD_WIDTH / 2;
+      xs.reduce((sum, x) => sum + x, 0) / xs.length + RELATION_NODE_WIDTH / 2;
     const { x, zoom } = getViewport();
-    const half = (CARD_WIDTH / 2) * zoom + 12;
+    const half = (RELATION_NODE_WIDTH / 2) * zoom + 12;
     const at = center * zoom + x;
     move(Math.min(0, width - half - at) + Math.max(0, half - at));
   }, [selected, width, getViewport, setViewport]);
   return null;
 };
 
+/** 並べ直した後に、図の全体が見えるようにする。 */
+const FitAfterArrange = ({ arranged }: { arranged: number }) => {
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    if (arranged > 0) void fitView(FIT_VIEW);
+  }, [arranged, fitView]);
+  return null;
+};
+const FIT_VIEW = { padding: "28px", maxZoom: 1.2 } as const;
+
 export function RelationFlowCanvas({
   items,
+  arranged = 0,
   selected,
   readOnly,
   compact = false,
@@ -380,6 +341,8 @@ export function RelationFlowCanvas({
   onSelection,
 }: {
   items: GraphItem[];
+  /** 並べ直した回数。増えたら図の全体を表示する。 */
+  arranged?: number | undefined;
   selected?: string | undefined;
   readOnly: boolean;
   compact?: boolean | undefined;
@@ -497,11 +460,12 @@ export function RelationFlowCanvas({
                 <Background gap={24} size={1} />
                 <Controls
                   showInteractive={false}
-                  fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
+                  fitViewOptions={FIT_VIEW}
                   aria-label="拡大縮小と全体表示"
                 />
               </>
             )}
+            <FitAfterArrange arranged={arranged} />
             {compact && !thumbnail && (
               <KeepSelectionVisible items={items} selected={selected} />
             )}
