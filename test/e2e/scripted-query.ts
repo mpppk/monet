@@ -843,6 +843,29 @@ export const createScriptedQuery = (
               { id: "e4", from: "api", to: "db", label: "保存" },
             ],
           });
+        } else if (text.includes("可視化の確認: 経路のある関係図")) {
+          yield* toolCall("monet_visuals", "visualize", {
+            kind: "relation",
+            title: "経路の確認",
+            nodes: [
+              { id: "a", label: "A", x: 16, y: 60, frame: "入口" },
+              { id: "b", label: "B", x: 336, y: 60, frame: "処理" },
+              { id: "c", label: "C", x: 656, y: 60 },
+              { id: "d", label: "D", x: 656, y: 220, group: "出力" },
+              { id: "e", label: "E", x: 336, y: 220, group: "出力" },
+              { id: "x", label: "X", x: 16, y: 400 },
+              { id: "y", label: "Y", x: 336, y: 400 },
+              { id: "z", label: "Z", x: 656, y: 400 },
+            ],
+            edges: [
+              { id: "ab", from: "a", to: "b", label: "渡す" },
+              { id: "bc", from: "b", to: "c", label: "返す" },
+              { id: "bd", from: "b", to: "d", label: "記録" },
+              { id: "ed", from: "e", to: "d", group: "出力" },
+              { id: "xy", from: "x", to: "y" },
+              { id: "yx", from: "y", to: "x" },
+            ],
+          });
         } else if (text.includes("可視化の確認: 関係図")) {
           yield* toolCall("monet_visuals", "visualize", {
             kind: "relation",
