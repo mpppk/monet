@@ -25,7 +25,11 @@ import { cn } from "../lib/utils.ts";
 import { AGENT_NAMES } from "./agent-picker.tsx";
 import { useColumnDocument } from "./column-window.tsx";
 import { RelatedLinkWithPreview } from "./link-preview.tsx";
-import { RelatedLinkIcon, RelatedLinksList } from "./related-links-list.tsx";
+import {
+  orderRelatedLinks,
+  RelatedLinkIcon,
+  RelatedLinksList,
+} from "./related-links-list.tsx";
 import { Button } from "./ui/button.tsx";
 
 const formatTokens = (tokens: number) => tokens.toLocaleString("ja-JP");
@@ -203,6 +207,148 @@ const ContextSection = ({
     {cache !== undefined && <PromptCacheRows cache={cache} />}
   </section>
 );
+
+/** 「タスク・参照」の参照を最初に出す件数と、「もっと見る」で足す件数。 */
+const REFERENCES_PAGE_SIZE = 5;
+
+/**
+ * タスクと、参照（関連リンク → Wiki ノートの順）。参照は両方を合わせて 5 件ずつ出す。
+ * URL パターンで畳む関連リンクは「他N件」に残し、件数に含めない。
+ */
+const TaskReferences = ({
+  api,
+  chat,
+  task,
+  links,
+  pages,
+  relatedLinkPatterns,
+  onOpenTask,
+  onOpenWikiPage,
+}: {
+  api: ApiClient;
+  chat: ChatDto;
+  task: TaskDto | undefined;
+  links: readonly TaskLinkDto[];
+  pages: readonly SessionWikiNote[];
+  relatedLinkPatterns: readonly string[];
+  onOpenTask: ((taskId: string) => void) | undefined;
+  onOpenWikiPage: ((taskId: string | null, pageId: string) => void) | undefined;
+}) => {
+  const [limit, setLimit] = useState(REFERENCES_PAGE_SIZE);
+  const linkCount =
+    task === undefined
+      ? 0
+      : orderRelatedLinks(links, relatedLinkPatterns).ordered.length;
+  const total = linkCount + pages.length;
+  const visiblePages = pages.slice(0, Math.max(0, limit - linkCount));
+  return (
+    <section aria-labelledby="details-task" className="flex flex-col gap-2">
+      <h3 id="details-task" className="font-medium text-sm">
+        タスク・参照
+      </h3>
+      {task === undefined ? (
+        <p className="text-muted-foreground text-sm">
+          このスレッドはタスクに属していません。
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenTask === undefined ? (
+              <span className="font-medium">{task.name}</span>
+            ) : (
+              <button
+                type="button"
+                className="flex items-center gap-1 font-medium text-primary hover:underline"
+                onClick={() => onOpenTask(task.id)}
+              >
+                <LayoutDashboard aria-hidden className="size-3.5" />
+                {task.name}
+              </button>
+            )}
+            <span
+              className={cn(
+                "rounded-full px-2 py-0.5 text-xs",
+                TASK_STATUS_CLASSES[task.status],
+              )}
+            >
+              {TASK_STATUS_LABELS[task.status]}
+            </span>
+          </div>
+          {links.length > 0 && (
+            <RelatedLinksList
+              api={api}
+              key={task.id}
+              links={links}
+              patterns={relatedLinkPatterns}
+              visibleLimit={limit}
+              renderLink={(link, focus) => (
+                <li key={link.id}>
+                  <RelatedLinkWithPreview
+                    focusTab={focus}
+                    api={api}
+                    url={link.url}
+                    description={link.description}
+                    className="block"
+                    linkClassName="flex items-center gap-1 break-all text-primary hover:underline"
+                  >
+                    <RelatedLinkIcon
+                      link={link}
+                      className="size-3.5 shrink-0"
+                    />
+                    {link.label ?? link.url}
+                  </RelatedLinkWithPreview>
+                </li>
+              )}
+            />
+          )}
+        </div>
+      )}
+      {(pages.length === 0 || visiblePages.length > 0) && (
+        <div className="flex flex-col gap-1 text-sm">
+          <p className="text-muted-foreground text-xs">
+            この会話で使った Wiki ノート
+          </p>
+          {pages.length === 0 ? (
+            <p className="text-muted-foreground text-sm">まだありません。</p>
+          ) : (
+            <ul
+              aria-label="この会話で使った Wiki ノート"
+              className="flex flex-col gap-1"
+            >
+              {visiblePages.map((page) => (
+                <li key={page.id} className="flex flex-col items-start gap-0.5">
+                  <button
+                    type="button"
+                    className="flex items-center gap-1 text-left text-primary hover:underline disabled:text-foreground disabled:no-underline"
+                    disabled={onOpenWikiPage === undefined}
+                    onClick={() => onOpenWikiPage?.(chat.taskId, page.id)}
+                  >
+                    <BookOpen aria-hidden className="size-3.5 shrink-0" />
+                    {page.title}
+                  </button>
+                  <span className="pl-[1.125rem] text-muted-foreground text-xs">
+                    {page.kinds.map((kind) => WIKI_USE_LABELS[kind]).join("・")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {total > limit && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="self-start text-muted-foreground"
+          onClick={() => setLimit(limit + REFERENCES_PAGE_SIZE)}
+        >
+          もっと見る
+        </Button>
+      )}
+    </section>
+  );
+};
 
 /**
  * セッション詳細（#245）。右側のドロワーに、表示中の会話のコンテキストの使用量・モデル・環境・
@@ -387,102 +533,18 @@ export const SessionDetails = ({
           </dl>
         </section>
 
-        <section aria-labelledby="details-task" className="flex flex-col gap-2">
-          <h3 id="details-task" className="font-medium text-sm">
-            タスク・参照
-          </h3>
-          {task === undefined ? (
-            <p className="text-muted-foreground text-sm">
-              このスレッドはタスクに属していません。
-            </p>
-          ) : (
-            <div className="flex flex-col gap-2 text-sm">
-              <div className="flex flex-wrap items-center gap-2">
-                {onOpenTask === undefined ? (
-                  <span className="font-medium">{task.name}</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="flex items-center gap-1 font-medium text-primary hover:underline"
-                    onClick={() => onOpenTask(task.id)}
-                  >
-                    <LayoutDashboard aria-hidden className="size-3.5" />
-                    {task.name}
-                  </button>
-                )}
-                <span
-                  className={cn(
-                    "rounded-full px-2 py-0.5 text-xs",
-                    TASK_STATUS_CLASSES[task.status],
-                  )}
-                >
-                  {TASK_STATUS_LABELS[task.status]}
-                </span>
-              </div>
-              {links.length > 0 && (
-                <RelatedLinksList
-                  api={api}
-                  key={`${chat.id}:${task.id}`}
-                  links={links}
-                  patterns={relatedLinkPatterns}
-                  renderLink={(link, focus) => (
-                    <li key={link.id}>
-                      <RelatedLinkWithPreview
-                        focusTab={focus}
-                        api={api}
-                        url={link.url}
-                        description={link.description}
-                        className="block"
-                        linkClassName="flex items-center gap-1 break-all text-primary hover:underline"
-                      >
-                        <RelatedLinkIcon
-                          link={link}
-                          className="size-3.5 shrink-0"
-                        />
-                        {link.label ?? link.url}
-                      </RelatedLinkWithPreview>
-                    </li>
-                  )}
-                />
-              )}
-            </div>
-          )}
-          <div className="flex flex-col gap-1 text-sm">
-            <p className="text-muted-foreground text-xs">
-              この会話で使った Wiki ノート
-            </p>
-            {pages.length === 0 ? (
-              <p className="text-muted-foreground text-sm">まだありません。</p>
-            ) : (
-              <ul
-                aria-label="この会話で使った Wiki ノート"
-                className="flex flex-col gap-1"
-              >
-                {pages.map((page) => (
-                  <li
-                    key={page.id}
-                    className="flex flex-col items-start gap-0.5"
-                  >
-                    <button
-                      type="button"
-                      className="flex items-center gap-1 text-left text-primary hover:underline disabled:text-foreground disabled:no-underline"
-                      disabled={onOpenWikiPage === undefined}
-                      onClick={() => onOpenWikiPage?.(chat.taskId, page.id)}
-                    >
-                      <BookOpen aria-hidden className="size-3.5 shrink-0" />
-                      {page.title}
-                    </button>
-                    <span className="pl-[1.125rem] text-muted-foreground text-xs">
-                      {page.kinds
-                        .map((kind) => WIKI_USE_LABELS[kind])
-                        .join("・")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
+        <TaskReferences
+          // 会話を切り替えたら、表示件数・検索を初期状態に戻す
+          key={chat.id}
+          api={api}
+          chat={chat}
+          task={task}
+          links={links}
+          pages={pages}
+          relatedLinkPatterns={relatedLinkPatterns}
+          onOpenTask={onOpenTask}
+          onOpenWikiPage={onOpenWikiPage}
+        />
       </div>
     </aside>
   );

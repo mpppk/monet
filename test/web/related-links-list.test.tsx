@@ -209,4 +209,23 @@ describe("RelatedLinksList (#784)", () => {
     expect(html).not.toContain("<details>");
     expect(html).not.toContain("他");
   });
+
+  test("表示件数を指定すると、超えた分は「他N件」に含めずパターン一致だけを畳む", () => {
+    const links = [
+      ...[1, 2, 3, 4, 5, 6, 7].map((i) => makeLink(i)),
+      makeLink(8, { url: "https://fold.example.com/a" }),
+    ];
+    const render = (visibleLimit: number) =>
+      renderToStaticMarkup(
+        <RelatedLinksList
+          links={links}
+          patterns={["https://fold.example.com/*"]}
+          visibleLimit={visibleLimit}
+          renderLink={(link) => <li key={link.id}>{link.label}</li>}
+        />,
+      );
+    expect(render(5)).toContain("他1件");
+    expect(render(5)).not.toContain("リンク6");
+    expect(render(10)).toContain("リンク7");
+  });
 });

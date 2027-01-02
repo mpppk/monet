@@ -5,7 +5,7 @@ import type { Router } from "../../src/router.ts";
 import { pathForChat, pathForTask } from "../../src/web/lib/route.ts";
 import { expect, test } from "./fixtures.ts";
 
-test("タスク概要とセッション詳細の関連リンクは初期表示最大5件とし、残りを「他N件」で開閉できる（#784）", async ({
+test("タスク概要とセッション詳細の関連リンクは初期表示最大5件とし、残りを開ける（#784）", async ({
   page,
   baseURL,
 }) => {
@@ -91,8 +91,13 @@ test("タスク概要とセッション詳細の関連リンクは初期表示�
   await expect(
     detailList.getByRole("link", { name: /自動ログ1/ }),
   ).toBeHidden();
-  await detailList.getByText("他2件", { exact: true }).click();
+  // セッション詳細では、6 件目以降は「もっと見る」、パターン一致は「他N件」で出す
+  await detail.getByRole("button", { name: "もっと見る", exact: true }).click();
   await expect(detailList.getByRole("link", { name: /資料5/ })).toBeVisible();
+  await expect(
+    detailList.getByRole("link", { name: /自動ログ1/ }),
+  ).toBeHidden();
+  await detailList.getByText("他1件", { exact: true }).click();
   await expect(
     detailList.getByRole("link", { name: /自動ログ1/ }),
   ).toBeVisible();
@@ -287,7 +292,7 @@ test("120件超の関連リンクをタスク概要とセッション詳細で�
   await detailInput.press("Escape");
   await expect(detail).toBeVisible();
   await expect(detailInput).toHaveCount(0);
-  await expect(detailList.getByText("他117件", { exact: true })).toBeVisible();
+  await expect(detailList.getByText("他1件", { exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "関連リンクを検索" }).click();
   await detailInput.fill("認証");
   await api.links.update({
@@ -308,7 +313,7 @@ test("120件超の関連リンクをタスク概要とセッション詳細で�
     .getByRole("button", { name: "関連リンクの検索をクリア" })
     .click();
   await expect(detailInput).toHaveCount(0);
-  await expect(detailList.getByText("他117件", { exact: true })).toBeVisible();
+  await expect(detailList.getByText("他1件", { exact: true })).toBeVisible();
 
   await page.goto(pathForTask(task.id));
   await searchButton.click();
