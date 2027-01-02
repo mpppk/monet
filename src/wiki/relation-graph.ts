@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  RELATION_DESCRIPTION_MAX,
+  RELATION_GROUP_MAX,
+} from "../chat/visualization.ts";
 
 const id = z.string().min(1).max(100);
 export const graphSourceSchema = z.object({
@@ -11,6 +15,20 @@ const fields = {
   label: z.string().max(200),
   evidence: z.array(citation).max(8),
   inferred: z.boolean(),
+  group: z
+    .string()
+    .max(RELATION_GROUP_MAX)
+    .optional()
+    .describe(
+      "色分けの分類名。同じ名前の要素が同じ色になる。差分で省くと今の値を残し、空文字で消す。",
+    ),
+  description: z
+    .string()
+    .max(RELATION_DESCRIPTION_MAX)
+    .optional()
+    .describe(
+      "要素を選んだときに見せる説明。差分で省くと今の値を残し、空文字で消す。",
+    ),
 };
 const coordinate = z.number().int().min(0).max(12_000);
 export const graphItem = z.discriminatedUnion("kind", [
@@ -68,6 +86,7 @@ export type NoteChange = z.infer<typeof noteChanges>[number];
 export const changeId = (change: GraphChange) =>
   change.op === "put" ? change.item.id : change.id;
 
+/** ノートと同期する内容。位置・分類・説明は図だけの情報なので含めない。 */
 export const semantic = (item: GraphItem | undefined) => {
   if (!item) return undefined;
   if (item.kind === "edge") {
@@ -171,7 +190,12 @@ export const applyGraphChanges = (
     const current = result.get(id);
     if (change.op === "remove") result.delete(id);
     else {
-      const item = change.item;
+      // 分類・説明は差分に無ければ残す（AI の同期の提案は含めない）。空文字なら消す。
+      const item = {
+        ...change.item,
+        group: change.item.group ?? current?.group,
+        description: change.item.description ?? current?.description,
+      };
       result.set(
         id,
         current?.kind === "node" && item.kind === "node"

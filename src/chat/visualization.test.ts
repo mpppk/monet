@@ -135,3 +135,43 @@ test("関係図（relation）を検証し、キャンバス要素と相互変換
     }).success,
   ).toBe(false);
 });
+
+test("関係図の分類と説明を保ち、空の値は省く", () => {
+  const relation = {
+    kind: "relation" as const,
+    title: "配送",
+    nodes: [
+      { id: "a", label: "受注", group: "社内", description: "注文を受ける。" },
+      { id: "b", label: "配送" },
+    ],
+    edges: [
+      { id: "e", from: "a", to: "b", group: "社外", description: "依頼" },
+    ],
+  };
+  const parsed = visualizationSchema.parse(relation);
+  if (parsed.kind !== "relation") throw new Error("expected relation");
+  const items = relationToGraphItems(parsed);
+  expect(graphItemsToRelation("配送", items)).toEqual(relation);
+  // 編集画面で消した値（空文字）は保存する図に残さない。
+  const cleared = graphItemsToRelation(
+    "配送",
+    items.map((item) => ({ ...item, group: " ", description: "" })),
+  );
+  for (const item of [...cleared.nodes, ...cleared.edges]) {
+    expect(item).not.toHaveProperty("group");
+    expect(item).not.toHaveProperty("description");
+  }
+  expect(visualizationSchema.safeParse(cleared).success).toBe(true);
+  for (const broken of [
+    { group: "あ".repeat(41) },
+    { group: "" },
+    { description: "あ".repeat(1001) },
+  ])
+    expect(
+      visualizationSchema.safeParse({
+        ...relation,
+        nodes: [{ id: "a", label: "受注", ...broken }],
+        edges: [],
+      }).success,
+    ).toBe(false);
+});

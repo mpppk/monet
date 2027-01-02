@@ -14,15 +14,20 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useReactFlow,
+  useViewportStore,
 } from "@xyflow/react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { GraphItem } from "../../wiki/relation-graph.ts";
+import { relationGroupColor, relationGroups } from "../lib/relation-groups.ts";
+import { RelationGroupSwatch } from "./relation-details.tsx";
 
 type RelationNode = Node<
   {
     label: string;
     inferred: boolean;
     evidenceCount: number;
+    color?: string | undefined;
   },
   "relation"
 >;
@@ -30,7 +35,12 @@ type RelationNode = Node<
 type Rect = { x: number; y: number; w: number; h: number };
 type LabelPlacement = { x: number; y: number; text: string };
 type RelationEdge = Edge<
-  { lane: number; parallel: boolean; placement?: LabelPlacement },
+  {
+    lane: number;
+    parallel: boolean;
+    placement?: LabelPlacement;
+    color?: string | undefined;
+  },
   "relation"
 >;
 const overlaps = (a: Rect, b: Rect) =>
@@ -125,17 +135,21 @@ const RelationEdgeLine = ({
           markerEnd={markerEnd}
           style={{
             ...style,
-            stroke: selected ? "var(--primary)" : "var(--muted-foreground)",
-            strokeWidth: selected ? 2.2 : 1.4,
+            // 分類の色は選んでも変えず、太さで示す（矢印の色とも揃う）。
+            stroke:
+              data?.color ??
+              (selected ? "var(--primary)" : "var(--muted-foreground)"),
+            strokeWidth: selected ? (data?.color ? 3 : 2.2) : 1.4,
           }}
         />
       </g>
       {data?.placement && (
         <EdgeLabelRenderer>
           <span
-            className="relation-edge-label pointer-events-none absolute whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm"
+            className="relation-edge-label pointer-events-auto absolute cursor-pointer whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm"
             style={{
               backgroundColor: "var(--card)",
+              borderColor: selected ? "var(--primary)" : data.color,
               zIndex: 1100,
               transform: `translate(-50%, -50%) translate(${data.placement.x}px, ${data.placement.y}px)`,
             }}
@@ -150,45 +164,66 @@ const RelationEdgeLine = ({
 };
 const edgeTypes = { relation: RelationEdgeLine };
 
-const RelationCard = ({ data, selected }: NodeProps<RelationNode>) => (
-  <div
-    className={`relative w-36 rounded-lg border bg-card text-card-foreground shadow-sm ${selected ? "border-primary ring-2 ring-primary/30" : "border-border"}`}
-  >
-    <Handle
-      id="to-left"
-      type="target"
-      position={Position.Left}
-      style={{ top: "50%" }}
-    />
-    <Handle
-      id="from-left"
-      type="source"
-      position={Position.Left}
-      style={{ top: "74%" }}
-    />
-    <button
-      type="button"
-      className="block w-full cursor-grab truncate px-3 pt-2 text-left font-medium text-sm active:cursor-grabbing"
+const RelationCard = ({ data, selected }: NodeProps<RelationNode>) => {
+  const note = data.inferred
+    ? "推論"
+    : data.evidenceCount > 0
+      ? `根拠 ${data.evidenceCount}件`
+      : undefined;
+  return (
+    <div
+      className={`relative flex flex-col justify-center rounded-lg border bg-card text-card-foreground shadow-sm ${selected ? "border-primary ring-2 ring-primary/30" : "border-border"}`}
+      style={{
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
+        ...(data.color === undefined
+          ? {}
+          : {
+              backgroundColor: `color-mix(in oklab, ${data.color} 18%, var(--card))`,
+              ...(selected ? {} : { borderColor: data.color }),
+            }),
+      }}
     >
-      {data.label || "名前なし"}
-    </button>
-    <span className="block px-3 pb-2 text-[10px] text-muted-foreground">
-      {data.inferred ? "推論" : `根拠 ${data.evidenceCount}件`}
-    </span>
-    <Handle
-      id="from-right"
-      type="source"
-      position={Position.Right}
-      style={{ top: "50%" }}
-    />
-    <Handle
-      id="to-right"
-      type="target"
-      position={Position.Right}
-      style={{ top: "74%" }}
-    />
-  </div>
-);
+      <Handle
+        id="to-left"
+        type="target"
+        position={Position.Left}
+        style={{ top: "50%" }}
+      />
+      <Handle
+        id="from-left"
+        type="source"
+        position={Position.Left}
+        style={{ top: "74%" }}
+      />
+      <button
+        type="button"
+        className="block w-full cursor-grab px-3 text-left font-medium text-sm leading-tight active:cursor-grabbing"
+      >
+        <span className={note ? "block truncate" : "line-clamp-2 break-words"}>
+          {data.label || "名前なし"}
+        </span>
+      </button>
+      {note && (
+        <span className="block truncate px-3 text-[10px] text-muted-foreground">
+          {note}
+        </span>
+      )}
+      <Handle
+        id="from-right"
+        type="source"
+        position={Position.Right}
+        style={{ top: "50%" }}
+      />
+      <Handle
+        id="to-right"
+        type="target"
+        position={Position.Right}
+        style={{ top: "74%" }}
+      />
+    </div>
+  );
+};
 const nodeTypes = { relation: RelationCard };
 export const boundedPosition = (n: number) =>
   Math.round(Math.max(0, Math.min(12_000, n)));
@@ -197,6 +232,7 @@ export const boundedPosition = (n: number) =>
 export const toFlowNodes = (
   items: readonly GraphItem[],
   selected: ReadonlySet<string>,
+  groups = relationGroups(items),
 ): RelationNode[] =>
   items.flatMap((item) =>
     item.kind === "node"
@@ -209,6 +245,7 @@ export const toFlowNodes = (
               label: item.label,
               inferred: item.inferred,
               evidenceCount: item.evidence.length,
+              color: relationGroupColor(groups, item.group),
             },
             selected: selected.has(item.id),
             ariaLabel: item.label,
@@ -220,6 +257,7 @@ export const toFlowNodes = (
 export const toFlowEdges = (
   items: readonly GraphItem[],
   selected: ReadonlySet<string>,
+  groups = relationGroups(items),
 ): RelationEdge[] => {
   const positions = new Map(
     items.flatMap((item) =>
@@ -257,6 +295,7 @@ export const toFlowEdges = (
       source && target
         ? placeLabel(item.label, source, target, lane, blocked)
         : undefined;
+    const color = relationGroupColor(groups, item.group);
     return [
       {
         id: item.id,
@@ -270,8 +309,12 @@ export const toFlowEdges = (
           lane,
           parallel: parallel.length > 1,
           ...(placement ? { placement } : {}),
+          color,
         },
-        markerEnd: { type: MarkerType.ArrowClosed },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          ...(color === undefined ? {} : { color }),
+        },
         selected: selected.has(item.id),
         style: {
           strokeDasharray: item.inferred ? "5 4" : undefined,
@@ -285,6 +328,44 @@ export const toFlowEdges = (
       },
     ];
   });
+};
+
+/** 詳細を開いて図の幅が狭くなったとき、選んだ要素が隠れるぶんだけ図を寄せ、選択を外したら戻す。 */
+const KeepSelectionVisible = ({
+  items,
+  selected,
+}: {
+  items: readonly GraphItem[];
+  selected: string | undefined;
+}) => {
+  const { getViewport, setViewport } = useReactFlow();
+  const width = useViewportStore((state) => state.width);
+  const shifted = useRef(0);
+  const latest = useRef(items);
+  latest.current = items;
+  useEffect(() => {
+    const move = (dx: number) => {
+      if (Math.abs(dx) < 1) return;
+      shifted.current += dx;
+      const viewport = getViewport();
+      void setViewport({ ...viewport, x: viewport.x + dx });
+    };
+    const item = latest.current.find(({ id }) => id === selected);
+    if (item === undefined) return move(-shifted.current);
+    const ends = item.kind === "node" ? [item.id] : [item.from, item.to];
+    const xs = latest.current.flatMap((entry) =>
+      entry.kind === "node" && ends.includes(entry.id) ? [entry.x ?? 16] : [],
+    );
+    if (width === 0 || xs.length === 0) return;
+    // 線は両端の中ほどにある名前が見えればよい。
+    const center =
+      xs.reduce((sum, x) => sum + x, 0) / xs.length + CARD_WIDTH / 2;
+    const { x, zoom } = getViewport();
+    const half = (CARD_WIDTH / 2) * zoom + 12;
+    const at = center * zoom + x;
+    move(Math.min(0, width - half - at) + Math.max(0, half - at));
+  }, [selected, width, getViewport, setViewport]);
+  return null;
 };
 
 export function RelationFlowCanvas({
@@ -311,116 +392,139 @@ export function RelationFlowCanvas({
 }) {
   const [multi, setMulti] = useState<Set<string>>(new Set());
   const [miniMap, setMiniMap] = useState(!compact);
+  // 編集しない図では複数選択を使わず、選んだ要素は呼び出し側だけが持つ。
+  const applySelection = (
+    changes: readonly { id: string; selected: boolean }[],
+  ) => {
+    if (compact) {
+      const added = changes.find((change) => change.selected);
+      if (added !== undefined) onSelect(added.id);
+      return;
+    }
+    if (changes.length)
+      setMulti((previous) => {
+        const next = new Set(previous);
+        for (const change of changes) {
+          if (change.selected) next.add(change.id);
+          else next.delete(change.id);
+        }
+        return next;
+      });
+  };
+  const groups = useMemo(() => relationGroups(items), [items]);
   const selection = useMemo(() => {
     const ids = new Set(multi);
     if (selected !== undefined) ids.add(selected);
     return ids;
   }, [multi, selected]);
   const nodes = useMemo(
-    () => toFlowNodes(items, selection),
-    [items, selection],
+    () => toFlowNodes(items, selection, groups),
+    [items, selection, groups],
   );
   const edges = useMemo(
-    () => toFlowEdges(items, selection),
-    [items, selection],
+    () => toFlowEdges(items, selection, groups),
+    [items, selection, groups],
   );
   return (
     <ReactFlowProvider>
       <section
-        className="relative min-h-0 h-full w-full min-w-0 bg-background relation-flow-canvas"
+        className="relation-flow-canvas flex h-full min-h-0 w-full min-w-0 flex-col bg-background"
         aria-label="関係図キャンバス"
       >
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          elevateEdgesOnSelect={false}
-          fitView
-          fitViewOptions={{ padding: thumbnail ? "8px" : "28px", maxZoom: 1.2 }}
-          minZoom={thumbnail ? 0.005 : 0.15}
-          maxZoom={2.5}
-          nodesDraggable={!readOnly}
-          nodesConnectable={!readOnly}
-          deleteKeyCode={null}
-          multiSelectionKeyCode="Shift"
-          selectionKeyCode="Shift"
-          onNodeClick={(_, node) => onSelect(node.id)}
-          onSelectionChange={({ nodes, edges }) =>
-            onSelection([...nodes, ...edges].map((element) => element.id))
-          }
-          onEdgeClick={(_, edge) => onSelect(edge.id)}
-          onPaneClick={() => {
-            setMulti(new Set());
-            onSelect(undefined);
-          }}
-          onNodesChange={(changes) => {
-            const positions: Record<string, { x: number; y: number }> = {};
-            const selectedChanges = changes.getByType("select");
-            if (selectedChanges.length)
-              setMulti((previous) => {
-                const next = new Set(previous);
-                for (const change of selectedChanges) {
-                  if (change.selected) next.add(change.id);
-                  else next.delete(change.id);
-                }
-                return next;
-              });
-            if (!readOnly) {
-              for (const change of changes)
-                if (change.type === "position" && change.position) {
-                  positions[change.id] = {
-                    x: boundedPosition(change.position.x),
-                    y: boundedPosition(change.position.y),
-                  };
-                }
-              if (Object.keys(positions).length) onMove(positions);
-            }
-          }}
-          onEdgesChange={(changes) => {
-            const selectedChanges = changes.getByType("select");
-            if (selectedChanges.length)
-              setMulti((previous) => {
-                const next = new Set(previous);
-                for (const change of selectedChanges) {
-                  if (change.selected) next.add(change.id);
-                  else next.delete(change.id);
-                }
-                return next;
-              });
-          }}
-          {...(readOnly ? {} : { onConnect })}
-          selectionOnDrag={false}
-        >
-          {!thumbnail && (
-            <>
-              <Background gap={24} size={1} />
-              <Controls
-                showInteractive={false}
-                fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
-                aria-label="拡大縮小と全体表示"
-              />
-            </>
-          )}
-          {!compact && miniMap && (
-            <MiniMap
-              pannable
-              zoomable
-              style={{ width: 140, height: 90 }}
-              className="!rounded-md !border !border-border !shadow-sm max-md:!hidden"
-            />
-          )}
-        </ReactFlow>
-        {!compact && (
-          <button
-            type="button"
-            className="absolute top-2 right-2 z-10 rounded-md border bg-card px-2 py-1 text-xs shadow-sm"
-            aria-pressed={miniMap}
-            onClick={() => setMiniMap(!miniMap)}
+        {!thumbnail && groups.length > 0 && (
+          <ul
+            aria-label="色分け"
+            className="flex max-h-16 shrink-0 flex-wrap gap-x-3 gap-y-1 overflow-y-auto border-b px-3 py-1.5 text-xs"
           >
-            {miniMap ? "ミニマップを隠す" : "ミニマップを表示"}
-          </button>
+            {groups.map(({ name, color }) => (
+              <li key={name} className="flex min-w-0 items-center gap-1.5">
+                <RelationGroupSwatch color={color} />
+                <span className="min-w-0 break-words">{name}</span>
+              </li>
+            ))}
+          </ul>
         )}
+        <div className="relative min-h-0 flex-1">
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            elevateEdgesOnSelect={false}
+            fitView
+            fitViewOptions={{
+              padding: thumbnail ? "8px" : "28px",
+              maxZoom: 1.2,
+            }}
+            minZoom={thumbnail ? 0.005 : 0.15}
+            maxZoom={2.5}
+            nodesDraggable={!readOnly}
+            nodesConnectable={!readOnly}
+            deleteKeyCode={null}
+            multiSelectionKeyCode={compact ? null : "Shift"}
+            selectionKeyCode={compact ? null : "Shift"}
+            onNodeClick={(_, node) => onSelect(node.id)}
+            onSelectionChange={({ nodes, edges }) =>
+              onSelection([...nodes, ...edges].map((element) => element.id))
+            }
+            onEdgeClick={(_, edge) => onSelect(edge.id)}
+            onPaneClick={() => {
+              setMulti(new Set());
+              onSelect(undefined);
+            }}
+            onNodesChange={(changes) => {
+              const positions: Record<string, { x: number; y: number }> = {};
+              applySelection(changes.getByType("select"));
+              if (!readOnly) {
+                for (const change of changes)
+                  if (change.type === "position" && change.position) {
+                    positions[change.id] = {
+                      x: boundedPosition(change.position.x),
+                      y: boundedPosition(change.position.y),
+                    };
+                  }
+                if (Object.keys(positions).length) onMove(positions);
+              }
+            }}
+            onEdgesChange={(changes) =>
+              applySelection(changes.getByType("select"))
+            }
+            {...(readOnly ? {} : { onConnect })}
+            selectionOnDrag={false}
+          >
+            {!thumbnail && (
+              <>
+                <Background gap={24} size={1} />
+                <Controls
+                  showInteractive={false}
+                  fitViewOptions={{ padding: "28px", maxZoom: 1.2 }}
+                  aria-label="拡大縮小と全体表示"
+                />
+              </>
+            )}
+            {compact && !thumbnail && (
+              <KeepSelectionVisible items={items} selected={selected} />
+            )}
+            {!compact && miniMap && (
+              <MiniMap
+                pannable
+                zoomable
+                style={{ width: 140, height: 90 }}
+                className="!rounded-md !border !border-border !shadow-sm max-md:!hidden"
+              />
+            )}
+          </ReactFlow>
+          {!compact && (
+            <button
+              type="button"
+              className="absolute top-2 right-2 z-10 rounded-md border bg-card px-2 py-1 text-xs shadow-sm"
+              aria-pressed={miniMap}
+              onClick={() => setMiniMap(!miniMap)}
+            >
+              {miniMap ? "ミニマップを隠す" : "ミニマップを表示"}
+            </button>
+          )}
+        </div>
       </section>
     </ReactFlowProvider>
   );
