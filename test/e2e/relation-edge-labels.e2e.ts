@@ -200,6 +200,22 @@ test("関係図の線の名前を、常に表示するかホバー・クリッ�
   await expect(figure.locator(".react-flow__edge-path")).toHaveCount(3);
   await expect(labels(figure)).toHaveCount(0);
 
+  // 全画面でも同じ。
+  await figure.getByRole("button", { name: "全画面で表示" }).click();
+  const full = page.getByRole("dialog", { name: "配送の関係図" });
+  await expect(node(full, "stock")).toBeVisible();
+  await expect(labels(full)).toHaveCount(0);
+  await hoverEdge(page, full, "e1");
+  await expect(labels(full)).toHaveText(["引き当て"]);
+  await clickEdge(page, full, "e1");
+  await page.mouse.move(0, 0);
+  await expect(labels(full)).toHaveText(["引き当て"]);
+  await page.screenshot({ path: info.outputPath("fullscreen.png") });
+  await page.keyboard.press("Escape");
+  await expect(labels(full)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(full).toHaveCount(0);
+
   // ノートに埋め込んだ図とエディタでも同じ。
   await main.getByRole("button", { name: "図をノートに保存" }).click();
   await page
