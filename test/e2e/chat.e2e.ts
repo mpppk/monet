@@ -8756,7 +8756,7 @@ test("コマンドパレットから、左ペインのタスクのスレッド�
   await expect(thread("一括開閉A", "Aの質問")).toBeVisible();
   await expect(thread("一括開閉B", "Bの質問")).toBeVisible();
   await expectAvailable(false, true);
-  // スレッドの状態で絞り込んで自動で開いていても、折りたためる
+  // スレッドの状態で絞り込んでいても、折りたためる
   await openFilterForm(page);
   await addFilterRule(filter, "スレッドの状態", "回答完了・既読");
   await page.keyboard.press("Escape");
