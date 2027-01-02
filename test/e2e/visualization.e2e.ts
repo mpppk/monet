@@ -1,5 +1,26 @@
 import type { Locator } from "@playwright/test";
-import { expect, test } from "./fixtures.ts";
+import { expect, type Page, test } from "./fixtures.ts";
+
+/** 会話・ノートの図を全画面で開き、Escape で元の場所に戻る。 */
+const checkFullscreen = async (page: Page, figure: Locator, title: string) => {
+  const button = figure.getByRole("button", { name: "全画面で表示" });
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: title });
+  await expect(dialog.getByRole("figure", { name: title })).toBeVisible();
+  const box = await dialog.boundingBox();
+  const viewport = await page.evaluate(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  expect(box).toEqual({ x: 0, y: 0, ...viewport });
+  // 会話の一覧は、タスクの図の一覧から開いたときだけ出す
+  await expect(
+    dialog.getByRole("button", { name: /この図を使っている会話/ }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(button).toBeFocused();
+};
 
 // 水平な線は外接矩形の高さが 0 で toBeVisible にならないので、線の長さで確かめる。
 const assertEdgeDrawn = (root: Locator) =>
@@ -61,6 +82,7 @@ test("会話の本文中に可視化を表示し、再読み込みとサイド�
   await page.screenshot({
     path: testInfo.outputPath("visualization-main.png"),
   });
+  await checkFullscreen(page, bar, "月ごとの集計");
   await page.reload();
   await expect(bar).toBeVisible();
 
@@ -82,6 +104,13 @@ test("会話の本文中に可視化を表示し、再読み込みとサイド�
   await sideComposer.fill("可視化の確認: 折れ線");
   await sideComposer.press("Enter");
   await expect(side.getByRole("img", { name: "折れ線グラフ" })).toBeVisible();
+  await checkFullscreen(
+    page,
+    side.getByRole("figure", { name: "月ごとの集計" }),
+    "月ごとの集計",
+  );
+  // 全画面を閉じても、サイドチャットは開いたまま
+  await expect(side).toBeVisible();
   const flow = side.getByRole("figure", { name: "集計の流れ" });
   await expect(
     flow.locator("svg.flowchart").filter({ hasText: "受付" }),
@@ -254,6 +283,7 @@ test("visualize ツールで関係図を表示し、ノートに保存して関�
   const embedded = page.getByRole("figure", { name: "サービス構成図" });
   await expect(embedded).toBeVisible();
   await assertEdgeDrawn(embedded);
+  await checkFullscreen(page, embedded, "サービス構成図");
   await page.screenshot({
     path: testInfo.outputPath("relation-note.png"),
   });

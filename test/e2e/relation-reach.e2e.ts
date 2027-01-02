@@ -107,6 +107,22 @@ test("関係図のノードにホバーすると、そこに着くノードと�
   await shot("chat-idle");
   await assertHover(figure);
 
+  // 全画面でも強調し、ノードを選んだあとも変わらない。
+  await figure.getByRole("button", { name: "全画面で表示" }).click();
+  const dialog = page.getByRole("dialog", { name: "経路の確認" });
+  await expect(node(dialog, "c")).toBeVisible();
+  await assertHover(dialog);
+  await node(dialog, "d").click();
+  await expect(
+    dialog.getByRole("complementary", { name: "選んだ要素の詳細" }),
+  ).toContainText("D");
+  await assertHover(dialog);
+  await node(dialog, "c").hover();
+  await shot("fullscreen-hover");
+  await dialog.getByRole("button", { name: "全画面表示を閉じる" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expectReach(figure, [], []);
+
   // 選択中でも、選択と詳細を変えずに別のノードへの経路を強調する。
   const details = figure.getByRole("complementary", {
     name: "選んだ要素の詳細",

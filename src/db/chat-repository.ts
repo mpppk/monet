@@ -136,6 +136,16 @@ export type TaskVisualization = {
   toolCallId: string;
   createdAt: Date;
   data: Visualization;
+  /** この図がある会話。作成した会話が先頭で、分岐して引き継いだ会話が続く。 */
+  usages: {
+    chatId: string;
+    title: string;
+    branchTitle: string;
+    /** その会話の中で図がある回答。 */
+    messageId: string;
+    /** 分岐元から引き継いだか。 */
+    inherited: boolean;
+  }[];
 };
 
 /** スレッド全体の分岐・経路グラフに出す分岐点の情報（#644）。 */
@@ -838,6 +848,7 @@ export const createChatRepository = (db: Db) => {
     /**
      * タスクの全スレッド（分岐・アーカイブ済み・タスク管理スレッドを含む）の会話で作った図。新しい順。
      * 分岐が引き継いだ写しは除く。ただし、元の回答が再生成などで消えていれば、残っている写しを 1 件だけ返す。
+     * 写しのある会話は usages に含める。
      */
     listTaskVisualizations: (
       taskId: string,
@@ -884,6 +895,15 @@ export const createChatRepository = (db: Db) => {
               item: { ...row, ...visual },
             })),
           );
+        const usages = new Map<string, TaskVisualization["usages"]>();
+        for (const { inherited, origin, item } of items) {
+          const { chatId, title, branchTitle, messageId } = item;
+          const usage = { chatId, title, branchTitle, messageId, inherited };
+          const found = usages.get(origin);
+          if (found === undefined) usages.set(origin, [usage]);
+          else if (inherited) found.push(usage);
+          else found.unshift(usage);
+        }
         const shown = new Set(
           items.filter((row) => !row.inherited).map((row) => row.origin),
         );
@@ -892,7 +912,7 @@ export const createChatRepository = (db: Db) => {
             if (shown.has(origin)) return [];
             shown.add(origin);
           }
-          return [item];
+          return [{ ...item, usages: usages.get(origin) ?? [] }];
         });
       }),
 
