@@ -189,6 +189,8 @@ import {
 } from "./wiki/page-generation.ts";
 import { graphItems, graphSourceSchema } from "./wiki/relation-graph.ts";
 import type { RelationGraphService } from "./wiki/relation-graph-service.ts";
+import { RELATION_LAYOUTS } from "./wiki/relation-layout-options.ts";
+import { arrangeGraph, placeVisualization } from "./wiki/relation-placement.ts";
 import { noteHeadings } from "./wiki/sections.ts";
 import { MAX_PAGE_TERM_LENGTH } from "./wiki/terms.ts";
 import { type SessionWikiNote, wikiUsesOf } from "./wiki/usage.ts";
@@ -407,6 +409,7 @@ const ERROR_CODES: OrpcErrorCodeMap = {
   ChromeExtensionError: "BAD_REQUEST",
   AgentUnavailableError: "BAD_REQUEST",
   RelationGraphError: "BAD_REQUEST",
+  RelationLayoutError: "INTERNAL_SERVER_ERROR",
   RoutineStateError: "BAD_REQUEST",
   ChatCwdLockedError: "BAD_REQUEST",
   TaskUrlDraftRetryUnavailableError: "BAD_REQUEST",
@@ -2897,12 +2900,24 @@ export const router = {
           ERROR_CODES,
         );
       }),
+    /** 保存する前の図を、保存するときと同じ位置に置く。何も書き込まない。 */
+    place: base
+      .input(
+        z.object({
+          data: visualizationSchema,
+          current: visualizationSchema.optional(),
+        }),
+      )
+      .handler(({ input }) => placeVisualization(input.data, input.current)),
     create: base
       .input(relationScope.extend({ data: visualizationSchema }))
       .handler(async ({ context, input }) => {
         const page = await visualizationWiki(context, input);
         return unwrapForOrpc(
-          context.wiki.createVisualization(page.wikiId, input.data),
+          context.wiki.createVisualization(
+            page.wikiId,
+            await placeVisualization(input.data),
+          ),
           ERROR_CODES,
         );
       }),
@@ -2915,12 +2930,16 @@ export const router = {
       )
       .handler(async ({ context, input }) => {
         const page = await visualizationWiki(context, input);
+        const current = await unwrapForOrpc(
+          context.wiki.getVisualization(page.wikiId, input.id),
+          ERROR_CODES,
+        );
         return unwrapForOrpc(
           context.wiki.updateVisualization(
             page.wikiId,
             input.id,
             input.expectedRevision,
-            input.data,
+            await placeVisualization(input.data, current.data),
           ),
           ERROR_CODES,
         );
@@ -3106,6 +3125,17 @@ export const router = {
           ERROR_CODES,
         );
       }),
+    /** 編集中の図を並べ直した結果を返す。保存は利用者が edit で行う。 */
+    arrange: base
+      .input(
+        z.object({
+          items: graphItems,
+          layout: z.enum(RELATION_LAYOUTS.map(({ id }) => id)),
+        }),
+      )
+      .handler(({ input }) =>
+        unwrapForOrpc(arrangeGraph(input.items, input.layout), ERROR_CODES),
+      ),
     edit: base
       .input(
         relationRevision.extend({
