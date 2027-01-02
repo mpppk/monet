@@ -50,11 +50,11 @@ export const RelatedLinkIcon = ({
 
 export const INITIAL_RELATED_LINKS_LIMIT = 5;
 
-export const partitionRelatedLinks = (
+/** ピン留め → 通常の順に並べたリンクと、URL パターンに一致して畳むリンクに分ける。 */
+export const orderRelatedLinks = (
   links: readonly TaskLinkDto[],
   patterns: readonly string[],
-  limit = INITIAL_RELATED_LINKS_LIMIT,
-): { visible: TaskLinkDto[]; folded: TaskLinkDto[] } => {
+): { ordered: TaskLinkDto[]; patternFolded: TaskLinkDto[] } => {
   const isFolded = createRelatedLinkMatcher(patterns);
   const pinned: TaskLinkDto[] = [];
   const normal: TaskLinkDto[] = [];
@@ -64,7 +64,15 @@ export const partitionRelatedLinks = (
     else (isFolded(link.url) ? patternFolded : normal).push(link);
   }
   pinned.sort((a, b) => (b.pinOrder ?? 0) - (a.pinOrder ?? 0));
-  const ordered = [...pinned, ...normal];
+  return { ordered: [...pinned, ...normal], patternFolded };
+};
+
+export const partitionRelatedLinks = (
+  links: readonly TaskLinkDto[],
+  patterns: readonly string[],
+  limit = INITIAL_RELATED_LINKS_LIMIT,
+): { visible: TaskLinkDto[]; folded: TaskLinkDto[] } => {
+  const { ordered, patternFolded } = orderRelatedLinks(links, patterns);
   return {
     visible: ordered.slice(0, limit),
     folded: [...ordered.slice(limit), ...patternFolded],
@@ -80,6 +88,7 @@ export const RelatedLinksList = ({
   api,
   heading,
   editingLinkId,
+  visibleLimit,
 }: {
   links: readonly TaskLinkDto[];
   patterns: readonly string[];
@@ -88,6 +97,11 @@ export const RelatedLinksList = ({
   heading?: ReactNode;
   /** 保存前の編集フォームを、検索条件変更によってアンマウントしない。 */
   editingLinkId?: string | undefined;
+  /**
+   * 表示する件数を親が決めるときに指定する（セッション詳細の「もっと見る」）。超えた分は
+   * 「他N件」に含めず、URL パターンに一致したリンクだけを畳む。検索の対象は変わらない。
+   */
+  visibleLimit?: number | undefined;
   renderLink: (link: TaskLinkDto, focus: FocusOpenTab | undefined) => ReactNode;
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
@@ -109,8 +123,15 @@ export const RelatedLinksList = ({
   };
   const focusFor = useOpenChromeTabs(api, links);
   const render = (link: TaskLinkDto) => renderLink(link, focusFor(link.url));
-  const { visible, folded } = partitionRelatedLinks(links, patterns);
-  const ordered = [...visible, ...folded];
+  const { ordered: unfolded, patternFolded } = orderRelatedLinks(
+    links,
+    patterns,
+  );
+  const ordered = [...unfolded, ...patternFolded];
+  const { visible, folded } =
+    visibleLimit === undefined
+      ? partitionRelatedLinks(links, patterns)
+      : { visible: unfolded.slice(0, visibleLimit), folded: patternFolded };
   const matched = searching ? filterRelatedLinks(ordered, query) : [];
   const matchedIds = new Set(matched.map((link) => link.id));
   // 表示名の自動更新などで一致しなくなっても、編集中の行は残す。
