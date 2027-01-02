@@ -13,6 +13,13 @@ import {
   RELATION_GROUP_MAX,
 } from "../../chat/visualization.ts";
 import {
+  frameNameOf,
+  gatherFrames,
+  newFrameName,
+  overlappingFrames,
+  relationFrames,
+} from "../../wiki/relation-frames.ts";
+import {
   type GraphItem,
   graphLayout,
   uniqueOffset,
@@ -23,7 +30,8 @@ import type { ApiClient } from "../lib/orpc.ts";
 import { relationGroups } from "../lib/relation-groups.ts";
 import { wikiFromPath } from "../lib/route.ts";
 import { useColumnDocument } from "./column-window.tsx";
-import { RelationFlowCanvas } from "./relation-flow-canvas.tsx";
+import { frameElementId, RelationFlowCanvas } from "./relation-flow-canvas.tsx";
+import { RelationFrameInspector } from "./relation-frame-inspector.tsx";
 import {
   RELATION_GRAPH_TOGGLE_SIDEBAR,
   RelationGraphWorkspace,
@@ -253,6 +261,10 @@ export const NoteRelationGraph = ({
   }, [open, graph?.id]);
   const nodes = items.filter((item) => item.kind === "node");
   const item = items.find((value) => value.id === selected);
+  const frames = relationFrames(items);
+  const frame = frames.find(({ name }) => frameElementId(name) === selected);
+  const crossing = overlappingFrames(items);
+  const selectedNodes = nodes.filter((node) => selectedIds.includes(node.id));
   const edit = (value: GraphItem) =>
     setItems((previous) =>
       previous.map((entry) => (entry.id === value.id ? value : entry)),
@@ -896,6 +908,33 @@ export const NoteRelationGraph = ({
                     >
                       自動整列
                     </Button>
+                    <span className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                        disabled={selectedNodes.length === 0}
+                        onClick={() => {
+                          const name = newFrameName(items);
+                          const ids = new Set(
+                            selectedNodes.map(({ id }) => id),
+                          );
+                          setItems(
+                            items.map((entry) =>
+                              entry.kind === "node" && ids.has(entry.id)
+                                ? { ...entry, frame: name }
+                                : entry,
+                            ),
+                          );
+                          selectItem(frameElementId(name));
+                        }}
+                      >
+                        枠で囲む
+                      </Button>
+                      <HelpTooltip label="枠">
+                        選んだノードを、名前の付いた枠で囲みます。枠の名前を押すと、名前や中に入れるノードを変えられます。名前をドラッグすると、中のノードごと動きます。
+                      </HelpTooltip>
+                    </span>
                     {selectedIds.length > 1 && (
                       <Button
                         size="sm"
@@ -933,6 +972,11 @@ export const NoteRelationGraph = ({
                       onChange={(e) => selectItem(e.target.value || undefined)}
                     >
                       <option value="">要素を選択</option>
+                      {frames.map(({ name }) => (
+                        <option key={name} value={frameElementId(name)}>
+                          枠: {name}
+                        </option>
+                      ))}
                       {items.map((entry) => (
                         <option key={entry.id} value={entry.id}>
                           {entry.kind === "node" ? "ノード" : "線"}:{" "}
@@ -943,10 +987,30 @@ export const NoteRelationGraph = ({
                   </div>
                 )}
 
+                {!review && crossing.length > 0 && (
+                  <div
+                    role="status"
+                    className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs"
+                  >
+                    <span className="min-w-0 break-words">
+                      枠「{crossing.join("」「")}
+                      」に、中に入っていないノードか別の枠が重なっています。
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setItems(gatherFrames(items, crossing))}
+                    >
+                      重なった枠を下に並べる
+                    </Button>
+                  </div>
+                )}
                 <div className="min-h-0 flex-1">{canvas}</div>
                 <div className="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground">
                   <span>{nodes.length} ノード</span>
                   <span>{items.length - nodes.length} 接続</span>
+                  {frames.length > 0 && <span>{frames.length} 枠</span>}
                   <span>
                     ドラッグで移動 · ハンドルをつないで接続 · Shiftで複数選択
                   </span>
@@ -970,7 +1034,19 @@ export const NoteRelationGraph = ({
                       隠す
                     </Button>
                   </header>
-                  {!item && !review && (
+                  {frame && !review && (
+                    <RelationFrameInspector
+                      frame={frame}
+                      items={items}
+                      onChange={(next, name) => {
+                        setItems(next);
+                        setSelected(
+                          name === undefined ? undefined : frameElementId(name),
+                        );
+                      }}
+                    />
+                  )}
+                  {!item && !frame && !review && (
                     <p className="p-4 text-sm text-muted-foreground">
                       ノードや線を選ぶと、名前・接続・出典を確認できます。
                     </p>
@@ -1031,6 +1107,34 @@ export const NoteRelationGraph = ({
                             ))}
                           </datalist>
                         </div>
+                        {item.kind === "node" && frames.length > 0 && (
+                          <div className="grid gap-1">
+                            <label
+                              htmlFor={`${fieldId}-frame`}
+                              className="text-xs"
+                            >
+                              枠
+                            </label>
+                            <select
+                              id={`${fieldId}-frame`}
+                              className={field}
+                              value={frameNameOf(item) ?? ""}
+                              onChange={(e) =>
+                                edit({
+                                  ...item,
+                                  frame: e.target.value || undefined,
+                                })
+                              }
+                            >
+                              <option value="">なし</option>
+                              {frames.map(({ name }) => (
+                                <option key={name} value={name}>
+                                  {name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                         <div className="grid gap-1">
                           <label
                             htmlFor={`${fieldId}-description`}

@@ -89,6 +89,7 @@ function RelationChart({
     return () => doc.removeEventListener("keydown", close, true);
   }, [open]);
   const hasGroup = [...data.nodes, ...data.edges].some(({ group }) => group);
+  const hasFrame = data.nodes.some(({ frame }) => frame);
   const hasDescription = [...data.nodes, ...data.edges].some(
     ({ description }) => description,
   );
@@ -173,6 +174,11 @@ function RelationChart({
                   <th scope="col" className="px-2">
                     ID
                   </th>
+                  {hasFrame && (
+                    <th scope="col" className="px-2">
+                      枠
+                    </th>
+                  )}
                   {detailHeads}
                 </tr>
               </thead>
@@ -184,6 +190,7 @@ function RelationChart({
                       {node.inferred ? "（推定）" : ""}
                     </th>
                     <td className="px-2 font-mono">{node.id}</td>
+                    {hasFrame && <td className="px-2">{node.frame}</td>}
                     {detailCells(node)}
                   </tr>
                 ))}
