@@ -21,8 +21,10 @@ plutil -insert CFBundleShortVersionString -string "${version%%-*}" "$app/Info.pl
 if [[ "${CI:-}" == "true" ]]; then
   xcrun swiftc -parse-as-library macos/BrowserTabs.swift macos/tests/BrowserTabsTests.swift -o "$iconset_dir/test-tabs"
   "$iconset_dir/test-tabs"
+  xcrun swiftc -parse-as-library macos/OpenPanel.swift macos/tests/OpenPanelTests.swift -o "$iconset_dir/test-open-panel"
+  "$iconset_dir/test-open-panel"
 fi
-xcrun swiftc -parse-as-library -O macos/main.swift macos/BrowserTabs.swift -o "$app/MacOS/monet"
+xcrun swiftc -parse-as-library -O macos/main.swift macos/BrowserTabs.swift macos/OpenPanel.swift -o "$app/MacOS/monet"
 OUTFILE="$app/MacOS/monet-server" bun run build:binary
 codesign --force --sign - "$app/MacOS/monet-server"
 codesign --force --sign - dist/monet.app
