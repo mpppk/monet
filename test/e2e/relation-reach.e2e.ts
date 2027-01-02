@@ -225,3 +225,66 @@ test("サイドチャットとその別ウィンドウの関係図でも、ホ�
   ]);
   await assertHover(detached.getByRole("figure", { name: "経路の確認" }));
 });
+
+test("線の名前をホバー・クリック時だけ表示する設定でも、経路の強調と線の名前が互いに影響しない", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page.addInitScript(() =>
+    localStorage.setItem("monet.relationEdgeLabels", "active"),
+  );
+  const chat = await api<{ id: string }>(page, "chats/create", {
+    agent: "claude-code",
+  });
+  await page.goto(`/c/${chat.id}#token=e2e-token`);
+  const composer = page.getByRole("textbox", {
+    name: "メッセージ",
+    exact: true,
+  });
+  await composer.fill("可視化の確認: 経路のある関係図");
+  await composer.press("Enter");
+  const main = page.getByRole("region", { name: "メインのチャット" });
+  await expect(main.getByText("可視化の後の説明です。")).toBeVisible();
+  const figure = main.getByRole("figure", { name: "経路の確認" });
+  const labels = figure.locator(".relation-edge-label");
+  await assertHover(figure);
+  // ノードのホバーでは線の名前を出さない。
+  await node(figure, "c").hover();
+  await expectReach(figure, ["a", "b", "c"], ["ab", "bc"]);
+  await expect(labels).toHaveCount(0);
+
+  // 線のホバーでは名前だけを出し、経路は強調しない。
+  const onEdge = async (id: string) => {
+    const point = await figure
+      .locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
+      .evaluate((element) => {
+        const line = element as SVGPathElement;
+        const { x, y } = line
+          .getPointAtLength(line.getTotalLength() * 0.3)
+          .matrixTransform(line.getScreenCTM() ?? undefined);
+        return { x, y };
+      });
+    await page.mouse.move(point.x, point.y);
+  };
+  await onEdge("bd");
+  await expect(labels).toHaveText(["記録"]);
+  await expectReach(figure, [], []);
+
+  // 選んだ線の名前は残し、ホバー中の経路から外れていれば線と一緒に薄くする。
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(
+    figure.getByRole("complementary", { name: "選んだ要素の詳細" }),
+  ).toContainText("記録");
+  await assertHover(figure);
+  await node(figure, "c").hover();
+  await expect(labels).toHaveText(["記録"]);
+  await expect(labels).toHaveAttribute("data-reach", "off");
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: testInfo.outputPath("labels-active.png") });
+  await node(figure, "d").hover();
+  await expect(labels).toHaveAttribute("data-reach", "on");
+  await pane(figure).hover({ position: { x: 4, y: 4 } });
+  await expect(labels).toHaveText(["記録"]);
+  await expectReach(figure, [], []);
+});
