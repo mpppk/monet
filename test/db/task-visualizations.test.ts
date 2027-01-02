@@ -97,9 +97,33 @@ test("複数のスレッドと分岐の図を、継承した写しを除いて�
     `図4@${nested.id}`,
     `図5@${archived.id}`,
   ]);
-  expect(list(taskId).find((row) => row.data.title === "図1")?.messageId).toBe(
+  const rows = list(taskId);
+  expect(rows.find((row) => row.data.title === "図1")?.messageId).toBe(
     first.id,
   );
+  const usages = (title: string) =>
+    rows
+      .find((row) => row.data.title === title)
+      ?.usages.map((usage) => [usage.chatId, usage.inherited]);
+  // 作成した会話が先頭。引き継いだ会話は同じミリ秒に作ると順番が決まらない
+  expect(usages("図1")?.[0]).toEqual([root.id, false]);
+  expect(usages("図1")?.slice(1).sort()).toEqual(
+    [
+      [branch.id, true],
+      [nested.id, true],
+    ].sort(),
+  );
+  expect(usages("図3")).toEqual([
+    [branch.id, false],
+    [nested.id, true],
+  ]);
+  expect(usages("図4")).toEqual([[nested.id, false]]);
+  // 会話ごとに、その会話の中の回答を指す
+  for (const row of rows)
+    for (const usage of row.usages)
+      expect(
+        unwrap(chats.getChat(usage.chatId)).messages.map(({ id }) => id),
+      ).toContain(usage.messageId);
 });
 
 test("元の回答が消えた図は、分岐に残る写しを 1 件だけ返す", () => {
@@ -118,6 +142,10 @@ test("元の回答が消えた図は、分岐に残る写しを 1 件だけ返�
   ]);
   const kept = rows.find((row) => row.data.title === "過去の図");
   expect([a.id, b.id]).toContain(kept?.chatId ?? "");
+  expect(kept?.usages.map((usage) => usage.chatId).sort()).toEqual(
+    [a.id, b.id].sort(),
+  );
+  expect(kept?.usages.every((usage) => usage.inherited)).toBe(true);
 });
 
 test("ほかのタスク・未所属の図と、失敗した図は混ぜない。移したスレッドの図は移動先に出る", () => {
@@ -136,6 +164,9 @@ test("ほかのタスク・未所属の図と、失敗した図は混ぜない�
   answer(unassigned.id, figure("未所属の図"));
   expect(list(taskId)).toEqual([]);
   expect(sources(other)).toEqual([`別の図@${theirs.id}`]);
+  expect(list(other)[0]?.usages.map((usage) => usage.chatId)).toEqual([
+    theirs.id,
+  ]);
 
   unwrap(chats.setGroupTask(theirs.groupId, taskId));
   expect(sources(taskId)).toEqual([`別の図@${theirs.id}`]);

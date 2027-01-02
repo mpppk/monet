@@ -3,7 +3,20 @@ import { RPCLink } from "@orpc/client/fetch";
 import type { RouterClient } from "@orpc/server";
 import type { Router } from "../../src/router.ts";
 import { pathForChat, pathForTask } from "../../src/web/lib/route.ts";
-import { expect, test } from "./fixtures.ts";
+import { expect, type Page, test } from "./fixtures.ts";
+
+const usagesButton = (page: Page) =>
+  page.getByRole("dialog").getByRole("button", {
+    name: /^この図を使っている会話（/,
+  });
+/** 全画面の図から、使っている会話の一覧を開いて移る。 */
+const openUsage = async (page: Page, name: RegExp) => {
+  await usagesButton(page).click();
+  await page
+    .getByRole("navigation", { name: "この図を使っている会話" })
+    .getByRole("button", { name })
+    .click();
+};
 
 const message = (text: string) => ({
   id: crypto.randomUUID(),
@@ -11,7 +24,7 @@ const message = (text: string) => ({
   parts: [{ type: "text" as const, text }],
 });
 
-test("タスクの「図」タブで全スレッドと分岐の図を一覧し、作成した会話を開く", async ({
+test("タスクの「図」タブで全スレッドと分岐の図を一覧し、全画面で開いて、作成した会話へ移る", async ({
   page,
   baseURL,
 }, testInfo) => {
@@ -64,7 +77,7 @@ test("タスクの「図」タブで全スレッドと分岐の図を一覧し�
   await expect(tab).toBeFocused();
   const cards = page
     .getByRole("list", { name: "タスクの図" })
-    .getByRole("button", { name: /作成した会話を開く/ });
+    .getByRole("button", { name: /全画面で開く/ });
   // 棒・別スレッドの棒・分岐の折れ線とフロー。分岐が継承した棒は数えない
   await expect(cards).toHaveCount(4);
   await expect(page.locator("svg.flowchart")).toBeVisible({ timeout: 15_000 });
@@ -78,6 +91,18 @@ test("タスクの「図」タブで全スレッドと分岐の図を一覧し�
   });
 
   await page.getByRole("button", { name: /図「集計の流れ」/ }).click();
+  const dialog = page.getByRole("dialog", { name: "集計の流れ" });
+  const flow = dialog.locator("svg.flowchart");
+  await expect(flow).toBeVisible({ timeout: 15_000 });
+  for (const node of await flow.locator(".node").all())
+    await expect(node).toBeInViewport({ ratio: 1 });
+  expect((await flow.boundingBox())?.height).toBeGreaterThan(500);
+  // 全画面の中で、さらに全画面を開かせない
+  await expect(
+    dialog.getByRole("button", { name: "View fullscreen" }),
+  ).toBeHidden();
+  await page.screenshot({ path: testInfo.outputPath("fullscreen-flow.png") });
+  await openUsage(page, /作成した会話/);
   await expect(page).toHaveURL(new RegExp(`${pathForChat(branchId)}$`));
   await expect(
     page
@@ -89,6 +114,12 @@ test("タスクの「図」タブで全スレッドと分岐の図を一覧し�
   await page.goBack();
   await expect(cards).toHaveCount(4);
   await page.getByRole("button", { name: /（棒のスレッド）/ }).click();
+  const chart = page
+    .getByRole("dialog", { name: "月ごとの集計" })
+    .getByRole("img", { name: "棒グラフ" });
+  await expect(chart).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath("fullscreen-bar.png") });
+  await openUsage(page, /作成した会話/);
   await expect(page).toHaveURL(new RegExp(`${pathForChat(root.id)}$`));
 
   await page.goto(pathForTask(other.id));
@@ -122,7 +153,7 @@ test("図の一覧の取得に失敗したら、再試行できる", async ({ pa
   ).toBeVisible();
 });
 
-test("関係図を全スレッドから重複なく一覧し、長い会話でも作成した回答を開く。ほかのタスクの関係図は混ぜない", async ({
+test("関係図を全スレッドから重複なく一覧し、全画面から、図を使っている会話を開く。ほかのタスクの関係図は混ぜない", async ({
   page,
   baseURL,
 }, testInfo) => {
@@ -167,7 +198,7 @@ test("関係図を全スレッドから重複なく一覧し、長い会話で�
   const answer = (await api.chats.get({ id: root.id })).messages.at(-1);
   if (answer === undefined) throw new Error("回答がありません");
   // 継承だけの分岐と、自分でも関係図を作る分岐
-  await branch(root.id, answer.id, "図は作らずに続ける");
+  const heirId = await branch(root.id, answer.id, "図は作らずに続ける");
   const branchId = await branch(
     root.id,
     answer.id,
@@ -200,7 +231,7 @@ test("関係図を全スレッドから重複なく一覧し、長い会話で�
   await page.goto(`${pathForTask(task.id)}#token=e2e-token`);
   await page.getByRole("tab", { name: "図", exact: true }).click();
   const list = page.getByRole("list", { name: "タスクの図" });
-  const cards = list.getByRole("button", { name: /作成した会話を開く/ });
+  const cards = list.getByRole("button", { name: /全画面で開く/ });
   await expect(cards).toHaveCount(2);
   await expect(list.getByText("別タスクの関係図")).toHaveCount(0);
   await expect(list.locator(".react-flow__node")).toHaveCount(4);
@@ -220,12 +251,74 @@ test("関係図を全スレッドから重複なく一覧し、長い会話で�
 
   const main = page.getByRole("region", { name: "メインのチャット" });
   const figure = main.getByRole("figure", { name: "サービス構成図" });
-  await page.getByRole("button", { name: /（元の関係図）/ }).click();
+  const card = page.getByRole("button", { name: /（元の関係図）/ });
+  await card.click();
+  const dialog = page.getByRole("dialog", { name: "サービス構成図" });
+  const canvas = dialog.getByRole("region", { name: "関係図キャンバス" });
+  await expect(canvas).toBeVisible();
+  const size = await canvas.boundingBox();
+  expect(size?.height).toBeGreaterThan(800);
+  expect(size?.width).toBeGreaterThan(1300);
+  await expect(page).toHaveURL(new RegExp(`${pathForTask(task.id)}$`));
+  // Escape は、要素の詳細・会話の一覧・全画面の順に閉じ、元の一覧に戻る
+  const usages = dialog.getByRole("navigation", {
+    name: "この図を使っている会話",
+  });
+  await usagesButton(page).click();
+  await expect(usages.getByRole("button")).toHaveCount(3);
+  await expect(usages.getByRole("button").first()).toContainText(
+    "作成した会話",
+  );
+  await expect(usages.getByText("分岐で引き継いだ会話")).toHaveCount(2);
+  await expect(usages.getByText("別タスクの関係図")).toHaveCount(0);
+  await dialog.locator(".react-flow__node").first().click();
+  const details = dialog.getByRole("complementary", {
+    name: "選んだ要素の詳細",
+  });
+  await expect(details).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("fullscreen.png") });
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  await expect(usages).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(usages).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(card).toBeFocused();
+  await expect(cards).toHaveCount(2);
+  // 幅が狭くても、図と操作が画面に収まる
+  await page.setViewportSize({ width: 390, height: 844 });
+  await card.click();
+  await usagesButton(page).click();
+  await expect(usages).toBeInViewport({ ratio: 1 });
+  await expect(canvas).toBeInViewport({ ratio: 1 });
+  await page.screenshot({
+    path: testInfo.outputPath("fullscreen-narrow.png"),
+  });
+  await dialog.getByRole("button", { name: "全画面表示を閉じる" }).click();
+  await expect(dialog).toBeHidden();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  // 引き継いだだけの会話へも移れる
+  await card.click();
+  await usagesButton(page).click();
+  const heir = (await api.chats.get({ id: heirId })).chat.branchTitle;
+  await usages.getByRole("button").filter({ hasText: heir }).click();
+  await expect(page).toHaveURL(new RegExp(`${pathForChat(heirId)}$`));
+  await expect(figure).toBeInViewport({ timeout: 15_000 });
+  await page.goBack();
+  await expect(cards).toHaveCount(2);
+  await expect(dialog).toBeHidden();
+
+  await card.click();
+  await openUsage(page, /作成した会話/);
   await expect(page).toHaveURL(new RegExp(`${pathForChat(root.id)}$`));
   await expect(figure).toBeInViewport({ timeout: 15_000 });
   await page.goBack();
   await expect(cards).toHaveCount(2);
   await page.getByRole("button", { name: /（元の関係図 › / }).click();
+  await openUsage(page, /作成した会話/);
   await expect(page).toHaveURL(new RegExp(`${pathForChat(branchId)}$`));
   await expect(figure.last()).toBeInViewport({ timeout: 15_000 });
 
@@ -233,6 +326,10 @@ test("関係図を全スレッドから重複なく一覧し、長い会話で�
   await page.getByRole("tab", { name: "図", exact: true }).click();
   await expect(cards).toHaveCount(1);
   await expect(list.getByText("別タスクの関係図")).toBeVisible();
+  await cards.click();
+  await usagesButton(page).click();
+  await expect(usages.getByRole("button")).toHaveCount(1);
+  await expect(usages).toContainText("別タスクの関係図");
 });
 
 test("大きな関係図も、全体をサムネイルに収める", async ({
@@ -254,6 +351,7 @@ test("大きな関係図も、全体をサムネイルに収める", async ({
     toolCallId: "t",
     createdAt: new Date().toISOString(),
     data: { kind: "relation", title, nodes, edges },
+    usages: [],
   });
   await page.route("**/orpc/visualization/listByTask", (route) =>
     route.fulfill({
@@ -309,4 +407,11 @@ test("大きな関係図も、全体をサムネイルに収める", async ({
     await expect.poll(outside).toBe(0);
   }
   await page.screenshot({ path: testInfo.outputPath("relation-large.png") });
+  // 全画面でも全体を見渡せる
+  await page.getByRole("button", { name: /図「離れた関係図」/ }).click();
+  for (const node of await page
+    .getByRole("dialog")
+    .locator(".react-flow__node")
+    .all())
+    await expect(node).toBeInViewport({ ratio: 0.99 });
 });

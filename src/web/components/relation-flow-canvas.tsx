@@ -412,6 +412,7 @@ export function RelationFlowCanvas({
   readOnly,
   compact = false,
   thumbnail = false,
+  minZoom = thumbnail ? 0.005 : 0.15,
   onSelect,
   onMove,
   onConnect,
@@ -425,6 +426,7 @@ export function RelationFlowCanvas({
   compact?: boolean | undefined;
   /** 図の一覧の縮小表示。操作を出さず、大きな図も全体が入るまで縮める。 */
   thumbnail?: boolean | undefined;
+  minZoom?: number | undefined;
   onSelect: (id: string | undefined) => void;
   onMove: (positions: Record<string, { x: number; y: number }>) => void;
   onConnect: (connection: Connection) => void;
@@ -432,6 +434,11 @@ export function RelationFlowCanvas({
 }) {
   const [multi, setMulti] = useState<Set<string>>(new Set());
   const [miniMap, setMiniMap] = useState(!compact);
+  // React Flow が測った大きさ。選択などで作り直したノードに渡さないと、測り直すまで
+  // 隠れる（別ウィンドウでは測り直しが届かず、隠れたままになることがある）。
+  const [measured, setMeasured] = useState<
+    ReadonlyMap<string, { width: number; height: number }>
+  >(new Map());
   // 編集しない図では複数選択を使わず、選んだ要素は呼び出し側だけが持つ。
   const applySelection = (
     changes: readonly { id: string; selected: boolean }[],
@@ -461,9 +468,12 @@ export function RelationFlowCanvas({
   const nodes = useMemo(
     () => [
       ...toFlowFrames(frames, selected),
-      ...toFlowNodes(items, selection, groups),
+      ...toFlowNodes(items, selection, groups).map((node) => {
+        const size = measured.get(node.id);
+        return size === undefined ? node : { ...node, measured: size };
+      }),
     ],
-    [items, frames, selected, selection, groups],
+    [items, frames, selected, selection, groups, measured],
   );
   const edges = useMemo(
     () => toFlowEdges(items, selection, groups),
@@ -500,7 +510,7 @@ export function RelationFlowCanvas({
               padding: thumbnail ? "8px" : "28px",
               maxZoom: 1.2,
             }}
-            minZoom={thumbnail ? 0.005 : 0.15}
+            minZoom={minZoom}
             maxZoom={2.5}
             nodesDraggable={!readOnly}
             nodesConnectable={!readOnly}
@@ -523,6 +533,13 @@ export function RelationFlowCanvas({
             onNodesChange={(changes) => {
               const positions: Record<string, { x: number; y: number }> = {};
               applySelection(changes.getByType("select"));
+              const sizes = changes
+                .getByType("dimensions")
+                .flatMap(({ id, dimensions }) =>
+                  dimensions === undefined ? [] : [[id, dimensions] as const],
+                );
+              if (sizes.length)
+                setMeasured((previous) => new Map([...previous, ...sizes]));
               if (!readOnly) {
                 for (const change of changes)
                   if (change.type === "position" && change.position) {
