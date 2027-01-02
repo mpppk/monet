@@ -466,6 +466,10 @@ const saveExpanded = (expanded: Expanded) => {
 const isExpanded = (expanded: Expanded, key: string): boolean =>
   expanded[key] ?? !key.startsWith("task:");
 
+/** スレッドの条件で絞り込んでいる間、閉じた記録があっても開いて出す行か（タスクは自動では開かない）。 */
+const opensWhileThreadFiltering = (key: string): boolean =>
+  !key.startsWith("task:");
+
 /**
  * スレッドの行の字下げ。親の行（環境・タスク・未所属）の名前の位置にそろえる
  * （親の字下げ＋開閉の矢印とアイコンの幅。行の内側の余白 extra を足す）。
@@ -691,7 +695,7 @@ export const Sidebar = ({
   tasks,
   pinnedTaskIds,
   onSetTaskPinned,
-  snoozeNoticesReady,
+  listsLoaded,
   onAcknowledgeSnoozeExpiry,
   environments,
   wikis,
@@ -763,7 +767,7 @@ export const Sidebar = ({
   pinnedTaskIds: readonly string[] | undefined;
   onSetTaskPinned: (taskId: string, pinned: boolean) => Promise<void>;
   api: ApiClient;
-  snoozeNoticesReady: boolean;
+  listsLoaded: boolean;
   onAcknowledgeSnoozeExpiry: (
     taskId: string,
     expiredAt: number,
@@ -983,7 +987,7 @@ export const Sidebar = ({
   const groupByTag = grouping === "tag";
   const filtering = !isEmptyFilter(filter);
   const showStartTime = sortsByStartAt(filterState.sort);
-  /** スレッドの状態・最終更新で絞り込んでいるとき（スレッドを出すため、当てはまるタスクは開いて出す）。 */
+  /** スレッドの状態・アーカイブ・最終更新で絞り込んでいるとき。 */
   const threadFiltering =
     filterFields.has("threadState") ||
     filterFields.has("archived") ||
@@ -1110,7 +1114,7 @@ export const Sidebar = ({
   const task = tasks.find((p) => p.id === taskId);
 
   const [expanded, setExpanded] = useState<Expanded>(loadExpanded);
-  // 絞り込みをやめたら、次の絞り込みでは当てはまるタスクをまた開いて出す（#382）。
+  // 絞り込みをやめたら、次の絞り込みでは「未所属のスレッド」をまた開いて出す。
   useEffect(() => {
     if (!filterReady || threadFiltering) return;
     setExpanded((current) => {
@@ -1314,7 +1318,7 @@ export const Sidebar = ({
   };
   const snoozeNotices = useTaskSnoozeNotices(
     tasks,
-    snoozeNoticesReady,
+    listsLoaded,
     filterReady ? filter : undefined,
     wasRevealed,
   );
@@ -1384,14 +1388,18 @@ export const Sidebar = ({
   useEffect(() => {
     setSelectionCollapsed(undefined);
   }, [selectionKey]);
+  const isCollapsedInSelection = (key: string) =>
+    selectionCollapsed?.key === selectionKey &&
+    selectionCollapsed.keys.has(key);
   const isTemporarilyExpanded = (key: string) =>
-    temporaryExpanded.has(key) &&
-    !(
-      selectionCollapsed?.key === selectionKey &&
-      selectionCollapsed.keys.has(key)
-    );
+    temporaryExpanded.has(key) && !isCollapsedInSelection(key);
+  const selectedTaskKey =
+    selectedId === undefined || taskId === null ? undefined : `task:${taskId}`;
   const setSelectionExpansion = (keys: readonly string[], open: boolean) => {
-    if (!keys.some((key) => temporaryExpanded.has(key))) return;
+    if (
+      !keys.some((key) => temporaryExpanded.has(key) || key === selectedTaskKey)
+    )
+      return;
     setSelectionCollapsed((current) => {
       const next = new Set(current?.key === selectionKey ? current.keys : []);
       for (const key of keys) {
@@ -1450,19 +1458,22 @@ export const Sidebar = ({
   const unpinnedTasks = visibleTasks.filter((task) => !pinnedIds.has(task.id));
 
   // 表示するスレッドが無かったタスクに最初のスレッドが加わったら、その一覧を開く（#312）。
-  // スレッドが 0 件のタスクは開閉しないので、守るべき開閉の状態が無い
+  // スレッドが 0 件のタスクは開閉しないので、守るべき開閉の状態が無い。
+  // 絞り込みの切り替えで件数が変わっただけでは開かないよう、絞り込みによらず数える
   const threadCountKey = JSON.stringify(
     activeTasks.map((item) => [
       item.id,
       groups.filter(
         (group) =>
           group.primary.taskId === item.id &&
-          matchedGroupIds.has(group.groupId),
+          group.branches.every((chat) => chat.archivedAt === null),
       ).length,
     ]),
   );
   const previousThreadCounts = useRef<Map<string, number>>(undefined);
   useEffect(() => {
+    // タスクだけが先に届いた読み込みの途中を「0 件だった」とみなすと、閉じた一覧まで開き直してしまう
+    if (!listsLoaded) return;
     const counts = new Map(JSON.parse(threadCountKey) as [string, number][]);
     const previous = previousThreadCounts.current;
     previousThreadCounts.current = counts;
@@ -1477,7 +1488,7 @@ export const Sidebar = ({
       saveExpanded(next);
       return next;
     });
-  }, [threadCountKey]);
+  }, [listsLoaded, threadCountKey]);
 
   const renderThreads = (
     items: ChatGroup[],
@@ -1534,11 +1545,18 @@ export const Sidebar = ({
       </ul>
     );
 
-  /** スレッド一覧を開いているか（絞り込み中に閉じたものは閉じたまま。#382）。 */
+  /**
+   * スレッド一覧を開いているか。絞り込みだけを理由にタスクは開かない。
+   * ただし選択中のスレッドのタスクは、利用者が閉じるまで開いておく
+   * （送信して「回答生成中」に合うなど、一時表示の途中で条件に合っても行を隠さない）。
+   */
   const isThreadListOpen = (key: string) =>
     isTemporarilyExpanded(key) ||
     isExpanded(expanded, key) ||
-    (threadFiltering && !expanded[`${FILTER_COLLAPSED_PREFIX}${key}`]);
+    (threadFiltering &&
+      (opensWhileThreadFiltering(key)
+        ? !expanded[`${FILTER_COLLAPSED_PREFIX}${key}`]
+        : key === selectedTaskKey && !isCollapsedInSelection(key)));
   /** スレッド一覧をまとめて開閉する（個別の開閉と同じく保存する。#382）。 */
   const setThreadListsOpen = (keys: readonly string[], open: boolean) => {
     const toggled = keys.filter((key) => isThreadListOpen(key) !== open);
@@ -1553,7 +1571,8 @@ export const Sidebar = ({
       for (const key of keys) {
         next[key] = open;
         const filterKey = `${FILTER_COLLAPSED_PREFIX}${key}`;
-        if (threadFiltering && !open) next[filterKey] = true;
+        if (threadFiltering && !open && opensWhileThreadFiltering(key))
+          next[filterKey] = true;
         else delete next[filterKey];
       }
       saveExpanded(next);
