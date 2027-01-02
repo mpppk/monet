@@ -15,6 +15,11 @@ import {
 } from "../db/schema.ts";
 import { recordVersion, USER_CHANGE } from "../db/wiki-versions.ts";
 import {
+  frameNameOf,
+  gatherFrames,
+  overlappingFrames,
+} from "./relation-frames.ts";
+import {
   anchorEvidence,
   applyGraphChanges,
   type Baseline,
@@ -591,9 +596,25 @@ export const createRelationGraphService = (db: Db, generate: Generate) => {
                 ? { ...next, y: Math.min(12_000, top + (next.y ?? 0)) }
                 : item;
             });
+            // 所属が変わった枠が、中にないノードやほかの枠に重なるなら、その枠だけをまとめ直す。
+            const before = new Map(
+              row.state.items.map((item) => [item.id, frameNameOf(item)]),
+            );
+            const changed = new Set(
+              updated.flatMap((item) => {
+                const from = before.get(item.id);
+                const to = frameNameOf(item);
+                return from === to ? [] : [from, to];
+              }),
+            );
+            const crossing = overlappingFrames(updated).filter((name) =>
+              changed.has(name),
+            );
             return updateRelation(tx, row, {
               title: title ?? row.title,
-              items: updated,
+              items: crossing.length
+                ? gatherFrames(updated, crossing)
+                : updated,
               sync: hasSources
                 ? {
                     sources: row.state.sources,
