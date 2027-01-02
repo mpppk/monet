@@ -536,3 +536,36 @@ svg.flowchart
     height: 100% !important;
   }
 }
+
+/* 図の全画面表示。フロー図を残りの高さいっぱいに広げ、Streamdown の全画面は重ねない。 */
+[data-visualization-full] {
+  > div:has([data-streamdown="mermaid-block"]),
+  [data-streamdown="mermaid-block"],
+  [data-streamdown="mermaid-block"] > :last-child {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+  [data-streamdown="mermaid-block"] {
+    margin: 0;
+  }
+  [data-streamdown="mermaid-block"] button[aria-label="View fullscreen"] {
+    display: none;
+  }
+  [data-streamdown="mermaid"] {
+    min-height: 16rem;
+    max-height: none;
+    flex: 1;
+  }
+  /* 高さは Streamdown が style 属性で付ける */
+  [data-streamdown="mermaid"] > div {
+    height: 100% !important;
+    max-height: none;
+  }
+  [data-streamdown="mermaid"] [role="img"],
+  svg.flowchart {
+    width: 100% !important;
+    height: 100% !important;
+  }
+}

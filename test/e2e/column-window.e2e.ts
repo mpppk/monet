@@ -223,9 +223,36 @@ test("サイドチャットとメインを同時に開き、手動で閉じた�
       .getByText("了解: サイドチャットの起点", { exact: true }),
   ).toBeVisible();
   await sideWindow.screenshot({ path: testInfo.outputPath("side-popout.png") });
+  // 図の全画面表示は、操作した別ウィンドウの中に開く
+  await sideComposer.fill("可視化の確認: 関係図");
+  await sideComposer.press("Enter");
+  await sideWindow
+    .getByRole("figure", { name: "サービス構成図" })
+    .getByRole("button", { name: "全画面で表示" })
+    .click();
+  const dialog = sideWindow.getByRole("dialog", { name: "サービス構成図" });
+  await dialog.locator(".react-flow__node").first().click();
+  const details = dialog.getByRole("complementary", {
+    name: "選んだ要素の詳細",
+  });
+  await expect(details).toBeVisible();
+  // 選択しても、図のノードは隠れない
+  for (const node of await dialog.locator(".react-flow__node").all())
+    await expect(node).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "サービス構成図" }),
+  ).toHaveCount(0);
+  await sideWindow.screenshot({
+    path: testInfo.outputPath("side-popout-fullscreen.png"),
+  });
+  await sideWindow.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await sideWindow.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   await sideWindow.close();
   await expect(side.locator("[data-assistant-message]").last()).toContainText(
-    "別ウィンドウでの補足",
+    "可視化の後の説明です。",
   );
   await expect(
     page.getByText("別ウィンドウで表示中", { exact: true }),
