@@ -2688,7 +2688,7 @@ export const App = ({ api }: { api: ApiClient }) => {
                   }
                   chats={listedChats(chats, selectedId)}
                   tasks={tasks ?? []}
-                  snoozeNoticesReady={tasks !== undefined && chatsLoaded}
+                  listsLoaded={tasks !== undefined && chatsLoaded}
                   onAcknowledgeSnoozeExpiry={async (id, expiredAt) => {
                     await api.tasks.acknowledgeSnoozeExpiry({ id, expiredAt });
                     await refreshTasks();
