@@ -28,8 +28,10 @@ import {
   RELATION_COORDINATE_MAX,
   RELATION_NODE_HEIGHT,
   RELATION_NODE_WIDTH,
+  relationEdgeText,
   relationLabelWidth,
 } from "../../wiki/relation-layout-options.ts";
+import { useRelationEdgeLabels } from "../lib/relation-edge-labels.ts";
 import {
   type EdgeRoute,
   edgeCurve,
@@ -73,6 +75,8 @@ const RelationEdgeLine = ({
   data,
   selected,
 }: EdgeProps<RelationEdge>) => {
+  const onlyActive = useRelationEdgeLabels() === "active";
+  const [hovered, setHovered] = useState(false);
   const source = { x: sourceX, y: sourceY };
   const target = { x: targetX, y: targetY };
   const middle = data?.route ?? {
@@ -81,9 +85,21 @@ const RelationEdgeLine = ({
   };
   const [start, c1, c2, end] = edgeCurve(source, target, middle);
   const path = `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`;
-  const place = data?.route.label;
+  const placed = data?.route.label;
+  const text = typeof label === "string" ? relationEdgeText(label) : "";
+  // ホバー・選択中だけ出すときは、場所が無くて省いた名前も線の中ほどに重ねて出す。
+  const place = !onlyActive
+    ? placed
+    : hovered || selected
+      ? (placed ?? (text.trim() === "" ? undefined : { ...middle, text }))
+      : undefined;
   return (
-    <>
+    // 名前は portal で出すが、React のイベントはここに届く。線から名前へ移ってもホバーは続く。
+    // biome-ignore lint/a11y/noStaticElementInteractions: 名前の表示だけに使い、操作は React Flow の線が受ける
+    <g
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
       <g>
         <title>{typeof label === "string" ? label : undefined}</title>
         <BaseEdge
@@ -103,11 +119,13 @@ const RelationEdgeLine = ({
       {place && (
         <EdgeLabelRenderer>
           <span
-            className="relation-edge-label pointer-events-auto absolute cursor-pointer whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm"
+            className="relation-edge-label absolute cursor-pointer whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm"
             style={{
               backgroundColor: "var(--card)",
               borderColor: selected ? "var(--primary)" : data?.color,
               zIndex: 1100,
+              // 重ねて出した名前で、下のノードの操作を妨げない。
+              pointerEvents: placed === undefined ? "none" : "auto",
               transform: `translate(-50%, -50%) translate(${place.x}px, ${place.y}px)`,
             }}
             title={typeof label === "string" ? label : undefined}
@@ -116,7 +134,7 @@ const RelationEdgeLine = ({
           </span>
         </EdgeLabelRenderer>
       )}
-    </>
+    </g>
   );
 };
 const edgeTypes = { relation: RelationEdgeLine };

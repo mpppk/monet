@@ -6,6 +6,11 @@ import type { EnvironmentDto } from "../../router.ts";
 import type { CosDailyReport } from "../../task/cos-daily.ts";
 import { relatedLinkPatterns } from "../../task/related-link-patterns.ts";
 import type { ApiClient } from "../lib/orpc.ts";
+import {
+  type RelationEdgeLabels,
+  setRelationEdgeLabels,
+  useRelationEdgeLabels,
+} from "../lib/relation-edge-labels.ts";
 import type { Theme } from "../lib/theme.ts";
 import { ChromeExtensionSettings } from "./chrome-extension.tsx";
 import { RecommendationModelSettings } from "./recommendation-model-settings.tsx";
@@ -18,6 +23,33 @@ const THEMES: { value: Theme; label: string }[] = [
   { value: "dark", label: "ダーク" },
   { value: "system", label: "OS の設定に合わせる" },
 ];
+
+const EDGE_LABELS: { value: RelationEdgeLabels; label: string }[] = [
+  { value: "always", label: "常に表示" },
+  { value: "active", label: "ホバー・クリック時のみ表示" },
+];
+
+/** 関係図の線の名前の表示。テーマと同じくすぐ反映し、このブラウザで次回も使う。 */
+const RelationEdgeLabelsSettings = () => {
+  const selected = useRelationEdgeLabels();
+  return (
+    <fieldset className="grid gap-2 text-sm">
+      <legend className="mb-1 font-medium">関係図の線の名前</legend>
+      {EDGE_LABELS.map((option) => (
+        <label key={option.value} className="flex items-center gap-2">
+          <input
+            type="radio"
+            name="relation-edge-labels"
+            value={option.value}
+            checked={selected === option.value}
+            onChange={() => setRelationEdgeLabels(option.value)}
+          />
+          {option.label}
+        </label>
+      ))}
+    </fieldset>
+  );
+};
 
 /** Claude Code の情報（バージョン・契約プラン）。 */
 const ClaudeInfo = ({ claude }: { claude: ClaudeStatus | undefined }) => {
@@ -697,7 +729,7 @@ const AutoBackupSection = ({
 };
 
 /**
- * 設定の「一般」。monet と Claude Code の情報を確認し、テーマを切り替える。
+ * 設定の「一般」。monet と Claude Code の情報を確認し、テーマや図の表示を切り替える。
  * 会話を開いたまま重ねて開き、閉じると元の画面に戻る。テーマはすぐ反映し、次回の起動でも使う。
  */
 export const GeneralSettingsDialog = ({
@@ -756,6 +788,7 @@ export const GeneralSettingsDialog = ({
         </label>
       ))}
     </fieldset>
+    <RelationEdgeLabelsSettings />
     {canManageChromeExtension && (
       <ChromeExtensionSettings api={api} open={open} />
     )}
