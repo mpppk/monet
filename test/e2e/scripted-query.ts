@@ -1718,6 +1718,87 @@ export const createScriptedQuery = (
             ? yield* toolCall("task", "wait_for_prerequisites", args)
             : "";
         yield* textMessage([`待ちます。${result ?? ""}`], 0);
+      } else if (
+        text.includes("<open-proposals>") &&
+        text.includes("達成整理テスト")
+      ) {
+        // 完了の知らせに、達成した提案を外し、できない操作も試して答える（#1347）
+        const attempt = async (name: string, args: Record<string, unknown>) => {
+          const id = crypto.randomUUID();
+          const decision = await options?.canUseTool?.(
+            `mcp__task__${name}`,
+            args,
+            {
+              signal: new AbortController().signal,
+              toolUseID: id,
+              requestId: id,
+            },
+          );
+          if (decision?.behavior !== "allow") return "承認なしでは実行できない";
+          const result = await callTool("task", name, args);
+          return result?.isError === true
+            ? (result.content[0]?.text ?? "失敗")
+            : "実行した";
+        };
+        const chat_id = /答え終えた会話（chat_id: ([0-9a-f-]+)/.exec(text)?.[1];
+        const listed = await callTool("task", "cos_tasks", {});
+        const { proposals, tasks } = JSON.parse(
+          listed?.content[0]?.text ?? "{}",
+        ) as {
+          proposals: { proposal_id: string; title: string }[];
+          tasks: { task_id: string }[];
+        };
+        const tidy = (title: string, last: string) => {
+          const found = proposals.find((p) => p.title.startsWith(title));
+          return attempt("propose_work", {
+            proposal_id: found?.proposal_id ?? "missing",
+            withdraw_reason: "公開作業で達成済み",
+            achieved: {
+              chat_id,
+              purpose: "図を「図」タブで一覧できます",
+              conditions: [["図を「図」タブで一覧できます"], [last]],
+            },
+          });
+        };
+        const results = [
+          `根拠なしの取り下げ: ${await attempt("propose_work", {
+            proposal_id: proposals[0]?.proposal_id,
+            withdraw_reason: "不要",
+          })}`,
+          `タスクの変更: ${await attempt("update_task", {
+            task_id: tasks[0]?.task_id,
+            status: "done",
+          })}`,
+          `一部だけ達成: ${await tidy("通知音", "音量を調整できます")}`,
+          `すべて達成: ${await tidy("図タブ", "PR #1346 を作成してマージ")}`,
+        ];
+        yield* textMessage([results.join("\n\n")], 0);
+      } else if (text.includes("CoSの達成整理テスト")) {
+        for (const [title, completion] of [
+          ["図タブのPRを準備", "図を一覧できること。PR を作成すること。"],
+          ["通知音の追加", "音が鳴ること。音量を調整できること。"],
+          ["公開作業1", "公開すること"],
+          ["公開作業2", "公開すること"],
+        ] as const)
+          await callTool("task", "propose_work", {
+            title: `${title}（達成整理テスト）`,
+            new_task: title,
+            prompt: title.startsWith("公開")
+              ? "達成整理テストの公開をする"
+              : "実装して PR を作る",
+            background: "利用者の依頼",
+            sources: "利用者の依頼",
+            completion,
+            exclusions: "なし",
+          });
+        yield* textMessage(["4件の作業を提案しました。"], 0);
+      } else if (text.includes("達成整理テストの公開をする")) {
+        yield* textMessage(
+          [
+            "公開しました。図を「図」タブで一覧できます。PR #1346 を作成してマージしました。通知音が鳴ります。",
+          ],
+          0,
+        );
       } else if (text.includes("CoSの提案の変更テスト")) {
         // 未開始の提案を探し、「」内の文面に書き換える。「まとめる」なら、もう片方を取り下げる（#1230）
         const listed = await callTool("task", "cos_tasks", {});

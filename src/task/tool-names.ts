@@ -78,6 +78,17 @@ export const TASK_READ_TOOL_NAMES: readonly string[] = [
   TASK_TOOL_NAMES.listThreads,
 ];
 
+/**
+ * 達成済みの提案を一覧から外すだけの呼び出しか（#1347）。自動の知らせへの回答では承認を待てないので、
+ * これだけは承認なしで通す。根拠はサーバで確かめ（cos-achieved.ts）、利用者が元に戻せる。
+ */
+export const isTidyCall = (name: string, input: Record<string, unknown>) =>
+  name === TASK_TOOL_NAMES.proposeWork &&
+  input.achieved != null &&
+  Object.keys(input).every((key) =>
+    ["proposal_id", "withdraw_reason", "achieved"].includes(key),
+  );
+
 /** 画面に出す、タスクのツールの名前。タスクのツールでなければ undefined。 */
 export const taskToolLabel = (name: string): string | undefined => {
   switch (name) {

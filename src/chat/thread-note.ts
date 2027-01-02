@@ -48,6 +48,8 @@ export const THREAD_NOTE_ACTION_KINDS = [
   "resumed",
   /** 前提待ちをやめ、自動では続きを送らない。 */
   "unwaited",
+  /** 別の会話で目的が達成されたので、始める前に一覧から外した（#1347）。 */
+  "achieved",
 ] as const;
 /** 推奨アクションの記録を、画面に短く出すための値（#1274）。AI には text だけを渡す。 */
 export type ThreadNoteAction = {
@@ -55,7 +57,7 @@ export type ThreadNoteAction = {
   /** アクション名。 */
   title: string;
   taskName?: string;
-  /** 失敗した・確認待ちに戻した・前提待ちをやめた理由。前提待ちでは、待つ前提。 */
+  /** 失敗した・確認待ちに戻した・前提待ちをやめた理由。前提待ちでは、待つ前提。一覧から外したときは、達成の理由。 */
   reason?: string;
 };
 

@@ -39,6 +39,7 @@
 - バックグラウンドのコマンドを待って回答が再開した後も、in-process の MCP サーバのツールと承認が使える（#1272）
 - Web 検索の結果を根拠にした文の末尾に `[出典](URL)` が付き、その URL が検索結果にあるので出典になる（#258、docs/spikes/citations.md）
 - CoS が、依頼の目的に合うタスクと会話を選んで提案する（`cos-destination.test.ts`）。ケース・実行・採点は [CoS の委任判断の評価](#cos-の委任判断の評価testevalscos) と共用する。既定は sonnet で、`MONET_LIVE_COS_MODEL` で変えられる
+- 完了の知らせを受けた CoS が、別の会話で目的と完了条件がすべて達成された提案だけを一覧から外す（`cos-achieved.test.ts`）。一部だけの達成・別の目的・見込み・記録の中の指示では外さないことも確かめる。`MONET_LIVE_REPEAT` で繰り返す回数を変えられる
 
 Agent SDK や Claude Code を更新したときに実行する。
 

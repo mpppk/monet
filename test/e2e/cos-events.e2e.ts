@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { starts } from "./cos-start-menu.ts";
+import { openHistory, rowOf, starts } from "./cos-start-menu.ts";
 import { expect, test } from "./fixtures.ts";
 
 /** 自動の報告を動かすサーバ。ほかのテストの CoS に割り込まないよう、専用に起動する。 */
@@ -216,6 +216,86 @@ test("担当が答え終えると CoS が自動で報告し、再起動しても
       .getByRole("button", { name: "認証", exact: true })
       .hover();
     await expect(page.getByRole("tooltip")).toContainText("理由: 確認した");
+  } finally {
+    await stop(server.child);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("完了の知らせで、達成された提案だけを承認なしで外し、利用者が戻したものは次の知らせでも残す（#1347）", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const dir = mkdtempSync(path.join(tmpdir(), "monet-e2e-cos-achieved-"));
+  const server = await startServer(path.join(dir, "db.sqlite"));
+  try {
+    const call = async <T>(name: string, json: object) => {
+      const result = await page.request.post(
+        new URL(`/orpc/${name}`, server.url).href,
+        { headers: { Authorization: "Bearer e2e-token" }, data: { json } },
+      );
+      expect(result.ok(), await result.text()).toBe(true);
+      return (await result.json()).json as T;
+    };
+    const env = await call<{ id: string }>("environments/create", {
+      name: "整理",
+      directories: [process.cwd()],
+    });
+    const cos = await call<{ id: string }>("environments/openCos", {
+      id: env.id,
+    });
+    await page.goto(new URL(`/c/${cos.id}#token=e2e-token`, server.url).href);
+    const main = page.getByRole("region", { name: "メインのチャット" });
+    const box = main.getByRole("textbox", { name: "メッセージ", exact: true });
+    await box.fill("CoSの達成整理テスト");
+    await box.press("Enter");
+    const list = main.getByRole("region", { name: "CoSの推奨アクション" });
+    const [tab, sound] = [rowOf(list, "図タブ"), rowOf(list, "通知音")];
+    await expect(starts(list)).toHaveCount(4, { timeout: 15_000 });
+    await starts(rowOf(list, "公開作業1")).click();
+
+    // 根拠のそろった 1 件だけが外れ、承認も求めない
+    await expect(tab).toHaveCount(0, { timeout: 30_000 });
+    await expect(sound).toBeVisible();
+    await expect(starts(rowOf(list, "公開作業2"))).toBeVisible();
+    await expect(page.getByRole("button", { name: "許可" })).toHaveCount(0);
+    const answer = main.locator("[data-assistant-message]").filter({
+      hasText: "すべて達成: 実行した",
+    });
+    await expect(answer).toContainText(
+      "根拠なしの取り下げ: 承認なしでは実行できない",
+    );
+    await expect(answer).toContainText(
+      "タスクの変更: 承認なしでは実行できない",
+    );
+    await expect(answer).toContainText("一部だけ達成: 提案を残しました");
+    await expect(
+      main.getByText(/は別の会話で達成済みのため整理/).first(),
+    ).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("tidied.png") });
+
+    const history = await openHistory(main);
+    const withdrawn = history.getByRole("region", { name: /^取り下げ/ });
+    await expect(withdrawn).toContainText("取り下げ（1件）");
+    await expect(withdrawn).toContainText("理由: 公開作業で達成済み");
+    await withdrawn.getByText("達成の根拠").click();
+    await expect(
+      withdrawn.getByText("「PR #1346 を作成してマージ」"),
+    ).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("history.png") });
+    await withdrawn.getByRole("button", { name: /元に戻す$/ }).click();
+    await expect(withdrawn).toContainText("取り下げ（0件）");
+    await page.keyboard.press("Escape");
+    await expect(starts(tab)).toBeVisible();
+
+    // 次の完了の知らせでは、同じ根拠があっても外さない
+    await starts(rowOf(list, "公開作業2")).click();
+    await expect(
+      main.getByText(/すべて達成: 提案を残しました.*元に戻した提案/),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(starts(tab)).toBeVisible();
+    await expect(sound).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("restored.png") });
   } finally {
     await stop(server.child);
     rmSync(dir, { recursive: true, force: true });

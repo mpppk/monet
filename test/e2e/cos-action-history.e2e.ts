@@ -172,3 +172,74 @@ test("一覧が空でも、開き直したあとやタスクのアーカイブ�
       .first(),
   ).toBeVisible();
 });
+
+test("別の会話で達成済みとして外した提案は、理由・達成した会話・完了条件ごとの根拠を履歴で確かめて戻せる（#1347）", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const { main } = await openProposals(page);
+  const requestId = crypto.randomUUID();
+  // 外すまでの処理は cos-achieved.test.ts で確かめる。ここでは、残った記録の表示を確かめる
+  await page.route("**/orpc/cos/withdrawn", (route) =>
+    route.fulfill({
+      json: {
+        json: [
+          {
+            id: requestId,
+            title: "図タブの PR を準備",
+            taskName: "図タブ",
+            reason: "リリース作業で公開済み",
+            at: Date.now(),
+            autoReleased: false,
+            achieved: {
+              chatId: "release",
+              questionId: "q",
+              noticeId: "n",
+              purpose: "図を一覧できるようにしました",
+              conditions: [
+                {
+                  condition: "図をタブで一覧できること",
+                  quotes: ["図を一覧できるようにしました"],
+                },
+                {
+                  condition: "PR を作成すること",
+                  quotes: ["PR #1346 を作成してマージしました".repeat(8)],
+                },
+              ],
+            },
+            achievedChat: { id: "release", title: "v0.79.0 のリリース" },
+          },
+        ],
+      },
+    }),
+  );
+  await expect(rowsOf(main)).toHaveCount(2, { timeout: 15_000 });
+  const restored: string[] = [];
+  await page.route("**/orpc/cos/restore", (route) => {
+    restored.push(route.request().postData() ?? "");
+    return route.fulfill({ json: { json: true } });
+  });
+  await page.reload();
+  const history = await openHistory(main);
+  const item = history
+    .getByRole("region", { name: /^取り下げ/ })
+    .getByRole("listitem");
+  await expect(item).toContainText("理由: リリース作業で公開済み");
+  await expect(
+    item.getByRole("link", { name: "v0.79.0 のリリース" }),
+  ).toHaveAttribute("href", "/c/release");
+  const evidence = item.getByText("「図を一覧できるようにしました」").first();
+  await expect(evidence).toBeHidden();
+  await item.getByText("達成の根拠").click();
+  await expect(evidence).toBeVisible();
+  await expect(item.getByText("PR を作成すること")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("achieved.png") });
+  await page.setViewportSize({ width: 375, height: 700 });
+  expect(
+    await history.evaluate((node) => node.scrollWidth - node.clientWidth),
+  ).toBeLessThanOrEqual(0);
+  await item.getByRole("button", { name: /元に戻す$/ }).click();
+  await expect.poll(() => restored.length).toBe(1);
+  expect(restored[0]).toContain(requestId);
+  await page.unrouteAll({ behavior: "wait" });
+});
