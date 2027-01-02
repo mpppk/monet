@@ -56,9 +56,7 @@ enum OpenPanel {
         for request: OpenPanelRequest,
         in window: NSWindow?,
         isActiveTab: Bool,
-        presentSheet: (NSOpenPanel, NSWindow, @escaping (NSApplication.ModalResponse) -> Void) -> Void = { panel, host, done in
-            panel.beginSheetModal(for: host, completionHandler: done)
-        },
+        presentSheet: (@MainActor (NSOpenPanel, NSWindow, @escaping (NSApplication.ModalResponse) -> Void) -> Void)? = nil,
         completionHandler: @escaping ([URL]?) -> Void
     ) {
         guard canPresent(in: window, isActiveTab: isActiveTab), let host = window else {
@@ -66,8 +64,13 @@ enum OpenPanel {
             return
         }
         let panel = make(for: request)
-        presentSheet(panel, host) { response in
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
             completionHandler(selectedURLs(response: response, urls: panel.urls))
+        }
+        if let presentSheet {
+            presentSheet(panel, host, finish)
+        } else {
+            panel.beginSheetModal(for: host, completionHandler: finish)
         }
     }
 }
